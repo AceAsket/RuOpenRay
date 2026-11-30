@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	b4IPTablesExplicitPattern = regexp.MustCompile(`(?i)(?:^|[\s"'/-])b4(?:_[a-z0-9_]+|(?=$|[\s"'/]))`)
+	b4IPTablesExplicitPattern = regexp.MustCompile(`(?i)(?:^|[\s"'/-])b4(?:_[a-z0-9_]+)?(?:$|[\s"'/,;:])`)
 	b4RuleExplicitPattern     = regexp.MustCompile(`(?i)\b(?:lookup|table)\s+b4(?:_[a-z0-9_]+|\b)`)
 )
 
