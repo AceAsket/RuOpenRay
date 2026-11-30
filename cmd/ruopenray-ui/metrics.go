@@ -36,7 +36,10 @@ func asFloatMetric(value any) (float64, bool) {
 }
 
 func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
-	status := s.statusPayload()
+	status, _ := s.statusPayload()
+	if status == nil {
+		status = map[string]any{}
+	}
 	var b strings.Builder
 	b.WriteString("# HELP ruopenray_info RuOpenRay UI build information.\n")
 	b.WriteString("# TYPE ruopenray_info gauge\n")
@@ -50,7 +53,7 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 	b.WriteString("# TYPE ruopenray_ui_uptime_seconds gauge\n")
 	fmt.Fprintf(&b, "ruopenray_ui_uptime_seconds %.1f\n", uptime)
 
-	service := asMap(status["service"])
+	service := mapValue(status["service"])
 	running := 0
 	if service["running"] == true {
 		running = 1
@@ -59,13 +62,13 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 	b.WriteString("# TYPE ruopenray_xray_running gauge\n")
 	fmt.Fprintf(&b, "ruopenray_xray_running %d\n", running)
 
-	sys := asMap(status["system"])
+	sys := mapValue(status["system"])
 	if cpu, ok := asFloatMetric(sys["cpuPercent"]); ok {
 		b.WriteString("# HELP ruopenray_system_cpu_percent Router CPU utilization percent.\n")
 		b.WriteString("# TYPE ruopenray_system_cpu_percent gauge\n")
 		fmt.Fprintf(&b, "ruopenray_system_cpu_percent %.2f\n", cpu)
 	}
-	if mem := asMap(sys["memory"]); len(mem) > 0 {
+	if mem := mapValue(sys["memory"]); len(mem) > 0 {
 		if total, ok := asFloatMetric(mem["total"]); ok {
 			b.WriteString("# HELP ruopenray_system_memory_bytes Router memory usage in bytes.\n")
 			b.WriteString("# TYPE ruopenray_system_memory_bytes gauge\n")
@@ -75,7 +78,7 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 			}
 		}
 	}
-	if disk := asMap(sys["disk"]); len(disk) > 0 {
+	if disk := mapValue(sys["disk"]); len(disk) > 0 {
 		if total, ok := asFloatMetric(disk["total"]); ok {
 			b.WriteString("# HELP ruopenray_system_disk_bytes Router overlay disk space in bytes.\n")
 			b.WriteString("# TYPE ruopenray_system_disk_bytes gauge\n")
@@ -85,7 +88,7 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 			}
 		}
 	}
-	if traffic := asMap(sys["traffic"]); len(traffic) > 0 {
+	if traffic := mapValue(sys["traffic"]); len(traffic) > 0 {
 		iface := promEscapeLabel(stringsTrim(traffic["interface"]))
 		if rx, ok := asFloatMetric(traffic["rxBytes"]); ok {
 			b.WriteString("# HELP ruopenray_traffic_bytes_total Router interface traffic counters.\n")
@@ -97,7 +100,7 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 		}
 	}
 
-	cfgMeta := asMap(status["config"])
+	cfgMeta := mapValue(status["config"])
 	if rules, ok := asFloatMetric(cfgMeta["routingRules"]); ok {
 		b.WriteString("# HELP ruopenray_routing_rules_total Number of routing rules in active Xray config.\n")
 		b.WriteString("# TYPE ruopenray_routing_rules_total gauge\n")
@@ -134,12 +137,12 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 		}
 	}
 
-	if xstats := asMap(status["xrayStats"]); xstats["enabled"] == true {
+	if xstats := mapValue(status["xrayStats"]); xstats["enabled"] == true {
 		if items, ok := xstats["outbounds"].([]any); ok && len(items) > 0 {
 			b.WriteString("# HELP ruopenray_xray_outbound_bytes_total Xray per-outbound traffic bytes.\n")
 			b.WriteString("# TYPE ruopenray_xray_outbound_bytes_total counter\n")
 			for _, raw := range items {
-				entry := asMap(raw)
+				entry := mapValue(raw)
 				tag := promEscapeLabel(stringsTrim(entry["tag"]))
 				if tag == "" {
 					continue

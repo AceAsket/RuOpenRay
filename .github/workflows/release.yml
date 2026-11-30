@@ -23,7 +23,9 @@ jobs:
         with:
           node-version: "22"
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
       - name: Check private material
         shell: pwsh
         run: ./scripts/scan-private.ps1
