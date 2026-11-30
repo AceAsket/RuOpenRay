@@ -57,7 +57,7 @@ export function createSettingsActions({
     state.portableBundleFileName = '';
     state.portablePreview = null;
     state.portableRestoreResult = null;
-    state.config = null;
+    state.config = {};
     state.jsonDraft = '';
     state.appliedConfigText = '';
     state.activeConfigRevision = '';
