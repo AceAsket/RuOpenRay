@@ -333,38 +333,55 @@ test('settings security section renders TLS status card and toggle action', asyn
 
 test('dashboard health panel shows proxy check history uptime and latency summary', async () => {
   const { createDashboardView } = await import('../cmd/ruopenray-ui/web/dashboard-view.js');
-  const html = createDashboardView({
-    state: {
-      status: { core: { available: true }, service: { running: true }, config: {}, system: {} },
-      config: { outbounds: [{ tag: 'vpn-eu', protocol: 'vless', settings: { vnext: [{ address: '192.0.2.10', port: 443 }] } }], routing: { rules: [] } },
-      leases: [],
-      serverCheckHistoryByTag: {
-        'vpn-eu': [
-          { ok: true, latencyMs: 100, checkedAt: '2026-12-01T00:02:00Z' },
-          { ok: false, latencyMs: 0, checkedAt: '2026-12-01T00:01:00Z' },
-          { ok: true, latencyMs: 140, checkedAt: '2026-12-01T00:00:00Z' }
-        ]
-      },
-      trafficHistory: [],
-      xrayTrafficHistory: [],
-      serverChecks: {},
-      serverMeta: { 'vpn-eu': { label: 'EU Fast' } }
+  const state = {
+    activeServerTag: 'vpn-eu',
+    status: { core: { available: true, version: 'Xray test' }, service: { running: true }, config: { outbounds: 2, routingRules: 0 }, system: {} },
+    config: { outbounds: [{ tag: 'vpn-eu', protocol: 'vless', settings: { vnext: [{ address: '192.0.2.10', port: 443 }] } }, { tag: 'direct', protocol: 'freedom' }], routing: { rules: [] }, dns: { servers: [] } },
+    firewallStatus: { active: true, routerMode: 'tproxy', ipRule: true, ipRoute: true },
+    leases: [],
+    serverCheckHistoryByTag: {
+      'vpn-eu': [
+        { ok: true, latencyMs: 100, checkedAt: '2026-12-01T00:02:00Z' },
+        { ok: false, latencyMs: 0, checkedAt: '2026-12-01T00:01:00Z' },
+        { ok: true, latencyMs: 140, checkedAt: '2026-12-01T00:00:00Z' }
+      ]
     },
+    trafficHistory: [],
+    xrayTrafficHistory: [],
+    serverChecks: {},
+    serverCheckingTags: [],
+    serverCheckMode: 'http',
+    dashboardSelectedServerTag: '',
+    serverMeta: { 'vpn-eu': { label: 'EU Fast' } }
+  };
+  const html = createDashboardView({
+    state,
+    labels: { available: 'Доступно', missing: 'Не найден' },
     escapeHtml,
-    byteSize: String,
-    activeProxyTag: () => 'vpn-eu',
-    proxyOutbounds: () => [{ tag: 'vpn-eu', protocol: 'vless', settings: { vnext: [{ address: '192.0.2.10', port: 443 }] } }],
+    routeStats: () => ({ proxy: 0, direct: 0, block: 0, other: 0 }),
+    deviceStats: () => ({ proxy: 0 }),
+    dnsStats: () => ({ servers: 0, doh: 0 }),
+    coreUpdateInfo: () => ({}),
+    proxyOutbounds: () => state.config.outbounds.filter((item) => item.protocol === 'vless'),
+    deviceRules: () => [],
     outboundAddress: () => '192.0.2.10:443',
+    logsPanel: () => '',
+    byteSize: String,
+    fmtUptime: () => '',
+    byteRate: () => '0 B/s',
+    numberValue: (v) => Number(v || 0),
+    activeProxyTag: () => 'vpn-eu',
+    configOutbounds: () => state.config.outbounds,
+    releaseDate: () => '',
+    coreReleaseBadge: () => '',
     outboundTransport: () => 'tcp',
+    proxyDirectionSummary: () => ({ outbounds: new Map(), balancers: new Map(), total: 0 }),
+    proxyDirectionDetail: () => '',
     checkForTag: () => null,
-    checkLabel: () => 'не проверялся',
-    serverCheckButton: () => '',
-    configHasUnappliedChanges: () => false,
-    dashboardWarningItems: () => [],
-    serverDisplayLabel: () => 'EU Fast',
-    trafficRate: () => '0 B/s',
-    uptimeText: () => '1 ч',
-    interfaceIcon: () => ''
+    checkLabel: () => '',
+    checkMethodLabel: () => '',
+    serverLocationChip: () => '',
+    configHasUnappliedChanges: () => false
   }).dashboard();
   assert.match(html, /История проверок \(EU Fast\): доступность 66\.7% · ср\. 120 мс · проверок: 3 · переключений: 2/);
 });

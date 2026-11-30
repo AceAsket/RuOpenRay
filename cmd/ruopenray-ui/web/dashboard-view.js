@@ -236,7 +236,7 @@ function dashboardHealthPanel({ serviceRunning, coreReady, configDirty }) {
     const pct = Math.round((passed * 1000) / list.length) / 10;
     const avg = latCount ? ` · ср. ${Math.round(latSum / latCount)} мс` : '';
     const trans = flips ? ` · переключений: ${flips}` : '';
-    const label = Array.isArray(map[active]) && map[active].length ? proxyDisplayName(active) : 'прокси';
+    const label = Array.isArray(map[active]) && map[active].length ? proxyDisplayName(active, state.serverMeta?.[active]) : 'прокси';
     return `История проверок (${label}): доступность ${pct}%${avg} · проверок: ${list.length}${trans}`;
   })();
   const visible = items.slice(0, 4);
