@@ -652,6 +652,16 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/settings/readonly-token" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, s.mutateReadOnlyToken(payload))
+	case path == "/settings/tls" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.tlsSettingsPayload())
+	case path == "/settings/tls" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		result := s.saveTLSSettings(payload)
+		code := http.StatusOK
+		if result["ok"] != true {
+			code = http.StatusBadRequest
+		}
+		writeJSON(w, code, result)
 	case path == "/events/logs" && r.Method == http.MethodGet:
 		q := r.URL.Query()
 		s.serveSSE(w, r, "logs", 2*time.Second, func() (any, string) {

@@ -271,6 +271,10 @@ export function createRuntimeController({
     refreshDomainMonitor,
     logsEventUrl: () => logsUrl().replace('/api/logs', '/api/events/logs'),
     onLiveLogs: patchLiveLogs,
+    domainMonitorEventUrl: () => '/api/events/domain-monitor?limit=1200',
+    onLiveDomainMonitor: (payload) => {
+      state.domainMonitor = payload;
+    },
     recordStatus: recordStatusSnapshot,
     backgroundRender,
     clearAuth,

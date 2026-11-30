@@ -157,8 +157,9 @@ function coreArchitectureText() {
   ].filter(Boolean).join(' · ') || 'Архитектура будет определена перед установкой.';
 }
 
-function githubInstallCommand(withXray = false) {
-  const env = [`RUOPENRAY_PASSWORD=${shellQuote(state.installPassword || 'admin')}`];
+function githubInstallCommand(withXray = false, { masked = false } = {}) {
+  const passwordValue = masked ? '********' : (state.installPassword || 'admin');
+  const env = [`RUOPENRAY_PASSWORD=${shellQuote(passwordValue)}`];
   if (withXray) env.push('RUOPENRAY_INSTALL_XRAY=1');
   return `${env.join(' ')} sh -c "$(wget -O - https://raw.githubusercontent.com/AceAsket/RuOpenRay/main/scripts/install-openwrt.sh)"`;
 }
@@ -520,8 +521,9 @@ function installWizardDialog() {
   const geoReady = Boolean(plan?.geo?.geoip?.exists && plan?.geo?.geosite?.exists);
   const canInstall = Boolean(plan?.installable) || !plan;
   const storage = plan?.storage || {};
-  const installCommand = githubInstallCommand(false);
-  const installWithXrayCommand = githubInstallCommand(true);
+  const passwordVisible = Boolean(state.installPasswordVisible);
+  const installCommand = githubInstallCommand(false, { masked: !passwordVisible });
+  const installWithXrayCommand = githubInstallCommand(true, { masked: !passwordVisible });
   return `
     <div class="modal-backdrop" data-action="closeInstallWizard">
       <section class="modal install-wizard" role="dialog" aria-modal="true" aria-labelledby="installWizardTitle" data-modal>
@@ -542,12 +544,6 @@ function installWizardDialog() {
             </div>
           </article>`).join('') : '<p class="muted">Загружаю план установки...</p>'}
         </div>
-        <div class="install-summary">
-          <article><span>Пакетный менеджер</span><strong>${escapeHtml(plan?.packageManager || 'проверяем')}</strong></article>
-          <article><span>Архитектура</span><strong>${escapeHtml(plan?.arch?.uname || plan?.arch?.goarch || 'проверяем')}</strong></article>
-          <article><span>Свободно</span><strong>${escapeHtml(plan?.disk?.free ? byteSize(plan.disk.free) : 'проверяем')}</strong></article>
-          <article><span>Geo-файлы</span><strong>${geoReady ? 'готовы' : state.status?.core?.available ? 'не загружены' : 'после установки'}</strong></article>
-        </div>
         <section class="install-command-card">
           <div>
             <strong>Установка одной командой с GitHub</strong>
@@ -555,7 +551,10 @@ function installWizardDialog() {
           </div>
           <label>
             Пароль панели
-            <input id="installPassword" value="${escapeHtml(state.installPassword)}" autocomplete="new-password" />
+            <div class="install-password-row">
+              <input id="installPassword" type="${passwordVisible ? 'text' : 'password'}" value="${escapeHtml(state.installPassword)}" autocomplete="new-password" />
+              <button class="btn secondary compact" type="button" data-action="toggleInstallPassword">${passwordVisible ? 'Скрыть' : 'Показать'}</button>
+            </div>
           </label>
           <pre id="installCommandBasic" class="console compact">${escapeHtml(installCommand)}</pre>
           <pre id="installCommandWithXray" class="console compact">${escapeHtml(installWithXrayCommand)}</pre>

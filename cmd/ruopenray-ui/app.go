@@ -112,6 +112,7 @@ func main() {
 		os.Exit(state.runCLI(os.Args[1:]))
 	}
 	state.migratePlaintextPasswordToHash()
+	cleanupOrphanedFirewallCandidates(cfg.DataDir, time.Hour)
 	state.startLogMaintenance()
 	mux := http.NewServeMux()
 	go state.maintainB4Direct()

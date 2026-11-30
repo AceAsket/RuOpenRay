@@ -233,6 +233,13 @@ function settingsPanel() {
   `;
   const roStatus = state.readOnlyTokenStatus || {};
   const roEnabled = Boolean(roStatus.enabled);
+  const tls = state.tlsSettings || {};
+  const tlsActive = typeof tls.active === 'boolean' ? tls.active : Boolean(state.status?.app?.tls);
+  const tlsConfigured = typeof tls.enabled === 'boolean' ? tls.enabled : tlsActive;
+  const tlsScheme = tls.scheme || state.status?.app?.scheme || (tlsActive ? 'https' : 'http');
+  const tlsCertSource = tls.certSource || (tlsConfigured ? 'самоподписанный (авто)' : 'не используется');
+  const tlsUciReady = tls.uciAvailable !== false;
+  const tlsRestartPending = Boolean(tls.restartRequired);
   const securitySection = `
     <section class="panel settings-section">
       <div class="panel-title">
@@ -254,6 +261,21 @@ function settingsPanel() {
       </div>
       <div class="toolbar">
         <button class="btn warning" data-action="changePanelPassword" ${state.settingsPasswordSaving ? 'disabled' : ''}>${state.settingsPasswordSaving ? 'Сохраняю...' : 'Сменить пароль'}</button>
+      </div>
+    </section>
+
+    <section class="panel settings-section">
+      <div class="panel-title">
+        <div><h2>HTTPS / TLS для веб-панели</h2><span>Шифрование доступа к панели в локальной сети. При автогенерации используется самоподписанный ECDSA-сертификат (<code>openssl</code> / <code>px5g</code> или сертификат <code>uhttpd</code>).</span></div>
+      </div>
+      <div class="settings-info-grid">
+        <article><span>Текущий протокол</span><strong>${escapeHtml(String(tlsScheme).toUpperCase())}${tlsActive ? ' (TLS)' : ''}</strong></article>
+        <article><span>В конфигурации UCI</span><strong>${tlsConfigured ? 'Включён' : 'Выключен'}</strong></article>
+        <article><span>Сертификат</span><strong>${escapeHtml(tlsCertSource)}</strong></article>
+      </div>
+      ${tlsRestartPending ? '<div class="settings-warning compact"><strong>Требуется перезапуск сервиса</strong><span>Выполните <code>/etc/init.d/ruopenray-ui restart</code> на роутере, чтобы применить новый протокол.</span></div>' : ''}
+      <div class="toolbar">
+        <button class="btn ${tlsConfigured ? 'secondary' : 'warning'}" data-action="toggleTLSEnabled" ${state.tlsSettingsSaving || !tlsUciReady ? 'disabled' : ''}>${state.tlsSettingsSaving ? 'Сохраняю...' : (tlsConfigured ? 'Отключить HTTPS в UCI' : 'Включить HTTPS в UCI')}</button>
       </div>
     </section>
 

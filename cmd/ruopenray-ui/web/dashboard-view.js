@@ -209,6 +209,36 @@ function dashboardHealthPanel({ serviceRunning, coreReady, configDirty }) {
       }
     }
   }
+  const historySummary = (() => {
+    const map = state.serverCheckHistoryByTag;
+    if (!map || typeof map !== 'object') return '';
+    const active = activeProxyTag();
+    const list = Array.isArray(map[active]) && map[active].length
+      ? map[active]
+      : Object.values(map).flat().filter((item) => item && typeof item === 'object');
+    if (!list.length) return '';
+    let passed = 0;
+    let latSum = 0;
+    let latCount = 0;
+    let flips = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const ok = list[i]?.ok === true;
+      if (ok) {
+        passed += 1;
+        const lat = Number(list[i]?.latencyMs);
+        if (Number.isFinite(lat) && lat > 0) {
+          latSum += lat;
+          latCount += 1;
+        }
+      }
+      if (i + 1 < list.length && ok !== (list[i + 1]?.ok === true)) flips += 1;
+    }
+    const pct = Math.round((passed * 1000) / list.length) / 10;
+    const avg = latCount ? ` · ср. ${Math.round(latSum / latCount)} мс` : '';
+    const trans = flips ? ` · переключений: ${flips}` : '';
+    const label = Array.isArray(map[active]) && map[active].length ? proxyDisplayName(active) : 'прокси';
+    return `История проверок (${label}): доступность ${pct}%${avg} · проверок: ${list.length}${trans}`;
+  })();
   const visible = items.slice(0, 4);
   const healthy = visible.length === 0;
   return `
@@ -224,6 +254,7 @@ function dashboardHealthPanel({ serviceRunning, coreReady, configDirty }) {
         <ul class="dashboard-health-list">${visible.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
         ${items.length > visible.length ? `<small class="dashboard-health-more">Ещё ${items.length - visible.length} в диагностике</small>` : ''}
       `}
+      ${historySummary ? `<small class="dashboard-health-more">${escapeHtml(historySummary)}</small>` : ''}
       ${rotation ? `<small class="dashboard-health-more">${escapeHtml(rotation)}</small>` : ''}
     </section>
   `;

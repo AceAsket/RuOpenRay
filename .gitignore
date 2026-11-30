@@ -9,3 +9,4 @@ dist/
 .tmp-xray-tests/
 .private/
 *.local.json
+cmd/ruopenray-ui/web_bundle.zip

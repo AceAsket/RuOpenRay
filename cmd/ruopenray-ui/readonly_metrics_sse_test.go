@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +156,93 @@ func TestSSELogsStreamSendsInitialEventAndCancelsCleanly(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "event: logs\ndata: ") {
 		t.Fatalf("missing initial SSE logs event: %q", rec.Body.String())
+	}
+}
+
+func TestStaticHandlerServesIndexAndStyles(t *testing.T) {
+	s := reliabilityState(t)
+
+	idxReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	idxRec := httptest.NewRecorder()
+	s.handleStatic(idxRec, idxReq)
+	if idxRec.Code != http.StatusOK || !strings.Contains(idxRec.Body.String(), `meta name="ruopenray-version"`) {
+		t.Fatalf("unexpected index response: code=%d", idxRec.Code)
+	}
+
+	cssReq := httptest.NewRequest(http.MethodGet, "/styles.css", nil)
+	cssReq.Header.Set("Accept-Encoding", "gzip")
+	cssRec := httptest.NewRecorder()
+	s.handleStatic(cssRec, cssReq)
+	if cssRec.Code != http.StatusOK || cssRec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("unexpected styles.css response: code=%d ce=%q", cssRec.Code, cssRec.Header().Get("Content-Encoding"))
+	}
+	etag := cssRec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag on /styles.css")
+	}
+	css304Req := httptest.NewRequest(http.MethodGet, "/styles.css", nil)
+	css304Req.Header.Set("If-None-Match", etag)
+	css304Rec := httptest.NewRecorder()
+	s.handleStatic(css304Rec, css304Req)
+	if css304Rec.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for matching ETag, got %d", css304Rec.Code)
+	}
+
+	jsReq := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	jsRec := httptest.NewRecorder()
+	s.handleStatic(jsRec, jsReq)
+	if jsRec.Code != http.StatusOK || jsRec.Body.Len() == 0 {
+		t.Fatalf("unexpected /app.js response: code=%d len=%d", jsRec.Code, jsRec.Body.Len())
+	}
+}
+
+func TestCleanupOrphanedFirewallCandidates(t *testing.T) {
+	dir := t.TempDir()
+	oldFile := filepath.Join(dir, ".firewall-candidate-old")
+	freshFile := filepath.Join(dir, ".firewall-candidate-fresh")
+	otherFile := filepath.Join(dir, "keep.json")
+	for _, p := range []string{oldFile, freshFile, otherFile} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(oldFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(otherFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	cleanupOrphanedFirewallCandidates(dir, time.Hour)
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatal("expected stale .firewall-candidate file to be removed")
+	}
+	if _, err := os.Stat(freshFile); err != nil {
+		t.Fatal("fresh .firewall-candidate file must be preserved")
+	}
+	if _, err := os.Stat(otherFile); err != nil {
+		t.Fatal("unrelated files must be preserved")
+	}
+}
+
+func TestTLSSettingsPayloadAndValidation(t *testing.T) {
+	s := reliabilityState(t)
+	s.addSession("admin-tok")
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/settings/tls", nil)
+	getReq.Header.Set("Authorization", "Bearer admin-tok")
+	getRec := httptest.NewRecorder()
+	s.handleAPI(getRec, getReq)
+	if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), `"scheme":"http"`) {
+		t.Fatalf("unexpected GET /api/settings/tls: %d %s", getRec.Code, getRec.Body.String())
+	}
+
+	badReq := httptest.NewRequest(http.MethodPost, "/api/settings/tls", strings.NewReader(`{"enabled":true,"certPath":"/etc/../cert.pem","keyPath":"/etc/key.pem"}`))
+	badReq.Header.Set("Authorization", "Bearer admin-tok")
+	badReq.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	s.handleAPI(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for traversal cert path, got %d %s", badRec.Code, badRec.Body.String())
 	}
 }

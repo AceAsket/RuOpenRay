@@ -4343,7 +4343,7 @@
 
   .settings-subnav {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
     gap: 6px;
     overflow: visible;
   }
@@ -4351,9 +4351,10 @@
   .settings-subnav button {
     width: 100%;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    padding: 7px 10px;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
   }
 
   .settings-check {
