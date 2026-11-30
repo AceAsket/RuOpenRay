@@ -86,11 +86,8 @@ func TestGeoPresetOverridesAndDownloadRejectTraversal(t *testing.T) {
 	overrides := normalizeGeoPresetOverrides(map[string]map[string]any{
 		"runetfreedom": {"mode": "invalid-mode", "target": "../etc/passwd"},
 	})
-	if got := overrides["runetfreedom"]["mode"]; got != "" {
-		t.Fatalf("invalid mode should be stripped, got %#v", got)
-	}
-	if got := overrides["runetfreedom"]["target"]; got != "" {
-		t.Fatalf("non-.dat traversal target should be stripped, got %#v", got)
+	if len(overrides) != 0 {
+		t.Fatalf("invalid mode and non-.dat traversal target should be stripped, got %#v", overrides)
 	}
 
 	s := reliabilityState(t)
