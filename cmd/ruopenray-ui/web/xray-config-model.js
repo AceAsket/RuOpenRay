@@ -1,14 +1,21 @@
 import { fragmentOutboundDetail, isFragmentOutboundTag } from './outbound-tags.js';
 
 export function createXrayConfigModel(state) {
+  function ensureConfigObject() {
+    if (!state.config || typeof state.config !== 'object') state.config = {};
+    return state.config;
+  }
+
   function configInbounds() {
-    if (!Array.isArray(state.config.inbounds)) state.config.inbounds = [];
-    return state.config.inbounds;
+    const cfg = ensureConfigObject();
+    if (!Array.isArray(cfg.inbounds)) cfg.inbounds = [];
+    return cfg.inbounds;
   }
   
   function configOutbounds() {
-    if (!Array.isArray(state.config.outbounds)) state.config.outbounds = [];
-    return state.config.outbounds;
+    const cfg = ensureConfigObject();
+    if (!Array.isArray(cfg.outbounds)) cfg.outbounds = [];
+    return cfg.outbounds;
   }
   
   function advancedInbounds() {

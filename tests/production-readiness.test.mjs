@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { createDashboardView } from '../cmd/ruopenray-ui/web/dashboard-view.js';
 import { createSettingsView } from '../cmd/ruopenray-ui/web/settings-view.js';
+import { createXrayConfigModel } from '../cmd/ruopenray-ui/web/xray-config-model.js';
 import { byteSize, escapeHtml } from '../cmd/ruopenray-ui/web/formatters.js';
 
 function makeDashboard(statusOverrides = {}) {
@@ -154,4 +155,12 @@ test('Settings storage view renders Portable JSON backup export and diff preview
   assert.match(html, /data-action="previewPortableBundle"/);
   assert.match(html, /data-portable-component="config"/);
   assert.match(html, /data-action="restorePortableBundle"/);
+});
+
+test('createXrayConfigModel safely handles null state.config after logout/re-login', () => {
+  const state = { config: null };
+  const model = createXrayConfigModel(state);
+  assert.deepEqual(model.configOutbounds(), []);
+  assert.deepEqual(model.configInbounds(), []);
+  assert.deepEqual(state.config, { outbounds: [], inbounds: [] });
 });
