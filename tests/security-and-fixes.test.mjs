@@ -235,3 +235,36 @@ test('loadAppSnapshot can skip external GitHub release checks when includeReleas
   assert.equal(snapshot.releases, null);
   assert.equal(snapshot.appRelease, null);
 });
+
+test('appVersionPill reads ruopenray-version meta tag before /api/status loads', async (t) => {
+  const { createSetupView } = await import('../cmd/ruopenray-ui/web/setup-view.js');
+  const prevDoc = globalThis.document;
+  t.after(() => { globalThis.document = prevDoc; });
+  globalThis.document = {
+    querySelector: (sel) => sel === 'meta[name="ruopenray-version"]'
+      ? { getAttribute: (name) => (name === 'content' ? 'v0.6.3-test' : null) }
+      : null
+  };
+  const view = createSetupView({ state: { status: null }, escapeHtml, byteSize: String, shellQuote: String });
+  const html = view.appVersionPill();
+  assert.match(html, /RuOpenRay v0\.6\.3-test/);
+  assert.doesNotMatch(html, /RuOpenRay dev/);
+});
+
+test('settings security section renders read-only token controls and one-time generated token', async () => {
+  const { createSettingsView } = await import('../cmd/ruopenray-ui/web/settings-view.js');
+  const html = createSettingsView({
+    state: {
+      settingsView: 'security',
+      readOnlyTokenStatus: { enabled: true, prefix: 'rro_12345678...' },
+      readOnlyTokenPlain: 'rro_test_secret_token_value'
+    },
+    byteSize: String,
+    escapeHtml
+  }).settingsPanel();
+  assert.match(html, /Токен мониторинга \(read-only\)/);
+  assert.match(html, /GET \/api\/metrics/);
+  assert.match(html, /rro_12345678\.\.\./);
+  assert.match(html, /rro_test_secret_token_value/);
+  assert.match(html, /data-action="revokeReadOnlyToken"/);
+});

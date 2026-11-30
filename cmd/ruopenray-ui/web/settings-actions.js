@@ -42,6 +42,8 @@ export function createSettingsActions({
     state.settingsCurrentPassword = '';
     state.settingsNewPassword = '';
     state.settingsConfirmPassword = '';
+    state.readOnlyTokenStatus = null;
+    state.readOnlyTokenPlain = '';
     state.config = null;
     state.jsonDraft = '';
     state.appliedConfigText = '';
@@ -337,6 +339,67 @@ export function createSettingsActions({
     render();
   }
 
+  async function refreshReadOnlyToken() {
+    if (!state.token) return;
+    try {
+      const result = await request('/api/settings/readonly-token');
+      if (result?.ok) state.readOnlyTokenStatus = result;
+    } catch {}
+    render();
+  }
+
+  async function generateReadOnlyToken() {
+    if (state.readOnlyTokenSaving) return;
+    state.readOnlyTokenSaving = true;
+    state.readOnlyTokenPlain = '';
+    render();
+    try {
+      const result = await request('/api/settings/readonly-token', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'generate' })
+      });
+      if (!result?.ok) {
+        state.message = result?.error || 'Не удалось создать read-only токен';
+      } else {
+        state.readOnlyTokenStatus = result;
+        state.readOnlyTokenPlain = result.token || '';
+        state.message = result.stdout || 'Read-only токен создан';
+      }
+    } finally {
+      state.readOnlyTokenSaving = false;
+    }
+    render();
+  }
+
+  async function revokeReadOnlyToken() {
+    if (state.readOnlyTokenSaving) return;
+    state.readOnlyTokenSaving = true;
+    render();
+    try {
+      const result = await request('/api/settings/readonly-token', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'revoke' })
+      });
+      if (!result?.ok) {
+        state.message = result?.error || 'Не удалось отозвать read-only токен';
+      } else {
+        state.readOnlyTokenStatus = result;
+        state.readOnlyTokenPlain = '';
+        state.message = result.stdout || 'Read-only токен отозван';
+      }
+    } finally {
+      state.readOnlyTokenSaving = false;
+    }
+    render();
+  }
+
+  async function copyReadOnlyToken() {
+    if (!state.readOnlyTokenPlain) return;
+    await navigator.clipboard.writeText(state.readOnlyTokenPlain);
+    state.message = 'Read-only токен скопирован в буфер обмена';
+    render();
+  }
+
   async function service(action) {
     const result = await request('/api/service', { method: 'POST', body: JSON.stringify({ action }) });
     const actionLabels = { start: 'запущен', stop: 'остановлен', restart: 'перезапущен' };
@@ -350,6 +413,10 @@ export function createSettingsActions({
     login,
     logout,
     changePanelPassword,
+    refreshReadOnlyToken,
+    generateReadOnlyToken,
+    revokeReadOnlyToken,
+    copyReadOnlyToken,
     saveLoggingSettings,
     clearLoggingFiles,
     refreshDhcpLeases,

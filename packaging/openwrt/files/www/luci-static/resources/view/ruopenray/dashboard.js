@@ -34,8 +34,9 @@ function urlHost(host) {
 	return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 }
 
-function panelUrl(host, port) {
-	return `http://${urlHost(host)}:${normalizePort(port) || '9090'}/`;
+function panelUrl(host, port, tlsEnabled) {
+	const scheme = tlsEnabled === true || tlsEnabled === '1' || tlsEnabled === 1 ? 'https' : 'http';
+	return `${scheme}://${urlHost(host)}:${normalizePort(port) || '9090'}/`;
 }
 
 return view.extend({
@@ -50,7 +51,9 @@ return view.extend({
 	render() {
 		const host = normalizeHost(uci.get('ruopenray-ui', 'main', 'host'));
 		const port = normalizePort(uci.get('ruopenray-ui', 'main', 'port')) || '9090';
-		const url = panelUrl(host, port);
+		const tlsEnabled = uci.get('ruopenray-ui', 'main', 'tls_enabled') === '1'
+			|| Boolean(uci.get('ruopenray-ui', 'main', 'tls_cert') && uci.get('ruopenray-ui', 'main', 'tls_key'));
+		const url = panelUrl(host, port, tlsEnabled);
 
 		const hostInput = E('input', {
 			id: 'ruopenray-host',
@@ -81,7 +84,7 @@ return view.extend({
 
 		const updatePreview = () => {
 			if (!isValidHost(hostInput.value)) return;
-			const nextUrl = panelUrl(hostInput.value, portInput.value);
+			const nextUrl = panelUrl(hostInput.value, portInput.value, tlsEnabled);
 			link.href = nextUrl;
 			link.textContent = nextUrl;
 			openButton.href = nextUrl;

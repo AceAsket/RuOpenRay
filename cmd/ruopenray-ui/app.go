@@ -110,16 +110,26 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] != "serve" {
 		os.Exit(state.runCLI(os.Args[1:]))
 	}
+	state.migratePlaintextPasswordToHash()
 	state.startLogMaintenance()
 	mux := http.NewServeMux()
 	go state.maintainB4Direct()
 	mux.HandleFunc("/api/", state.handleAPI)
 	mux.HandleFunc("/", state.handleStatic)
 	addr := net.JoinHostPort(strings.Trim(cfg.Host, "[]"), cfg.Port)
-	log.Printf("RuOpenRay UI слушает http://%s", addr)
+	tlsCfg, certPath, _, tlsErr := ensureServerTLSConfig(cfg)
+	if tlsErr != nil {
+		log.Fatal(tlsErr)
+	}
+	if tlsCfg != nil {
+		log.Printf("RuOpenRay UI слушает https://%s (TLS cert: %s)", addr, certPath)
+	} else {
+		log.Printf("RuOpenRay UI слушает http://%s", addr)
+	}
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           mux,
+		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      120 * time.Second,
@@ -136,7 +146,13 @@ func main() {
 			log.Printf("Ошибка плавной остановки HTTP-сервера: %v", err)
 		}
 	}()
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+	var serveErr error
+	if tlsCfg != nil {
+		serveErr = server.ListenAndServeTLS("", "")
+	} else {
+		serveErr = server.ListenAndServe()
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		log.Fatal(serveErr)
 	}
 }

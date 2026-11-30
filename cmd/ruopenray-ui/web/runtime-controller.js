@@ -150,7 +150,8 @@ export function createRuntimeController({
   }
   
   function shouldDeferBackgroundRender() {
-    if (document.querySelector('[data-modal], .modal-backdrop')) return true;
+    if (state._pointerActive) return true;
+    if (document.querySelector('[data-modal], .modal-backdrop, .route-target-select.open, .profile-more[open]')) return true;
     if (document.querySelector('details[open]:not(.dashboard-log-details)')) return true;
     if (state.tab === 'dashboard' && state.configExpanded) return true;
     const active = document.activeElement;
@@ -252,11 +253,24 @@ export function createRuntimeController({
     recordXrayStatsSample(status);
   }
 
+  function patchLiveLogs(rawLogs) {
+    state.logs = displayLogText(rawLogs);
+    const consoles = document.querySelectorAll('.log-console');
+    if (consoles.length) {
+      consoles.forEach((node) => {
+        node.textContent = state.logs;
+      });
+      scrollLogsToBottom();
+    }
+  }
+
   const refreshTimers = createRefreshTimers({
     state,
     request,
     refreshLogs,
     refreshDomainMonitor,
+    logsEventUrl: () => logsUrl().replace('/api/logs', '/api/events/logs'),
+    onLiveLogs: patchLiveLogs,
     recordStatus: recordStatusSnapshot,
     backgroundRender,
     clearAuth,

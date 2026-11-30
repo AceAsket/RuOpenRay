@@ -116,6 +116,8 @@ export function createRefreshTimers({
   request,
   refreshLogs,
   refreshDomainMonitor,
+  logsEventUrl = null,
+  onLiveLogs = null,
   recordStatus,
   backgroundRender,
   clearAuth,
@@ -127,17 +129,21 @@ export function createRefreshTimers({
   let statusGeneration = 0;
   let logsInFlight = false;
   let statusInFlight = false;
+  let logEventSource = null;
   const visible = () => globalThis.document?.visibilityState !== 'hidden';
 
-  function configureLogTimer() {
-    const generation = ++logGeneration;
+  function closeLogStream() {
+    if (logEventSource) {
+      try { logEventSource.close(); } catch {}
+      logEventSource = null;
+    }
+  }
+
+  function startLogPolling(generation, liveLogs, liveDomainMonitor) {
     if (state.logTimer) {
       clearInterval(state.logTimer);
       state.logTimer = null;
     }
-    const liveLogs = state.tab === 'diagnostics' && state.diagnosticsView === 'live';
-    const liveDomainMonitor = state.tab === 'diagnostics' && ['domains', 'devices'].includes(state.diagnosticsView);
-    if (!state.token || (!liveLogs && !liveDomainMonitor)) return;
     const interval = Math.max(1, Number(state.logIntervalSec) || 2) * 1000;
     state.logTimer = setInterval(async () => {
       if (!state.token || !visible() || logsInFlight || isRefreshing()) return;
@@ -165,6 +171,44 @@ export function createRefreshTimers({
         logsInFlight = false;
       }
     }, interval);
+  }
+
+  function configureLogTimer() {
+    const generation = ++logGeneration;
+    closeLogStream();
+    if (state.logTimer) {
+      clearInterval(state.logTimer);
+      state.logTimer = null;
+    }
+    const liveLogs = state.tab === 'diagnostics' && state.diagnosticsView === 'live';
+    const liveDomainMonitor = state.tab === 'diagnostics' && ['domains', 'devices'].includes(state.diagnosticsView);
+    if (!state.token || (!liveLogs && !liveDomainMonitor)) return;
+    if (liveLogs && state.logLive && typeof globalThis.EventSource === 'function' && typeof logsEventUrl === 'function' && typeof onLiveLogs === 'function') {
+      try {
+        const token = state.token;
+        const refreshVersion = getRefreshVersion();
+        const stream = new globalThis.EventSource(logsEventUrl());
+        logEventSource = stream;
+        stream.addEventListener('logs', (event) => {
+          if (generation !== logGeneration || token !== state.token || refreshVersion !== getRefreshVersion() || !visible() || !state.logLive) return;
+          try {
+            const payload = JSON.parse(event.data || '{}');
+            if (typeof payload.logs === 'string') onLiveLogs(payload.logs);
+          } catch {}
+        });
+        stream.onerror = () => {
+          if (logEventSource !== stream) return;
+          closeLogStream();
+          if (generation === logGeneration && token === state.token && state.tab === 'diagnostics' && state.diagnosticsView === 'live' && state.logLive) {
+            startLogPolling(generation, liveLogs, liveDomainMonitor);
+          }
+        };
+        return;
+      } catch {
+        closeLogStream();
+      }
+    }
+    startLogPolling(generation, liveLogs, liveDomainMonitor);
   }
 
   function configureStatusTimer() {
