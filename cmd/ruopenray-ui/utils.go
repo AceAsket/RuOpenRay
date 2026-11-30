@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -111,6 +114,45 @@ func port(u *url.URL, fallback int) int {
 }
 
 func number(value any, fallback int) int {
+	switch v := value.(type) {
+	case nil:
+		return fallback
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case int32:
+		return int(v)
+	case uint:
+		return int(v)
+	case uint64:
+		return int(v)
+	case uint32:
+		return int(v)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fallback
+		}
+		return int(v)
+	case float32:
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return fallback
+		}
+		return int(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return int(n)
+		}
+		if f, err := v.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return int(f)
+		}
+		return fallback
+	case string:
+		raw := strings.TrimSpace(v)
+		if n, err := strconv.Atoi(raw); err == nil {
+			return n
+		}
+	}
 	var out int
 	if _, err := fmt.Sscanf(fmt.Sprint(value), "%d", &out); err != nil {
 		return fallback
@@ -119,6 +161,45 @@ func number(value any, fallback int) int {
 }
 
 func numberAny(value any) int64 {
+	switch v := value.(type) {
+	case nil:
+		return 0
+	case int:
+		return int64(v)
+	case int64:
+		return v
+	case int32:
+		return int64(v)
+	case uint:
+		return int64(v)
+	case uint64:
+		return int64(v)
+	case uint32:
+		return int64(v)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0
+		}
+		return int64(v)
+	case float32:
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return 0
+		}
+		return int64(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n
+		}
+		if f, err := v.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return int64(f)
+		}
+		return 0
+	case string:
+		raw := strings.TrimSpace(v)
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			return n
+		}
+	}
 	var out int64
 	if _, err := fmt.Sscanf(fmt.Sprint(value), "%d", &out); err != nil {
 		return 0

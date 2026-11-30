@@ -278,7 +278,7 @@ func (s *serverState) routingProcess(server string) (string, error) {
 	for _, item := range pids {
 		if rsystem.ProcComm(item) == "xray" {
 			body, err := os.ReadFile(filepath.Join("/proc", item, "cmdline"))
-			if os.IsNotExist(err) {
+			if os.IsNotExist(err) || (err != nil && strings.Contains(strings.ToLower(err.Error()), "no such process")) {
 				continue // A short-lived CLI may exit while /proc is scanned.
 			}
 			if err != nil {
@@ -363,11 +363,11 @@ func routingSocketOwned(pid, server string) bool {
 	}
 	name, hexIP := "tcp", ""
 	if ip4 := ip.To4(); ip4 != nil {
-		hexIP = fmt.Sprintf("%08X", binary.LittleEndian.Uint32(ip4))
+		hexIP = fmt.Sprintf("%08X", binary.NativeEndian.Uint32(ip4))
 	} else {
 		name = "tcp6"
 		for i := 0; i < 16; i += 4 {
-			hexIP += fmt.Sprintf("%08X", binary.LittleEndian.Uint32(ip[i:i+4]))
+			hexIP += fmt.Sprintf("%08X", binary.NativeEndian.Uint32(ip[i:i+4]))
 		}
 	}
 	body, err := os.ReadFile("/proc/net/" + name)

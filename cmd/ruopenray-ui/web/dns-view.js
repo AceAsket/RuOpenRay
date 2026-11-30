@@ -677,7 +677,7 @@ function lanDnsSection() {
         </div>
         <div class="lan-dns-current-state">
           <strong>${currentMatchesDraft ? 'Настройки применены' : 'Есть неприменённые изменения'}</strong>
-          <span>${currentMatchesDraft ? 'Устройства уже используют выбранную схему.' : `Выбрано: ${lanDnsModeLabel(draftMode)} · ${draftTarget}`}</span>
+          <span>${currentMatchesDraft ? 'Устройства уже используют выбранную схему.' : `Выбрано: ${escapeHtml(lanDnsModeLabel(draftMode))} · ${escapeHtml(draftTarget)}`}</span>
         </div>
       </div>
       <div class="advanced-grid three lan-dns-modes">

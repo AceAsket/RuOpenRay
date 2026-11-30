@@ -241,6 +241,18 @@ func (s *serverState) serverModeFirewallApply(payload map[string]any) map[string
 	for _, rule := range rules {
 		steps = append(steps, serverModeFirewallSetSteps(rule)...)
 	}
+	if !serverModeStepsOK(steps) {
+		steps = append(steps, runTimeout(10*time.Second, "uci", "revert", "firewall"))
+		return map[string]any{
+			"ok":      false,
+			"error":   "Не удалось подготовить правила UCI firewall; изменения отменены.",
+			"backup":  backup,
+			"rules":   rules,
+			"steps":   steps,
+			"status":  s.serverModeFirewallStatus(),
+			"message": "Изменения UCI firewall отменены после ошибки.",
+		}
+	}
 	steps = append(steps, runTimeout(10*time.Second, "uci", "commit", "firewall"))
 	if commandExists("/etc/init.d/firewall") {
 		steps = append(steps, runTimeout(20*time.Second, "/etc/init.d/firewall", "reload"))
@@ -276,7 +288,7 @@ func (s *serverState) backupFirewallUCI(prefix string) map[string]any {
 		return result
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%s-%s.uci", prefix, time.Now().Format("20060102-150405")))
-	if err := os.WriteFile(path, []byte(fmt.Sprint(export["stdout"])), 0o600); err != nil {
+	if err := writeFileAtomic(path, []byte(fmt.Sprint(export["stdout"])), 0o600); err != nil {
 		result["ok"] = false
 		result["error"] = err.Error()
 		return result
@@ -309,6 +321,17 @@ func (s *serverState) serverModeFirewallDisable() map[string]any {
 	}
 	backup := s.backupFirewallUCI("server-mode-firewall-disable")
 	steps := []map[string]any{serverModeFirewallClearStep()}
+	if !serverModeStepsOK(steps) {
+		steps = append(steps, runTimeout(10*time.Second, "uci", "revert", "firewall"))
+		return map[string]any{
+			"ok":      false,
+			"error":   "Не удалось очистить правила UCI firewall; изменения отменены.",
+			"backup":  backup,
+			"steps":   steps,
+			"status":  s.serverModeFirewallStatus(),
+			"message": "Удаление правил UCI firewall отменено после ошибки.",
+		}
+	}
 	steps = append(steps, runTimeout(10*time.Second, "uci", "commit", "firewall"))
 	if commandExists("/etc/init.d/firewall") {
 		steps = append(steps, runTimeout(20*time.Second, "/etc/init.d/firewall", "reload"))

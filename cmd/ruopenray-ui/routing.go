@@ -55,14 +55,19 @@ func routerHTTPProbe(payload map[string]any) map[string]any {
 	}
 	timeout := time.Duration(timeoutSeconds) * time.Second
 	if curl, err := exec.LookPath("curl"); err == nil {
-		result := runTimeout(timeout+time.Second, curl, "-L", "-k", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", strconv.Itoa(timeoutSeconds), rawURL)
+		args := []string{"-L", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", strconv.Itoa(timeoutSeconds)}
+		if boolPayload(payload, "insecure", false) {
+			args = append(args, "-k")
+		}
+		args = append(args, "--", rawURL)
+		result := runTimeout(timeout+time.Second, curl, args...)
 		result["tool"] = "curl"
 		result["url"] = rawURL
 		result["status"] = strings.TrimSpace(fmt.Sprint(result["stdout"]))
 		return result
 	}
 	if wget, err := exec.LookPath("wget"); err == nil {
-		result := runTimeout(timeout+time.Second, wget, "-q", "-T", strconv.Itoa(timeoutSeconds), "-O", "/dev/null", rawURL)
+		result := runTimeout(timeout+time.Second, wget, "-q", "-T", strconv.Itoa(timeoutSeconds), "-O", "/dev/null", "--", rawURL)
 		result["tool"] = "wget"
 		result["url"] = rawURL
 		return result

@@ -4,15 +4,13 @@
 		"read": {
 			"ubus": {
 				"session": [ "access" ],
-				"uci": [ "get" ],
-				"service": [ "list" ]
+				"uci": [ "get", "changes" ]
 			},
 			"uci": [ "ruopenray-ui" ]
 		},
 		"write": {
 			"ubus": {
-				"uci": [ "set", "commit", "apply", "confirm" ],
-				"service": [ "setInitAction" ]
+				"uci": [ "add", "set", "commit", "apply", "confirm" ]
 			},
 			"uci": [ "ruopenray-ui" ]
 		}

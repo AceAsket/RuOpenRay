@@ -11,7 +11,7 @@
     "test:frontend": "node --test tests/*.test.mjs && node tests/frontend-smoke.mjs && node tests/frontend-app-boot.mjs",
     "test:installer": "node --test tests/installer-regression.mjs",
     "test:router": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/router-regression.ps1",
-    "test:router:quick": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/router-regression.ps1 -SkipTransparent"
+    "test:router:quick": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/router-regression.ps1 -Quick"
   },
   "engines": {
     "node": ">=18"

@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AceAsket/RuOpenRay/internal/domainmon"
+	"github.com/AceAsket/RuOpenRay/internal/logview"
 )
 
 func (s *serverState) domainMonitor(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +117,7 @@ func (s *serverState) setDomainMonitorEnabled(enabled bool) error {
 	if enabled {
 		value = "1"
 	}
-	return os.WriteFile(s.domainMonitorStatePath(), []byte(value+"\n"), 0o600)
+	return writeFileAtomic(s.domainMonitorStatePath(), []byte(value+"\n"), 0o600)
 }
 
 func (s *serverState) domainMonitorRuntime() domainMonitorRuntime {
@@ -229,16 +228,18 @@ func (s *serverState) monitorLogContent() (string, string) {
 			continue
 		}
 		seenPaths[path] = true
-		body, err := os.ReadFile(path)
-		if err == nil && len(bytes.TrimSpace(body)) > 0 {
-			blocks = append(blocks, string(body))
+		body, err := logview.TailFile(path, 2000)
+		if err == nil && strings.TrimSpace(body) != "" {
+			blocks = append(blocks, body)
 			sourcePaths = append(sourcePaths, path)
 		}
 	}
 	if runtime.GOOS != "windows" {
-		if output, err := exec.Command("logread", "-e", "xray").Output(); err == nil && len(output) > 0 {
-			blocks = append(blocks, string(output))
-			sourcePaths = append(sourcePaths, "logread:xray")
+		if result := runTimeout(3*time.Second, "logread", "-e", "xray"); result["ok"] == true {
+			if output := strings.TrimSpace(fmt.Sprint(result["stdout"])); output != "" && output != "<nil>" {
+				blocks = append(blocks, output)
+				sourcePaths = append(sourcePaths, "logread:xray")
+			}
 		}
 	}
 	return strings.Join(blocks, "\n"), strings.Join(sourcePaths, ", ")
@@ -248,15 +249,19 @@ func (s *serverState) dnsmasqLogContent() (string, string) {
 	if runtime.GOOS == "windows" {
 		return "", ""
 	}
-	output, err := exec.Command("logread", "-e", "dnsmasq").Output()
-	if err != nil || len(bytes.TrimSpace(output)) == 0 {
+	result := runTimeout(3*time.Second, "logread", "-e", "dnsmasq")
+	if result["ok"] != true {
 		return "", ""
 	}
-	return string(output), "logread:dnsmasq"
+	output := strings.TrimSpace(fmt.Sprint(result["stdout"]))
+	if output == "" || output == "<nil>" {
+		return "", ""
+	}
+	return output, "logread:dnsmasq"
 }
 
 func (s *serverState) dnsmasqMonitorInfo() map[string]any {
-	logqueries := strings.TrimSpace(fmt.Sprint(run("uci", "-q", "get", "dhcp.@dnsmasq[0].logqueries")["stdout"])) == "1"
+	logqueries := strings.TrimSpace(fmt.Sprint(runTimeout(3*time.Second, "uci", "-q", "get", "dhcp.@dnsmasq[0].logqueries")["stdout"])) == "1"
 	return map[string]any{
 		"logqueries": logqueries,
 		"source":     "logread:dnsmasq",

@@ -2,7 +2,7 @@ import { parseShareLink, decodeSubscriptionEntries } from './share-link.js';
 import { createServer } from 'node:http';
 import { readFile, readdir, mkdir, writeFile, copyFile, stat, statfs, unlink, truncate, rename } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { basename, dirname, extname, join, normalize } from 'node:path';
+import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
@@ -57,16 +57,21 @@ function safeEqual(a, b) {
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
-  return Object.fromEntries(
-    header
-      .split(';')
-      .map((item) => item.trim())
-      .filter(Boolean)
-      .map((item) => {
-        const index = item.indexOf('=');
-        return [item.slice(0, index), decodeURIComponent(item.slice(index + 1))];
-      })
-  );
+  const result = {};
+  for (const rawItem of header.split(';')) {
+    const item = rawItem.trim();
+    if (!item) continue;
+    const index = item.indexOf('=');
+    if (index <= 0) continue;
+    const key = item.slice(0, index).trim();
+    const rawValue = item.slice(index + 1);
+    try {
+      result[key] = decodeURIComponent(rawValue);
+    } catch {
+      result[key] = rawValue;
+    }
+  }
+  return result;
 }
 
 function authed(req) {
@@ -75,9 +80,18 @@ function authed(req) {
   return Boolean((bearer && sessions.has(bearer)) || (cookies.openray_session && sessions.has(cookies.openray_session)));
 }
 
-async function bodyJson(req) {
+async function bodyJson(req, maxBytes = 4 * 1024 * 1024) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      const error = new Error('Тело запроса слишком большое');
+      error.status = 413;
+      throw error;
+    }
+    chunks.push(chunk);
+  }
   if (!chunks.length) return {};
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
@@ -207,11 +221,18 @@ function validLogLevel(value) {
   return ['none', 'error', 'warning', 'info', 'debug'].includes(level) ? level : 'warning';
 }
 
+function isPathInside(parentDir, targetPath) {
+  const base = resolve(parentDir);
+  const resolved = resolve(targetPath);
+  return resolved === base || resolved.startsWith(base + sep);
+}
+
 function cleanLogPath(value, fallback) {
   const clean = String(value || '').trim();
   if (!clean || clean === '<nil>') return fallback;
-  if (process.platform !== 'win32' && !clean.startsWith('/')) return fallback;
-  return clean;
+  const candidate = resolve(dataDir, clean);
+  if (!isPathInside(dataDir, candidate)) return fallback;
+  return candidate;
 }
 
 async function fileSize(path) {
@@ -423,7 +444,7 @@ async function maintainLogFiles(restart = false) {
   }
   const maxBytes = Number(settings.maxSizeMb || 2) * 1024 * 1024;
   const copies = Number(settings.rotateCopies ?? 1);
-  if (maxBytes <= 0 || copies <= 0) return { ok: true, rotated: [] };
+  if (maxBytes <= 0 || copies < 0) return { ok: true, rotated: [] };
   const rotated = [];
   const errors = [];
   for (const path of await configuredLogPaths()) {
@@ -588,6 +609,20 @@ async function coreReleases() {
   };
 }
 
+function isNewerSemverTag(candidate, current) {
+  const parse = (value) => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(String(value || '').trim());
+    return match ? match.slice(1).map(Number) : null;
+  };
+  const next = parse(candidate);
+  const cur = parse(current);
+  if (!next || !cur) return Boolean(candidate && current && current !== 'dev' && candidate !== current);
+  for (let i = 0; i < 3; i += 1) {
+    if (next[i] !== cur[i]) return next[i] > cur[i];
+  }
+  return false;
+}
+
 async function appRelease() {
   const asset = ruOpenRayAssetName();
   const response = await fetch('https://api.github.com/repos/AceAsket/RuOpenRay/releases?per_page=1', {
@@ -632,7 +667,7 @@ async function appRelease() {
       assetUrl: match?.browser_download_url || '',
       assetSize: match?.size || 0,
       current: appVersion,
-      update: Boolean(tag && tag !== appVersion)
+      update: isNewerSemverTag(tag, appVersion)
     }
   };
 }
@@ -1003,8 +1038,10 @@ async function geoSchedule() {
 
 function cleanScheduleTime(value) {
   const [rawHour, rawMinute] = String(value || '04:20').split(':');
-  const hour = Math.min(23, Math.max(0, Number.parseInt(rawHour, 10) || 4));
-  const minute = Math.min(59, Math.max(0, Number.parseInt(rawMinute, 10) || 20));
+  const parsedHour = Number.parseInt(rawHour, 10);
+  const parsedMinute = Number.parseInt(rawMinute, 10);
+  const hour = Math.min(23, Math.max(0, Number.isFinite(parsedHour) ? parsedHour : 4));
+  const minute = Math.min(59, Math.max(0, Number.isFinite(parsedMinute) ? parsedMinute : 20));
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
@@ -1104,47 +1141,6 @@ async function updateGeo(payload = {}) {
     restart,
     status: await geoStatus(),
     stdout: concatOutput(...updates, restart)
-  };
-}
-
-async function updateGeoLegacy(payload = {}) {
-  let geoipUrl = String(payload.geoipUrl || '').trim();
-  let geositeUrl = String(payload.geositeUrl || '').trim();
-  let mode = 'custom';
-  let target = '';
-  const preset = geoPresets().find((item) => item.id === payload.preset);
-  if (preset) {
-    if (!preset.installable) return { ok: false, stderr: 'Этот источник добавлен как справочный и не устанавливается в Xray автоматически' };
-    mode = preset.mode || 'replace';
-    target = preset.target || '';
-    geoipUrl = preset.geoipUrl;
-    geositeUrl = preset.geositeUrl;
-  }
-  if (mode === 'extra-geosite') {
-    if (!geositeUrl || !target) return { ok: false, stderr: 'Для дополнительного geosite-файла не задана ссылка или имя файла' };
-    const geosite = await downloadGeoFile(target, geositeUrl);
-    let restart = { ok: true, stdout: '' };
-    if (geosite.ok) restart = await serviceAction('restart');
-    return {
-      ok: Boolean(geosite.ok && restart.ok),
-      geosite,
-      restart,
-      status: await geoStatus(),
-      stdout: concatOutput(geosite, restart)
-    };
-  }
-  if (!geoipUrl || !geositeUrl) return { ok: false, stderr: 'Укажите ссылки на geoip.dat и geosite.dat' };
-  const geoip = await downloadGeoFile('geoip.dat', geoipUrl);
-  const geosite = await downloadGeoFile('geosite.dat', geositeUrl);
-  let restart = { ok: true, stdout: '' };
-  if (geoip.ok && geosite.ok) restart = await serviceAction('restart');
-  return {
-    ok: Boolean(geoip.ok && geosite.ok && restart.ok),
-    geoip,
-    geosite,
-    restart,
-    status: await geoStatus(),
-    stdout: concatOutput(geoip, geosite, restart)
   };
 }
 
@@ -1452,9 +1448,13 @@ async function validateConfig(config = null) {
   if (process.platform === 'win32') {
     return { ok: true, stdout: 'dev-mode: JSON корректен; бинарник xray на Windows не проверялся' };
   }
-  const tmp = join(dataDir, `.test-${Date.now()}.json`);
+  const tmp = join(dataDir, `.test-${Date.now()}-${randomBytes(4).toString('hex')}.json`);
   await writeFile(tmp, JSON.stringify(payload, null, 2));
-  return command('xray', ['run', '-test', '-config', tmp], 10000);
+  try {
+    return await command('xray', ['run', '-test', '-config', tmp], 10000);
+  } finally {
+    await unlink(tmp).catch(() => {});
+  }
 }
 
 async function fileExists(path) {
@@ -2242,10 +2242,12 @@ async function latestBackup() {
 async function restoreBackup(requestedPath = '') {
   let backupPath = String(requestedPath || '').trim();
   if (!backupPath) backupPath = (await latestBackup()).path;
-  if (!backupPath.startsWith(backupDir)) backupPath = join(backupDir, basename(backupPath));
-  const normalizedBackupDir = normalize(backupDir);
-  const normalizedBackupPath = normalize(backupPath);
-  if (!normalizedBackupPath.startsWith(normalizedBackupDir)) return { ok: false, stderr: 'можно восстановить только файл из backup-каталога' };
+  const resolvedBackupDir = resolve(backupDir);
+  if (!isPathInside(resolvedBackupDir, backupPath)) backupPath = join(resolvedBackupDir, basename(backupPath));
+  const normalizedBackupPath = resolve(backupPath);
+  if (normalizedBackupPath === resolvedBackupDir || !normalizedBackupPath.startsWith(resolvedBackupDir + sep)) {
+    return { ok: false, stderr: 'можно восстановить только файл из backup-каталога' };
+  }
   const payload = JSON.parse(await readFile(normalizedBackupPath, 'utf8'));
   const test = await validateConfig(payload);
   const analysis = await analyzeConfig(payload);
@@ -2261,6 +2263,10 @@ async function api(req, res, pathname) {
     const payload = await bodyJson(req);
     if (!safeEqual(payload.password || '', authSecret)) return json(res, 401, { ok: false, error: 'Неверный пароль' });
     const session = randomBytes(24).toString('hex');
+    if (sessions.size >= 256) {
+      const oldest = sessions.values().next().value;
+      if (oldest) sessions.delete(oldest);
+    }
     sessions.add(session);
     res.setHeader('set-cookie', `openray_session=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/`);
     return json(res, 200, { ok: true, token: session });
@@ -2311,7 +2317,7 @@ async function api(req, res, pathname) {
   if (pathname === '/api/install/plan' && req.method === 'GET') return json(res, 200, await installPlan());
   if (pathname === '/api/network/tcp-fast-open' && req.method === 'GET') return json(res, 200, await tcpFastOpenStatus());
   if (pathname === '/api/network/tcp-fast-open' && req.method === 'POST') return json(res, 200, await setTcpFastOpen(boolPayload(await bodyJson(req), 'enabled', true)));
-  if (pathname === '/api/firewall/status' && req.method === 'GET') return json(res, 200, { ok: true, available: false, active: false, persistent: false, routerMode: 'dev-mode', nftPath: '/etc/nftables.d/ruopenray.nft', hotplugPath: '/etc/hotplug.d/iface/90-ruopenray-tproxy' });
+  if (pathname === '/api/firewall/status' && req.method === 'GET') return json(res, 200, { ok: true, available: false, active: false, persistent: false, routerMode: 'dev-mode', nftPath: '/etc/nftables.d/99-ruopenray.nft', hotplugPath: '/etc/hotplug.d/iface/90-ruopenray-tproxy' });
   if (pathname === '/api/firewall/apply' && req.method === 'POST') return json(res, 200, { ok: false, available: false, error: 'dev-mode: firewall applies only on OpenWrt' });
   if (pathname === '/api/firewall/disable' && req.method === 'POST') return json(res, 200, { ok: true, available: false, active: false, persistent: false });
   if (pathname === '/api/core/releases' && req.method === 'GET') return json(res, 200, await coreReleases());
@@ -2373,7 +2379,7 @@ async function api(req, res, pathname) {
     return json(res, 200, await scanSni(payload));
   }
   if (pathname === '/api/domain-monitor' && req.method === 'GET') {
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    const url = new URL(req.url, 'http://localhost');
     return json(res, 200, await domainMonitor({ limit: Number(url.searchParams.get('limit') || 1000) }));
   }
   if (pathname === '/api/domain-monitor' && req.method === 'POST') {
@@ -2381,7 +2387,7 @@ async function api(req, res, pathname) {
     return json(res, 200, await controlDomainMonitor(String(payload.action || '').trim()));
   }
   if (pathname === '/api/logs') {
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    const url = new URL(req.url, 'http://localhost');
     return text(res, 200, await logs({
       kind: url.searchParams.get('kind') || 'error',
       q: url.searchParams.get('q') || '',
@@ -2402,13 +2408,27 @@ async function api(req, res, pathname) {
 }
 
 async function staticFile(req, res, pathname) {
-  const requested = pathname === '/' ? '/index.html' : pathname;
-  const path = normalize(join(publicDir, requested));
-  if (!path.startsWith(publicDir)) return text(res, 403, 'Forbidden');
+  let decoded;
   try {
-    const type = contentTypes.get(extname(path)) || 'application/octet-stream';
-    res.writeHead(200, { 'content-type': type });
-    createReadStream(path).pipe(res);
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return text(res, 400, 'Bad Request');
+  }
+  const requested = decoded === '/' ? '/index.html' : decoded;
+  const rootDir = resolve(publicDir);
+  const filePath = resolve(rootDir, '.' + requested);
+  if (filePath !== rootDir && !filePath.startsWith(rootDir + sep)) return text(res, 403, 'Forbidden');
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) return text(res, 404, 'Not found');
+    const type = contentTypes.get(extname(filePath)) || 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type, 'x-content-type-options': 'nosniff' });
+    const stream = createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) text(res, 500, 'Read error');
+      else res.destroy();
+    });
+    stream.pipe(res);
   } catch {
     text(res, 404, 'Not found');
   }
@@ -2418,11 +2438,11 @@ await ensureData();
 
 createServer(async (req, res) => {
   try {
-    const { pathname } = new URL(req.url, `http://${req.headers.host}`);
+    const { pathname } = new URL(req.url, 'http://localhost');
     if (pathname.startsWith('/api/')) return await api(req, res, pathname);
     return await staticFile(req, res, pathname);
   } catch (error) {
-    json(res, 500, { ok: false, error: error.message });
+    json(res, error?.status || 500, { ok: false, error: error.message });
   }
 }).listen(port, host, () => {
   console.log(`RuOpenRay UI listening on http://${host}:${port}`);

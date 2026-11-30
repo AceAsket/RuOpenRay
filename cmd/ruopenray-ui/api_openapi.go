@@ -84,12 +84,13 @@ func apiEndpoints() []apiEndpoint {
 		{"get", "/version", "System", "Get API and application version", "Public endpoint used by integrations to discover RuOpenRay.", "", "VersionResponse"},
 		{"get", "/openapi.json", "System", "Get OpenAPI schema", "Public machine-readable OpenAPI 3.0 schema.", "", "Object"},
 		{"post", "/login", "Auth", "Login with panel password", "Creates a session cookie and returns a token. Set remember=true for a signed long-lived token.", "LoginRequest", "LoginResponse"},
-		{"post", "/logout", "Auth", "Revoke current session", "Revokes the bearer/cookie session and expires its cookie. Remembered session revocation persists across restarts.", "GenericObject", "OkResponse"},
+		{"post", "/logout", "Auth", "Revoke current session", "Revokes the bearer/cookie session and expires its cookie. Remembered session revocation persists across restarts.", "", "OkResponse"},
 		{"get", "/auth/check", "Auth", "Check current session", "Returns ok=true when Authorization bearer token or session cookie is accepted.", "", "OkResponse"},
 		{"get", "/status", "System", "Get router and Xray status", "Main dashboard snapshot: service state, resources, compatibility detectors, versions and warnings.", "", "Object"},
 		{"get", "/setup/snapshot", "Backups", "Get wizard recovery snapshot", "Returns the private durable config/DNS/firewall snapshot and its revision. Requires authentication.", "", "Object"},
 		{"post", "/setup/snapshot", "Backups", "Save wizard recovery snapshot", "Requires snapshot and expectedRevision. Rejects stale writers and replacement of an incomplete operation's original snapshot.", "GenericObject", "Object"},
 		{"delete", "/setup/snapshot", "Backups", "Forget wizard recovery snapshot", "Requires expectedRevision; never removes a newer snapshot saved by another tab.", "GenericObject", "Object"},
+		{"get", "/app/update-ready", "System", "Local self-update readiness probe", "Internal loopback readiness probe authorized via X-RuOpenRay-Update-Token.", "", "Object"},
 		{"get", "/app/update-status", "System", "Get self-update watchdog result", "Reports independent readiness verification or rollback. Requires authentication; contains no update probe token.", "", "Object"},
 		{"post", "/service", "System", "Control Xray service", "Start, stop or restart managed Xray service.", "GenericObject", "Object"},
 		{"post", "/compat/stop-ruopenray", "System", "Stop RuOpenRay mode", "Disables RuOpenRay interception and stops managed Xray without deleting third-party services.", "", "Object"},
@@ -101,7 +102,7 @@ func apiEndpoints() []apiEndpoint {
 		{"get", "/amnezia/status", "AmneziaWG", "Get AmneziaWG status", "Detects awg/wg interfaces, service state, routes and the future RuOpenRay split-routing plan.", "", "Object"},
 		{"get", "/amnezia/config", "AmneziaWG", "Get saved AmneziaWG client config", "Returns the saved client config for editing.", "", "Object"},
 		{"post", "/amnezia/config", "AmneziaWG", "Save AmneziaWG client config", "Validates and stores an AmneziaWG client config without starting the tunnel.", "GenericObject", "Object"},
-		{"post", "/amnezia/config/delete", "AmneziaWG", "Delete saved AmneziaWG client config", "", "GenericObject", "Object"},
+		{"post", "/amnezia/config/delete", "AmneziaWG", "Delete saved AmneziaWG client config", "", "", "Object"},
 		{"post", "/amnezia/profile/load", "AmneziaWG", "Load AmneziaWG profile", "Loads a saved profile config into the editor.", "GenericObject", "Object"},
 		{"post", "/amnezia/profile/activate", "AmneziaWG", "Activate AmneziaWG profile", "Copies a saved profile to the active client config without starting the tunnel.", "GenericObject", "Object"},
 		{"post", "/amnezia/profile/pool", "AmneziaWG", "Save AmneziaWG profile pool", "Stores selected AmneziaWG profiles, balancing strategy and Xray integration mode.", "GenericObject", "Object"},
@@ -122,7 +123,7 @@ func apiEndpoints() []apiEndpoint {
 		{"post", "/config/test", "Config", "Validate config", "Runs Xray config validation and RuOpenRay geo/routing checks.", "ConfigRequest", "Object"},
 		{"post", "/config/analyze", "Config", "Analyze config", "Returns a UI-oriented analysis of routes, outbounds, DNS and inbounds.", "ConfigRequest", "Object"},
 		{"post", "/config/apply", "Config", "Apply config", "Validates, backs up and writes the config. Rule-list-only changes can use the local RoutingService without restart; other changes or unavailable preflight use the regular restart. Hot RPC failures restore the previous rules and config. Optional unique operationId correlates read-only progress; reusing a retained ID returns 409 with duplicate=true. Responses include operationId, progress and restart.mode (hot-routing or restart).", "ConfigApplyRequest", "Object"},
-		{"post", "/config/routing-api", "Config", "Prepare local routing API", "Returns config with RoutingService on an existing loopback API or a new 127.0.0.1:10086 listener. Does not write a draft, active config or restart services. Client must use revision-guarded draft/apply endpoints to activate it once.", "GenericObject", "Object"},
+		{"post", "/config/routing-api", "Config", "Prepare local routing API", "Returns config with RoutingService on an existing loopback API or a new 127.0.0.1:10086 listener. Does not write a draft, active config or restart services. Client must use revision-guarded draft/apply endpoints to activate it once.", "ConfigRequest", "Object"},
 		{"get", "/config/apply-progress", "Config", "Get apply progress", "Authenticated read-only progress; remains available while the single apply POST holds the mutation lock. Unknown operations return 404; terminal records are retained for up to 30 minutes, with a maximum of 16 records.", "", "ConfigApplyProgress"},
 
 		{"get", "/firewall/status", "Firewall", "Get interception status", "Current RuOpenRay nftables/firewall, policy routing and LAN interception state.", "", "Object"},
@@ -193,7 +194,7 @@ func apiEndpoints() []apiEndpoint {
 		{"post", "/profiles/activate", "Profiles", "Activate profile", "", "GenericObject", "Object"},
 
 		{"get", "/diagnostics", "Diagnostics", "Get diagnostics snapshot", "Router, Xray, DNS, B4, firewall and service diagnostics.", "", "Object"},
-		{"get", "/diagnostics/package", "Diagnostics", "Download diagnostic package", "Returns a zip archive with sanitized config, status and command outputs.", "", "Binary"},
+		{"get", "/diagnostics/package", "Diagnostics", "Download diagnostic package", "Returns a gzipped tar archive (.tar.gz) with sanitized config, status, command outputs and log tails.", "", "Gzip"},
 		{"post", "/diagnostics/http-probe", "Diagnostics", "Run router HTTP probe", "", "GenericObject", "Object"},
 		{"post", "/diagnostics/domain-probe", "Diagnostics", "Run domain proxy probe", "", "GenericObject", "Object"},
 		{"post", "/diagnostics/tls-stability", "Diagnostics", "Compare repeated TLS 1.2/1.3 HTTPS requests", "Uses isolated SOCKS Xray processes and verifies certificates and up to 1 MiB of each response body. Compares direct, selected proxy and an optional fragment-free copy. Does not alter active configuration. target, tag, attempts (1-10), timeoutMs (1000-8000), compareFragment; per-route budget <=40s.", "GenericObject", "Object"},
@@ -216,7 +217,7 @@ func apiEndpoints() []apiEndpoint {
 		{"get", "/geo/download", "Geo", "Download geodata file", "Query parameter: file.", "", "Binary"},
 		{"post", "/geo/delete", "Geo", "Delete geodata file", "", "GenericObject", "Object"},
 		{"post", "/geo/schedule", "Geo", "Save geodata update schedule", "", "GenericObject", "Object"},
-		{"post", "/geo/cleanup", "Geo", "Cleanup geodata backups", "", "GenericObject", "Object"},
+		{"post", "/geo/cleanup", "Geo", "Cleanup geodata backups", "", "", "Object"},
 
 		{"post", "/import", "Servers", "Import server link", "", "GenericObject", "Object"},
 		{"post", "/import/preview", "Servers", "Preview import", "", "GenericObject", "Object"},
@@ -256,26 +257,54 @@ func addOpenAPIEndpoint(paths map[string]any, endpoint apiEndpoint) {
 		item = map[string]any{}
 		paths[endpoint.path] = item
 	}
+	responses := map[string]any{
+		"200": map[string]any{
+			"description": "OK",
+			"content":     openAPIResponseContent(endpoint.response),
+		},
+		"400": map[string]any{
+			"description": "Bad request",
+			"content":     openAPIJSONRef("ErrorResponse"),
+		},
+		"401": map[string]any{
+			"description": "Unauthorized",
+			"content":     openAPIJSONRef("ErrorResponse"),
+		},
+		"404": map[string]any{
+			"description": "Not found",
+			"content":     openAPIJSONRef("ErrorResponse"),
+		},
+		"500": map[string]any{
+			"description": "Internal error",
+			"content":     openAPIJSONRef("ErrorResponse"),
+		},
+	}
+	if endpoint.method != "get" {
+		responses["403"] = map[string]any{"description": "CSRF check failed", "content": openAPIJSONRef("ErrorResponse")}
+		responses["413"] = map[string]any{"description": "Payload too large", "content": openAPIJSONRef("ErrorResponse")}
+		if apiMutatesState(endpoint.path) {
+			responses["409"] = map[string]any{"description": "Conflict or another mutation is in progress", "content": openAPIJSONRef("ErrorResponse")}
+		}
+	}
+	switch endpoint.path {
+	case "/firewall/map":
+		responses["405"] = map[string]any{"description": "Method not allowed", "content": openAPIJSONRef("ErrorResponse")}
+	case "/config/apply":
+		responses["422"] = map[string]any{"description": "Validation failed", "content": openAPIJSONRef("ErrorResponse")}
+	case "/config/draft", "/setup/snapshot":
+		if endpoint.method != "get" {
+			responses["428"] = map[string]any{"description": "Precondition required (missing expectedRevision)", "content": openAPIJSONRef("ErrorResponse")}
+		}
+	case "/login", "/sni/scan":
+		responses["429"] = map[string]any{"description": "Rate limited or busy", "content": openAPIJSONRef("ErrorResponse")}
+	}
 	operation := map[string]any{
 		"tags":        []string{endpoint.tag},
 		"summary":     endpoint.summary,
 		"description": endpoint.description,
-		"responses": map[string]any{
-			"200": map[string]any{
-				"description": "OK",
-				"content":     openAPIResponseContent(endpoint.response),
-			},
-			"401": map[string]any{
-				"description": "Unauthorized",
-				"content":     openAPIJSONRef("ErrorResponse"),
-			},
-			"404": map[string]any{
-				"description": "Not found",
-				"content":     openAPIJSONRef("ErrorResponse"),
-			},
-		},
+		"responses":   responses,
 	}
-	if endpoint.path != "/version" && endpoint.path != "/openapi.json" && endpoint.path != "/login" {
+	if endpoint.path != "/version" && endpoint.path != "/openapi.json" && endpoint.path != "/login" && endpoint.path != "/app/update-ready" {
 		operation["security"] = []map[string][]string{{"BearerAuth": {}}, {"SessionCookie": {}}}
 	}
 	if endpoint.request != "" {
@@ -284,11 +313,40 @@ func addOpenAPIEndpoint(paths map[string]any, endpoint apiEndpoint) {
 			"content":  openAPIRequestContent(endpoint.request),
 		}
 	}
-	if endpoint.path == "/backup/full/download" {
+	switch endpoint.path {
+	case "/backup/full/download":
 		operation["parameters"] = []map[string]any{{"name": "path", "in": "query", "required": true, "schema": map[string]string{"type": "string"}}}
-	}
-	if endpoint.path == "/config/apply-progress" {
+	case "/config/apply-progress":
 		operation["parameters"] = []map[string]any{{"name": "operationId", "in": "query", "required": true, "schema": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,96}$"}}}
+	case "/profiles/get":
+		operation["parameters"] = []map[string]any{{"name": "name", "in": "query", "required": true, "schema": map[string]string{"type": "string"}}}
+	case "/domain-monitor":
+		if endpoint.method == "get" {
+			operation["parameters"] = []map[string]any{{"name": "limit", "in": "query", "required": false, "schema": map[string]string{"type": "integer"}}}
+		}
+	case "/logs":
+		operation["parameters"] = []map[string]any{
+			{"name": "kind", "in": "query", "required": false, "schema": map[string]string{"type": "string"}},
+			{"name": "lines", "in": "query", "required": false, "schema": map[string]string{"type": "integer"}},
+			{"name": "q", "in": "query", "required": false, "schema": map[string]string{"type": "string"}},
+			{"name": "level", "in": "query", "required": false, "schema": map[string]string{"type": "string"}},
+			{"name": "sort", "in": "query", "required": false, "schema": map[string]string{"type": "string"}},
+		}
+	case "/geo/catalog":
+		if endpoint.method == "get" {
+			operation["parameters"] = []map[string]any{
+				{"name": "kind", "in": "query", "required": false, "schema": map[string]string{"type": "string"}},
+				{"name": "code", "in": "query", "required": false, "schema": map[string]string{"type": "string"}},
+				{"name": "full", "in": "query", "required": false, "schema": map[string]string{"type": "boolean"}},
+				{"name": "file", "in": "query", "required": false, "schema": map[string]string{"type": "string"}},
+			}
+		}
+	case "/geo/download":
+		operation["parameters"] = []map[string]any{{"name": "file", "in": "query", "required": true, "schema": map[string]string{"type": "string"}}}
+	case "/app/releases":
+		operation["parameters"] = []map[string]any{{"name": "channel", "in": "query", "required": false, "schema": map[string]string{"type": "string"}}}
+	case "/subscriptions/fallback-progress":
+		operation["parameters"] = []map[string]any{{"name": "tag", "in": "query", "required": false, "schema": map[string]string{"type": "string"}}}
 	}
 	item[endpoint.method] = operation
 }
@@ -370,6 +428,8 @@ func openAPIRequestContent(schemaName string) map[string]any {
 
 func openAPIResponseContent(schemaName string) map[string]any {
 	switch schemaName {
+	case "Gzip":
+		return map[string]any{"application/gzip": map[string]any{"schema": map[string]string{"type": "string", "format": "binary"}}}
 	case "Zip":
 		return map[string]any{"application/zip": map[string]any{"schema": map[string]string{"type": "string", "format": "binary"}}}
 	case "Binary":

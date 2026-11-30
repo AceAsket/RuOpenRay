@@ -288,34 +288,67 @@ func OutboundProtocols(cfg map[string]any) map[string]string {
 	return result
 }
 
+type statCounterValue uint64
+
+func (v *statCounterValue) UnmarshalJSON(data []byte) error {
+	raw := strings.TrimSpace(string(data))
+	if raw == "" || raw == "null" {
+		*v = 0
+		return nil
+	}
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		var text string
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			*v = 0
+			return nil
+		}
+		parsed, err := strconv.ParseUint(text, 10, 64)
+		if err != nil {
+			return err
+		}
+		*v = statCounterValue(parsed)
+		return nil
+	}
+	var parsed uint64
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return err
+	}
+	*v = statCounterValue(parsed)
+	return nil
+}
+
 func ParseOutput(stdout string) map[string]uint64 {
 	counters := map[string]uint64{}
 	var payload struct {
 		Stat []struct {
-			Name  string `json:"name"`
-			Value uint64 `json:"value"`
+			Name  string           `json:"name"`
+			Value statCounterValue `json:"value"`
 		} `json:"stat"`
 		Stats []struct {
-			Name  string `json:"name"`
-			Value uint64 `json:"value"`
+			Name  string           `json:"name"`
+			Value statCounterValue `json:"value"`
 		} `json:"stats"`
 	}
 	if json.Unmarshal([]byte(stdout), &payload) == nil {
 		for _, item := range payload.Stat {
 			if item.Name != "" {
-				counters[item.Name] = item.Value
+				counters[item.Name] = uint64(item.Value)
 			}
 		}
 		for _, item := range payload.Stats {
 			if item.Name != "" {
-				counters[item.Name] = item.Value
+				counters[item.Name] = uint64(item.Value)
 			}
 		}
 		if len(counters) > 0 {
 			return counters
 		}
 	}
-	re := regexp.MustCompile(`(?s)name:\s*"?([^"\s]+)"?.{0,120}?value:\s*(\d+)`)
+	re := regexp.MustCompile(`(?s)name:\s*"?([^"\s]+)"?.{0,120}?value:\s*"?(\d+)"?`)
 	for _, match := range re.FindAllStringSubmatch(stdout, -1) {
 		value, _ := strconv.ParseUint(match[2], 10, 64)
 		counters[strings.TrimSpace(match[1])] = value
@@ -323,7 +356,7 @@ func ParseOutput(stdout string) map[string]uint64 {
 	if len(counters) > 0 {
 		return counters
 	}
-	lineRe := regexp.MustCompile(`(?m)(outbound>>>[^\s:]+>>>traffic>>>(?:uplink|downlink))\D+(\d+)`)
+	lineRe := regexp.MustCompile(`(?m)((?:outbound|user)>>>[^\s:]+>>>traffic>>>(?:uplink|downlink))\D+(\d+)`)
 	for _, match := range lineRe.FindAllStringSubmatch(stdout, -1) {
 		value, _ := strconv.ParseUint(match[2], 10, 64)
 		counters[strings.TrimSpace(match[1])] = value

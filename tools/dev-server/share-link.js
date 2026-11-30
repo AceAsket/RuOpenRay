@@ -3,12 +3,20 @@ function decodeBase64Url(value) {
   return Buffer.from(padded, 'base64').toString('utf8');
 }
 
+function safeDecodeComponent(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function parseShareLink(link) {
   const trimmed = String(link || '').trim();
   if (!trimmed) throw new Error('Пустая ссылка для импорта');
-  const url = new URL(trimmed);
-  if (url.protocol === 'vmess:') {
-    const raw = JSON.parse(decodeBase64Url(url.pathname));
+  if (/^vmess:\/\//i.test(trimmed)) {
+    const encoded = trimmed.slice('vmess://'.length).split('#')[0].trim();
+    const raw = JSON.parse(decodeBase64Url(encoded));
     return {
       tag: raw.ps || raw.add || 'vmess-out',
       protocol: 'vmess',
@@ -24,13 +32,14 @@ export function parseShareLink(link) {
       streamSettings: { network: raw.net || 'tcp', security: raw.tls || 'none' }
     };
   }
+  const url = new URL(trimmed);
 
   const protocol = url.protocol.replace(':', '');
   if (!['vless', 'trojan', 'ss'].includes(protocol)) {
     throw new Error(`Неподдерживаемый протокол ссылки: ${protocol}`);
   }
 
-  const tag = decodeURIComponent(url.hash.replace(/^#/, '')) || `${protocol}-out`;
+  const tag = safeDecodeComponent(url.hash.replace(/^#/, '')) || `${protocol}-out`;
   const address = url.hostname.replace(/^\[|\]$/g, '');
   const port = Number(url.port || 443);
   const query = Object.fromEntries(url.searchParams.entries());
@@ -80,7 +89,7 @@ export function parseShareLink(link) {
     return {
       tag,
       protocol,
-      settings: { servers: [{ address, port, password: decodeURIComponent(url.username + (url.password ? `:${url.password}` : '')) }] },
+      settings: { servers: [{ address, port, password: safeDecodeComponent(url.username + (url.password ? `:${url.password}` : '')) }] },
       streamSettings
     };
   }
@@ -90,7 +99,7 @@ export function parseShareLink(link) {
       tag,
       protocol: 'shadowsocks',
       settings: {
-        servers: [{ address, port, method: query.method || '2022-blake3-aes-128-gcm', password: decodeURIComponent(url.username) }]
+        servers: [{ address, port, method: query.method || '2022-blake3-aes-128-gcm', password: safeDecodeComponent(url.username) }]
       }
     };
   }
@@ -103,7 +112,7 @@ export function parseShareLink(link) {
         {
           address,
           port,
-          users: [{ id: decodeURIComponent(url.username), encryption: query.encryption || 'none', flow: query.flow || undefined }]
+          users: [{ id: safeDecodeComponent(url.username), encryption: query.encryption || 'none', flow: query.flow || undefined }]
         }
       ]
     },

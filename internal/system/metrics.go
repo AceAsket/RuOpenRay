@@ -1,6 +1,7 @@
 package system
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -105,19 +106,21 @@ func TCPStats() map[string]any {
 
 func ConntrackStats() map[string]any {
 	file := "/proc/net/nf_conntrack"
-	body, err := os.ReadFile(file)
+	f, err := os.Open(file)
 	if err != nil {
 		file = "/proc/net/ip_conntrack"
-		body, err = os.ReadFile(file)
+		f, err = os.Open(file)
 	}
 	if err != nil {
 		return map[string]any{"ok": false, "total": 0, "tcp": 0, "udp": 0, "path": ""}
 	}
+	defer f.Close()
 	total := 0
 	tcp := 0
 	udp := 0
-	for _, line := range strings.Split(string(body), "\n") {
-		fields := strings.Fields(line)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
 		if len(fields) < 3 {
 			continue
 		}

@@ -30,7 +30,9 @@ func xrayCoreReleases() ([]map[string]any, error) {
 	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=50", nil)
 	req.Header.Set("accept", "application/vnd.github+json")
 	req.Header.Set("user-agent", "RuOpenRay UI")
-	resp, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+	client, cleanup := newSafeExternalHTTPClient(12*time.Second, true, nil)
+	defer cleanup()
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +131,8 @@ func tproxyModuleStatus(manager string) map[string]any {
 		case "apk":
 			ok = runTimeout(5*time.Second, "apk", "info", "-e", pkg)["ok"] == true
 		case "opkg":
-			ok = runTimeout(5*time.Second, "opkg", "status", pkg)["ok"] == true
+			out := runTimeout(5*time.Second, "opkg", "status", pkg)
+			ok = out["ok"] == true && strings.Contains(fmt.Sprint(out["stdout"]), "Status: install")
 		}
 		if ok {
 			installed = append(installed, pkg)
@@ -153,9 +156,27 @@ func tproxyModuleStatus(manager string) map[string]any {
 	}
 }
 
+var systemArchCache = struct {
+	sync.Mutex
+	items map[string]map[string]any
+}{
+	items: map[string]map[string]any{},
+}
+
 func systemArchitecture(manager string) map[string]any {
+	systemArchCache.Lock()
+	if cached, ok := systemArchCache.items[manager]; ok {
+		copyMap := make(map[string]any, len(cached))
+		for k, v := range cached {
+			copyMap[k] = v
+		}
+		systemArchCache.Unlock()
+		return copyMap
+	}
+	systemArchCache.Unlock()
+
 	uname := runTimeout(5*time.Second, "uname", "-m")
-	return map[string]any{
+	arch := map[string]any{
 		"goos":           runtime.GOOS,
 		"goarch":         runtime.GOARCH,
 		"uname":          firstLine(fmt.Sprint(uname["stdout"]), runtime.GOARCH),
@@ -163,6 +184,14 @@ func systemArchitecture(manager string) map[string]any {
 		"packageArch":    packageArchitecture(manager),
 		"githubAsset":    xrayAssetName(),
 	}
+	systemArchCache.Lock()
+	stored := make(map[string]any, len(arch))
+	for k, v := range arch {
+		stored[k] = v
+	}
+	systemArchCache.items[manager] = stored
+	systemArchCache.Unlock()
+	return arch
 }
 
 func findReleaseAsset(version string) (string, string, error) {
@@ -187,11 +216,11 @@ func (s *serverState) updateCore(version string, keepBackup bool) map[string]any
 		return map[string]any{"ok": false, "stderr": "Обновление Xray уже выполняется"}
 	}
 	defer coreUpdateMu.Unlock()
-	before := firstLine(fmt.Sprint(run("xray", "version")["stdout"]), "xray не найден")
+	before := firstLine(fmt.Sprint(runTimeout(5*time.Second, "xray", "version")["stdout"]), "xray не найден")
 	if version != "" && version != "<nil>" {
 		result := s.installCoreRelease(version, keepBackup)
 		result["before"] = before
-		result["after"] = firstLine(fmt.Sprint(run("xray", "version")["stdout"]), "xray не найден")
+		result["after"] = firstLine(fmt.Sprint(runTimeout(5*time.Second, "xray", "version")["stdout"]), "xray не найден")
 		result["packageManager"] = "github-release"
 		return result
 	}
@@ -224,7 +253,7 @@ func (s *serverState) updateCore(version string, keepBackup bool) map[string]any
 		return map[string]any{"ok": false, "stderr": "Не найден пакетный менеджер apk или opkg"}
 	}
 
-	after := firstLine(fmt.Sprint(run("xray", "version")["stdout"]), "xray не найден")
+	after := firstLine(fmt.Sprint(runTimeout(5*time.Second, "xray", "version")["stdout"]), "xray не найден")
 	enable := s.enableXrayServiceConfig()
 	arch := systemArchitecture(manager)
 	restart := s.serviceAction("restart")

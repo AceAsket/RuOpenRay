@@ -308,6 +308,14 @@ func (s *serverState) analyzeConfig(cfg map[string]any) map[string]any {
 			if strings.HasPrefix(ip, "geoip:") && !fileExists(geoipPath) {
 				warnings = append(warnings, fmt.Sprintf("Правило %d: geoip требует %s", index+1, geoipPath))
 			}
+			if strings.HasPrefix(ip, "ext:") {
+				file := extDatFile(ip)
+				if file == "" {
+					warnings = append(warnings, fmt.Sprintf("Правило %d: ext-список IP указан без имени .dat файла", index+1))
+				} else if !fileExists(filepath.Join(s.cfg.GeoDir, file)) {
+					warnings = append(warnings, fmt.Sprintf("Правило %d: ext-списку IP нужен %s", index+1, filepath.Join(s.cfg.GeoDir, file)))
+				}
+			}
 		}
 	}
 	if hasTransparentInbound && !hasTransparentCatchAll {
@@ -318,6 +326,24 @@ func (s *serverState) analyzeConfig(cfg map[string]any) map[string]any {
 		warnings = append(warnings, fmt.Sprintf("transparent_ipv4 не имеет явного catch-all правила. Xray отправит весь unmatched LAN traffic в первый outbound %q; при перехвате всех портов это может увести SSH/RTSP/DNS и служебные соединения через proxy.", defaultTag))
 	}
 	return map[string]any{"ok": len(errors) == 0, "errors": errors, "warnings": warnings, "info": info, "counts": counts}
+}
+
+func hasExtraRuleMatcher(rule map[string]any) bool {
+	if len(asArray(rule["protocol"])) > 0 || len(asArray(rule["user"])) > 0 || len(asArray(rule["localIP"])) > 0 {
+		return true
+	}
+	if !emptyRuleScalar(rule["sourcePort"]) {
+		return true
+	}
+	if attrs, ok := rule["attrs"].(map[string]any); ok && len(attrs) > 0 {
+		return true
+	}
+	if !emptyRuleScalar(rule["attrs"]) {
+		if _, isMap := rule["attrs"].(map[string]any); !isMap {
+			return true
+		}
+	}
+	return false
 }
 
 func isCatchAllRoutingRule(rule map[string]any) bool {
@@ -335,7 +361,7 @@ func isCatchAllRoutingRule(rule map[string]any) bool {
 	if tag == "" && balancerTag == "" {
 		return false
 	}
-	if len(asArray(rule["domain"])) > 0 || len(asArray(rule["ip"])) > 0 || len(asArray(rule["source"])) > 0 || len(asArray(rule["inboundTag"])) > 0 {
+	if len(asArray(rule["domain"])) > 0 || len(asArray(rule["ip"])) > 0 || len(asArray(rule["source"])) > 0 || len(asArray(rule["inboundTag"])) > 0 || hasExtraRuleMatcher(rule) {
 		return false
 	}
 	if network := strings.TrimSpace(fmt.Sprint(rule["network"])); network != "" && network != "<nil>" && !isAllNetworkRule(network) {
@@ -374,7 +400,7 @@ func isTransparentCatchAllRoutingRule(rule map[string]any) bool {
 	if !hasTransparent {
 		return false
 	}
-	if len(asArray(rule["domain"])) > 0 || len(asArray(rule["ip"])) > 0 || len(asArray(rule["source"])) > 0 {
+	if len(asArray(rule["domain"])) > 0 || len(asArray(rule["ip"])) > 0 || len(asArray(rule["source"])) > 0 || hasExtraRuleMatcher(rule) {
 		return false
 	}
 	if network := strings.TrimSpace(fmt.Sprint(rule["network"])); network != "" && network != "<nil>" && !isAllNetworkRule(network) {
@@ -436,6 +462,7 @@ func isEmptyCatchAllRoutingRule(rule map[string]any) bool {
 		len(asArray(rule["ip"])) == 0 &&
 		len(asArray(rule["source"])) == 0 &&
 		len(asArray(rule["inboundTag"])) == 0 &&
+		!hasExtraRuleMatcher(rule) &&
 		emptyRuleScalar(rule["network"]) &&
 		emptyRuleScalar(rule["port"])
 }

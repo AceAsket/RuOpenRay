@@ -10,10 +10,48 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
     state.setupWizardOpen = false;
     state.importDialog = '';
     state.amneziaImportDialog = false;
+    state.serverEditDialog = false;
+    state.profileEditorOpen = false;
     state.routeRuleDialog = false;
     state.routeBalancerDialog = false;
     state.routePresetDialog = false;
+    state.routeGroupDialog = false;
+    state.routeTargetReplaceDialog = false;
     state.firewallPreflightPrompt = null;
+  }
+
+  function hasOpenModalDialog() {
+    return Boolean(
+      state.coreDialogOpen
+      || state.installWizardOpen
+      || state.setupWizardOpen
+      || state.importDialog
+      || state.amneziaImportDialog
+      || state.serverEditDialog
+      || state.profileEditorOpen
+      || state.routeRuleDialog
+      || state.routeBalancerDialog
+      || state.routePresetDialog
+      || state.routeGroupDialog
+      || state.routeTargetReplaceDialog
+      || state.firewallPreflightPrompt
+    );
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.__ruopenrayEscapeCloseModal = () => {
+      if (state.setupApplying || state.setupRollbacking || state.coreUpdating || state.configApplying) return;
+      if (!hasOpenModalDialog()) return;
+      closeDialogsForNavigation();
+      render();
+    };
+    if (!document.__ruopenrayEscapeModalBound) {
+      document.__ruopenrayEscapeModalBound = true;
+      document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        document.__ruopenrayEscapeCloseModal?.();
+      });
+    }
   }
 
   document.querySelectorAll('[data-dashboard-server-page]').forEach((button) => {

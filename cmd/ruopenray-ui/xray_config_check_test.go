@@ -80,6 +80,8 @@ func TestIsCatchAllRoutingRule(t *testing.T) {
 		{name: "specific port", rule: map[string]any{"type": "field", "outboundTag": "direct", "port": "443"}, want: false},
 		{name: "domain rule", rule: map[string]any{"type": "field", "outboundTag": "direct", "domain": []any{"domain:example.com"}}, want: false},
 		{name: "network rule", rule: map[string]any{"type": "field", "outboundTag": "direct", "network": "udp"}, want: false},
+		{name: "protocol rule", rule: map[string]any{"type": "field", "outboundTag": "block", "protocol": []any{"bittorrent"}}, want: false},
+		{name: "user rule", rule: map[string]any{"type": "field", "outboundTag": "proxy", "user": []any{"alice@example"}}, want: false},
 		{name: "no target", rule: map[string]any{"type": "field"}, want: false},
 	}
 	for _, tt := range tests {

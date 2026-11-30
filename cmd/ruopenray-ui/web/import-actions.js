@@ -21,6 +21,9 @@ export function createImportActions({
       method: 'POST',
       body: JSON.stringify({ link: state.importLink, profileName: state.profileName, outboundTag: state.importOutboundTag })
     });
+    if (result?.ok === false || !result?.outbound) {
+      throw new Error(result?.error || 'Не удалось импортировать ссылку');
+    }
     await persistInferredServerMeta([result.outbound], { forcedCountry: state.importCountry });
     state.message = `Импортирован ${result.outbound.protocol} в профиль ${result.profile}`;
     state.importLink = '';
@@ -189,7 +192,10 @@ export function createImportActions({
       method: 'POST',
       body: JSON.stringify({ name, config: state.config })
     });
-    await request('/api/profiles/activate', { method: 'POST', body: JSON.stringify({ name }) });
+    const activated = await request('/api/profiles/activate', { method: 'POST', body: JSON.stringify({ name }) });
+    if (activated && typeof activated.activeRevision === 'string') {
+      state.activeConfigRevision = activated.activeRevision;
+    }
   }
 
   async function persistInferredServerMeta(outbounds = [], { tagMap = {}, forcedCountry = '' } = {}) {
@@ -274,8 +280,10 @@ export function createImportActions({
       method: 'POST',
       body: JSON.stringify({ link: state.importLink, outboundTag: state.importOutboundTag })
     });
+    if (result?.ok === false) throw new Error(result.error || 'Не удалось разобрать ссылку');
     state.importPreview = result;
-    state.message = `Распознано: ${result.items[0]?.protocol || 'сервер'} ${result.items[0]?.address || ''}`;
+    const first = Array.isArray(result?.items) ? result.items[0] : null;
+    state.message = `Распознано: ${first?.protocol || 'сервер'} ${first?.address || ''}`;
     render();
   }
 
@@ -284,6 +292,7 @@ export function createImportActions({
       method: 'POST',
       body: JSON.stringify({ url: subscriptionUrlWithAuth() })
     });
+    if (result?.ok === false) throw new Error(result.error || 'Не удалось загрузить подписку');
     state.subscriptionPreview = result;
     state.message = `Распознано: ${result.report?.accepted ?? result.items?.length ?? 0}; пропущено: ${result.report?.skipped || 0}`;
     render();
@@ -296,11 +305,13 @@ export function createImportActions({
       method: 'POST',
       body: JSON.stringify({ url: subscriptionUrlWithAuth(), profileName: state.profileName })
     });
+    if (result?.ok === false) throw new Error(result.error || 'Не удалось импортировать подписку');
     state.subscriptionUrl = '';
     state.subscriptionAuthPassword = '';
     state.subscriptionPreview = null;
     state.importDialog = '';
-    state.message = `Импортировано серверов: ${result.imported.length}. Профиль: ${result.profile}; пропущено: ${result.report?.skipped || 0}`;
+    const count = Array.isArray(result.imported) ? result.imported.length : 0;
+    state.message = `Импортировано серверов: ${count}. Профиль: ${result.profile}; пропущено: ${result.report?.skipped || 0}`;
     await refresh();
   }
 

@@ -406,3 +406,33 @@ func TestStepOKRejectsUnclassifiedMissingErrors(t *testing.T) {
 		t.Fatal("StepOK should reject real nft syntax errors")
 	}
 }
+
+func TestNativeNftSanitizesInterfacePortsIPsAndMetaDomains(t *testing.T) {
+	body, meta := NativeNft(map[string]any{
+		"routerMode":        "tproxy",
+		"lanInterface":      "br-lan\" } flush ruleset\n#",
+		"portMode":          "custom\nflush ruleset",
+		"ports":             []any{"80", "99999", "443-80", "0", "443"},
+		"devices":           []any{"192.168.1.10", "2001:db8::1"},
+		"directDomains":     []any{"example.com", "bad\nflush ruleset", "bad space"},
+		"killSwitchDomains": []any{"openai.com", "evil key=val"},
+	})
+	if meta["lanInterface"] != "br-lan" {
+		t.Fatalf("lanInterface = %#v, want br-lan", meta["lanInterface"])
+	}
+	if meta["portMode"] != "custom" {
+		t.Fatalf("portMode = %#v, want custom", meta["portMode"])
+	}
+	if !reflect.DeepEqual(meta["ports"], []string{"80", "443"}) {
+		t.Fatalf("ports = %#v, want [80 443]", meta["ports"])
+	}
+	if !reflect.DeepEqual(meta["devices"], []string{"192.168.1.10"}) {
+		t.Fatalf("devices = %#v, want IPv4 only", meta["devices"])
+	}
+	if !reflect.DeepEqual(meta["directDomains"], []string{"example.com"}) {
+		t.Fatalf("directDomains = %#v, want [example.com]", meta["directDomains"])
+	}
+	if strings.Contains(body, "flush ruleset") || strings.Contains(body, "2001:db8::1") {
+		t.Fatalf("unsanitized values leaked into nft:\n%s", body)
+	}
+}

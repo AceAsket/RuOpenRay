@@ -20,7 +20,7 @@ async function optionalRequest(request, path, fallback, timeoutMs = 3500) {
   }
 }
 
-export async function loadAppSnapshot({ request, text, logsUrl, appChannel = 'stable' }) {
+export async function loadAppSnapshot({ request, text, logsUrl, appChannel = 'stable', includeReleases = true }) {
   const [
     status,
     profiles,
@@ -50,8 +50,8 @@ export async function loadAppSnapshot({ request, text, logsUrl, appChannel = 'st
     () => request('/api/config/draft').catch(() => ({ ok: false, exists: false })),
     () => text(logsUrl()),
     () => request('/api/dhcp/leases').catch(() => ({ leases: [] })),
-    () => optionalRequest(request, '/api/core/releases', { releases: [], asset: '', error: true }, 15000),
-    () => optionalRequest(request, `/api/app/releases?channel=${appChannel}`, null),
+    () => (includeReleases ? optionalRequest(request, '/api/core/releases', { releases: [], asset: '', error: true }, 15000) : Promise.resolve(null)),
+    () => (includeReleases ? optionalRequest(request, `/api/app/releases?channel=${appChannel}`, null) : Promise.resolve(null)),
     () => optionalRequest(request, '/api/geo/status', null),
     () => request('/api/domain-monitor?limit=1200').catch(() => null),
     () => request('/api/settings/logging').catch(() => null),

@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var firewallForbiddenDirective = regexp.MustCompile(`(?i)\b(include|define|redefine|undefine|flush|destroy)\b`)
 
 // Only our table is replaced. nft checks and commits the delete + create as a
 // single netlink transaction; a failed load leaves the old table installed.
@@ -21,10 +24,11 @@ func validateFirewallTable(body string) error {
 	if strings.TrimSpace(body) == "" {
 		return nil
 	}
-	// Remove comments and quoted strings before checking the outer table. Nested
-	// chains/sets are allowed; includes and commands outside our table are not.
+	// Remove comments and quoted strings before checking the outer table.
+	// Linux nftables lexes double-quoted strings as "[^"]*" with no \" escape,
+	// so reject backslashes inside quotes to prevent lexer differentials.
 	var text strings.Builder
-	quoted, escaped, comment := false, false, false
+	quoted, comment := false, false
 	for _, c := range body {
 		if comment {
 			if c == '\n' {
@@ -34,11 +38,10 @@ func validateFirewallTable(body string) error {
 			continue
 		}
 		if quoted {
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
+			if c == '\\' || c == '\n' || c == '\r' {
+				return fmt.Errorf("недопустимые символы в строке firewall")
+			}
+			if c == '"' {
 				quoted = false
 			}
 			continue
@@ -54,6 +57,9 @@ func validateFirewallTable(body string) error {
 		text.WriteRune(c)
 	}
 	s := strings.TrimSpace(text.String())
+	if firewallForbiddenDirective.MatchString(s) {
+		return fmt.Errorf("запрещённые директивы в таблице firewall")
+	}
 	if !strings.HasPrefix(s, "table inet ruopenray") {
 		return fmt.Errorf("ожидается только table inet ruopenray")
 	}
@@ -352,16 +358,17 @@ func (t *firewallTransaction) rollback() map[string]any {
 			add(err)
 		}
 	}
-	_, err = t.command("/etc/init.d/dnsmasq", "restart")
-	add(err)
+	if commandExists("/etc/init.d/dnsmasq") {
+		_, err = t.command("/etc/init.d/dnsmasq", "restart")
+		add(err)
+	}
 	return map[string]any{"ok": len(failures) == 0, "errors": failures, "recoveryDir": t.dir}
 }
 
 func (s *serverState) firewallCommit(body, hotplug string, payload map[string]any) map[string]any {
 	paths := []string{ruOpenRayFirewallNftPath, ruOpenRayFirewallLegacyNftPath, ruOpenRayFirewallHotplugPath, ruOpenRayFirewallEventPath, ruOpenRayKillSwitchDNSPath, "/etc/config/dhcp"}
 	return s.firewallCommitWith(body, hotplug, payload, paths, runTimeout, func() []map[string]any {
-		steps := applyKillSwitchDomainProtection(stringList(payload["killSwitchDomains"]), boolPayload(payload, "killSwitch", false), fmt.Sprint(payload["killSwitchDomainMode"]))
-		return append(steps, applyRouteDomainNftsets(payload, fmt.Sprint(payload["bypassMode"]))...)
+		return applyFirewallDNSMasqProtection(payload)
 	}, s.firewallStatus)
 }
 

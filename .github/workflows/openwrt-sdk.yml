@@ -3,7 +3,7 @@ name: OpenWrt SDK
 on:
   workflow_dispatch:
   push:
-    branches: [dev]
+    branches: [main, dev]
     paths:
       - packaging/openwrt/**
       - scripts/build-openwrt-sdk.sh
@@ -17,6 +17,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sdk:
     runs-on: ubuntu-latest
@@ -28,7 +32,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .private/openwrt-sdk
-          key: openwrt-sdk-25.12.4-x86-64-v1
+          key: openwrt-sdk-${{ hashFiles('scripts/build-openwrt-sdk.sh') }}
       - name: Build APK from pinned source
         run: sh scripts/build-openwrt-sdk.sh
         env:

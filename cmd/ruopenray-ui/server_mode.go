@@ -23,6 +23,7 @@ const (
 )
 
 var serverModePrivateNetworkCIDRs = []string{
+	"0.0.0.0/8",
 	"10.0.0.0/8",
 	"100.64.0.0/10",
 	"127.0.0.0/8",
@@ -30,7 +31,9 @@ var serverModePrivateNetworkCIDRs = []string{
 	"172.16.0.0/12",
 	"192.168.0.0/16",
 	"198.18.0.0/15",
+	"::/128",
 	"::1/128",
+	"::ffff:0:0/96",
 	"fc00::/7",
 	"fe80::/10",
 }
@@ -176,9 +179,11 @@ func normalizeServerModeConfig(cfg serverModeConfig) serverModeConfig {
 		cfg.MonitorClients = true
 	}
 	cfg.Version = serverModeConfigVersion
+	usedXrayIDs := map[string]bool{}
+	usedClientEmails := map[string]bool{}
 	for i := range cfg.Xray {
 		in := &cfg.Xray[i]
-		in.ID = serverModeSlug(firstNonEmpty(in.ID, in.Name, fmt.Sprintf("xray-%d", i+1)))
+		in.ID = serverModeUniqueSlug(firstNonEmpty(in.ID, in.Name, fmt.Sprintf("xray-%d", i+1)), usedXrayIDs)
 		if in.Name == "" {
 			in.Name = fmt.Sprintf("Xray вход %d", i+1)
 		}
@@ -197,14 +202,23 @@ func normalizeServerModeConfig(cfg serverModeConfig) serverModeConfig {
 		in.Reality.PublicKey = strings.TrimSpace(in.Reality.PublicKey)
 		in.Reality.ServerNames = cleanStringSet(in.Reality.ServerNames)
 		in.Reality.ShortIDs = cleanStringSet(in.Reality.ShortIDs)
+		usedClientIDs := map[string]bool{}
 		for j := range in.Clients {
 			client := &in.Clients[j]
-			client.ID = serverModeSlug(firstNonEmpty(client.ID, client.Name, fmt.Sprintf("client-%d", j+1)))
+			client.ID = serverModeUniqueSlug(firstNonEmpty(client.ID, client.Name, fmt.Sprintf("client-%d", j+1)), usedClientIDs)
 			if client.Name == "" {
 				client.Name = fmt.Sprintf("Клиент %d", j+1)
 			}
 			client.UUID = strings.TrimSpace(client.UUID)
-			client.Email = serverModeClientEmail(in.ID, client.ID, client.Email)
+			email := serverModeClientEmail(in.ID, client.ID, client.Email)
+			if usedClientEmails[strings.ToLower(email)] {
+				base := email
+				for suffix := 2; usedClientEmails[strings.ToLower(email)]; suffix++ {
+					email = fmt.Sprintf("%s-%d", base, suffix)
+				}
+			}
+			usedClientEmails[strings.ToLower(email)] = true
+			client.Email = email
 			client.EgressTag = strings.TrimSpace(firstNonEmpty(client.EgressTag, "direct"))
 			client.Flow = strings.TrimSpace(client.Flow)
 			client.LANAllowedIPs = strings.TrimSpace(client.LANAllowedIPs)
@@ -213,9 +227,10 @@ func normalizeServerModeConfig(cfg serverModeConfig) serverModeConfig {
 			client.FallbackPolicy = strings.TrimSpace(client.FallbackPolicy)
 		}
 	}
+	usedAWGs := map[string]bool{}
 	for i := range cfg.AWG {
 		awg := &cfg.AWG[i]
-		awg.ID = serverModeSlug(firstNonEmpty(awg.ID, awg.Name, fmt.Sprintf("awg-%d", i+1)))
+		awg.ID = serverModeUniqueSlug(firstNonEmpty(awg.ID, awg.Name, fmt.Sprintf("awg-%d", i+1)), usedAWGs)
 		if awg.Name == "" {
 			awg.Name = fmt.Sprintf("AmneziaWG вход %d", i+1)
 		}
@@ -232,9 +247,10 @@ func normalizeServerModeConfig(cfg serverModeConfig) serverModeConfig {
 		awg.PublicKey = strings.TrimSpace(awg.PublicKey)
 		awg.PublicHost = strings.TrimSpace(awg.PublicHost)
 		awg.EgressTag = strings.TrimSpace(firstNonEmpty(awg.EgressTag, "direct"))
+		usedPeers := map[string]bool{}
 		for j := range awg.Peers {
 			peer := &awg.Peers[j]
-			peer.ID = serverModeSlug(firstNonEmpty(peer.ID, peer.Name, fmt.Sprintf("peer-%d", j+1)))
+			peer.ID = serverModeUniqueSlug(firstNonEmpty(peer.ID, peer.Name, fmt.Sprintf("peer-%d", j+1)), usedPeers)
 			if peer.Name == "" {
 				peer.Name = fmt.Sprintf("Клиент %d", j+1)
 			}
@@ -283,6 +299,21 @@ func serverModeSlug(value string) string {
 		clean = strings.Trim(clean, "-_")
 	}
 	return clean
+}
+
+func serverModeUniqueSlug(value string, used map[string]bool) string {
+	base := serverModeSlug(value)
+	candidate := base
+	for suffix := 2; used[candidate]; suffix++ {
+		tail := fmt.Sprintf("-%d", suffix)
+		prefix := base
+		if len(prefix)+len(tail) > 48 {
+			prefix = strings.Trim(prefix[:48-len(tail)], "-_")
+		}
+		candidate = prefix + tail
+	}
+	used[candidate] = true
+	return candidate
 }
 
 func serverModeClientEmail(inboundID, clientID, email string) string {
@@ -496,7 +527,13 @@ func (s *serverState) serverModeRealityKey() map[string]any {
 	if result["ok"] != true {
 		return result
 	}
-	stdout := fmt.Sprint(result["stdout"])
+	privateKey, publicKey := parseServerModeX25519Output(fmt.Sprint(result["stdout"]))
+	result["privateKey"] = privateKey
+	result["publicKey"] = publicKey
+	return result
+}
+
+func parseServerModeX25519Output(stdout string) (string, string) {
 	privateKey := ""
 	publicKey := ""
 	for _, line := range strings.Split(stdout, "\n") {
@@ -506,16 +543,17 @@ func (s *serverState) serverModeRealityKey() map[string]any {
 			continue
 		}
 		value := strings.TrimSpace(clean[index+1:])
+		lower := strings.ToLower(clean)
 		switch {
-		case strings.HasPrefix(strings.ToLower(clean), "private"):
+		case strings.HasPrefix(lower, "private"):
 			privateKey = value
-		case strings.HasPrefix(strings.ToLower(clean), "public"):
-			publicKey = value
+		case strings.HasPrefix(lower, "public"), strings.HasPrefix(lower, "password"):
+			if publicKey == "" {
+				publicKey = value
+			}
 		}
 	}
-	result["privateKey"] = privateKey
-	result["publicKey"] = publicKey
-	return result
+	return privateKey, publicKey
 }
 
 func (s *serverState) serverModePreview(payload map[string]any) map[string]any {
@@ -559,11 +597,23 @@ func (s *serverState) serverModeApply(payload map[string]any) map[string]any {
 	if test["ok"] != true {
 		return map[string]any{"ok": false, "preflight": preflight, "test": test, "config": mode}
 	}
+	previousMode, previousErr := s.loadServerModeConfig()
+	hadPrevious := fileExists(s.serverModeConfigPath())
+	restoreServerMode := func() {
+		if !hadPrevious {
+			_ = os.Remove(s.serverModeConfigPath())
+			return
+		}
+		if previousErr == nil {
+			_ = s.saveServerModeConfig(previousMode)
+		}
+	}
 	if err := s.saveServerModeConfig(mode); err != nil {
 		return map[string]any{"ok": false, "error": err.Error(), "preflight": preflight, "test": test}
 	}
 	backup, err := s.backupActive("config-before-server-mode")
 	if err != nil {
+		restoreServerMode()
 		return map[string]any{"ok": false, "error": err.Error(), "preflight": preflight, "test": test}
 	}
 	profileName, restoreProfile, profileErr := s.writeCandidateProfile(patched, backup)
@@ -577,13 +627,17 @@ func (s *serverState) serverModeApply(payload map[string]any) map[string]any {
 		"restart":   map[string]any{"ok": true, "skipped": true, "message": "Xray не перезапускался. Примените перезапуск отдельно, когда будете готовы."},
 	}
 	if profileErr != nil {
+		restoreServerMode()
 		result["error"] = profileErr.Error()
 		return result
 	}
 	if boolPayload(payload, "restart", false) {
 		restart := s.restartSubscriptionWithRollback(backup)
-		if restart["ok"] != true && restoreProfile != nil {
-			restart["profileRollbackOK"] = restoreProfile() == nil
+		if restart["ok"] != true {
+			restoreServerMode()
+			if restoreProfile != nil {
+				restart["profileRollbackOK"] = restoreProfile() == nil
+			}
 		}
 		result["restart"] = restart
 		result["ok"] = restart["ok"] == true
@@ -677,6 +731,10 @@ func serverModePatchConfig(active map[string]any, mode serverModeConfig) map[str
 	}
 	if needsBlock {
 		outbounds = append(outbounds, map[string]any{"tag": serverModeBlockTag, "protocol": "blackhole"})
+		strategy := trimmedPayloadString(routing, "domainStrategy")
+		if strategy == "" || strings.EqualFold(strategy, "AsIs") {
+			routing["domainStrategy"] = "IPIfNonMatch"
+		}
 	}
 	routing["rules"] = append(newRules, existingRules...)
 	cfg["routing"] = routing
@@ -1004,7 +1062,7 @@ func serverModeExistingPorts(cfg map[string]any) map[string]string {
 		if tag == "" || serverModeManagedTag(tag) {
 			continue
 		}
-		listen := strings.TrimSpace(fmt.Sprint(object["listen"]))
+		listen := trimmedPayloadString(object, "listen")
 		port := number(object["port"], 0)
 		if port == 0 {
 			continue

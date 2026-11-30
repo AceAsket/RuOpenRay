@@ -173,14 +173,16 @@ func (s *serverState) serverModeAWGRuntimeApply(payload map[string]any) map[stri
 	steps := []map[string]any{}
 	serviceBody := serverModeAWGServiceScript(s.serverModeAWGRuntimeDir())
 	if err := writeServerModeRuntimeFile(serverModeAWGServicePath, []byte(serviceBody), 0o755); err != nil {
-		return map[string]any{"ok": false, "error": err.Error(), "backup": backup, "plan": plan}
+		rollback := s.serverModeAWGRuntimeRollback(storedMode, serviceOwnsInterfaces, backup)
+		return map[string]any{"ok": false, "error": err.Error(), "backup": backup, "plan": plan, "rollback": rollback}
 	}
 	steps = append(steps, map[string]any{"ok": true, "action": "write-service", "path": serverModeAWGServicePath})
 	steps = append(steps, runTimeout(15*time.Second, serverModeAWGServicePath, "stop"))
 
 	written, writeErr := s.writeServerModeAWGRuntimeFiles(mode)
 	if writeErr != nil {
-		return map[string]any{"ok": false, "error": writeErr.Error(), "backup": backup, "plan": plan, "steps": steps}
+		rollback := s.serverModeAWGRuntimeRollback(storedMode, serviceOwnsInterfaces, backup)
+		return map[string]any{"ok": false, "error": writeErr.Error(), "backup": backup, "plan": plan, "steps": steps, "rollback": rollback}
 	}
 	steps = append(steps, map[string]any{"ok": true, "action": "write-configs", "count": len(written)})
 	steps = append(steps, serverModeAWGFirewallClearStep())
@@ -501,7 +503,6 @@ func serverModeAWGFirewallSetSteps(awg serverModeAWGServer, routerIPs []string) 
 		runTimeout(5*time.Second, "uci", "set", "firewall."+zoneSection+".input=REJECT"),
 		runTimeout(5*time.Second, "uci", "set", "firewall."+zoneSection+".output=ACCEPT"),
 		runTimeout(5*time.Second, "uci", "set", "firewall."+zoneSection+".forward=REJECT"),
-		runTimeout(5*time.Second, "uci", "set", "firewall."+zoneSection+".family=ipv4"),
 		runTimeout(5*time.Second, "uci", "set", "firewall."+wanSection+"=forwarding"),
 		runTimeout(5*time.Second, "uci", "set", "firewall."+wanSection+".src="+zoneName),
 		runTimeout(5*time.Second, "uci", "set", "firewall."+wanSection+".dest=wan"),

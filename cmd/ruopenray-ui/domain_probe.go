@@ -51,6 +51,7 @@ func directHTTPProbe(rawURL string, timeoutMs int, attempts int) map[string]any 
 		attempts = 1
 	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: time.Duration(timeoutMs) * time.Millisecond, Transport: transport}
 	var best int64 = -1
 	var bestStatus int
@@ -150,6 +151,10 @@ func directTCPProbe(host string, port string, timeoutMs int, attempts int) map[s
 }
 
 func directPingProbe(host string, timeoutMs int) map[string]any {
+	host = strings.TrimSpace(host)
+	if host == "" || strings.HasPrefix(host, "-") || (net.ParseIP(host) == nil && !amneziaPingHostPattern.MatchString(host)) {
+		return map[string]any{"ok": false, "host": host, "tool": "ping", "error": "некорректный хост для ping"}
+	}
 	ping, err := exec.LookPath("ping")
 	if err != nil {
 		return map[string]any{"ok": false, "skipped": true, "error": "ping не найден на роутере"}

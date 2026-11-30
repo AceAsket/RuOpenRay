@@ -4,14 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 )
 
-const geoCronMarker = "# RuOpenRay geo update"
+const (
+	geoCronMarker          = "# RuOpenRay geo update"
+	subscriptionCronMarker = "# RuOpenRay subscription update"
+	routePresetCronMarker  = "# RuOpenRay route preset sources update"
+)
 
 func (s *serverState) runCLI(args []string) int {
 	if len(args) == 0 {
@@ -109,15 +112,25 @@ All operational commands print JSON. The web service is the default when no comm
 func (s *serverState) uninstallApp(purge bool) map[string]any {
 	steps := []map[string]any{}
 	if runtime.GOOS != "windows" {
+		if fw := s.disableFirewall(); fw != nil {
+			steps = append(steps, map[string]any{"ok": fw["ok"] == true, "command": "disable firewall", "stderr": fw["stderr"]})
+		}
 		if _, err := os.Stat("/etc/init.d/" + appServiceName); err == nil {
-			steps = append(steps, run("/etc/init.d/"+appServiceName, "disable"))
-			steps = append(steps, run("/etc/init.d/"+appServiceName, "stop"))
+			steps = append(steps, runTimeout(10*time.Second, "/etc/init.d/"+appServiceName, "disable"))
+			steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/"+appServiceName, "stop"))
+		}
+		if commandExists("uci") && fileExists("/etc/config/ruopenray-ui") {
+			steps = append(steps, runTimeout(5*time.Second, "uci", "-q", "delete", "ruopenray-ui.main"))
+			steps = append(steps, runTimeout(5*time.Second, "uci", "commit", "ruopenray-ui"))
 		}
 	}
-	_ = s.removeGeoCron()
+	_ = s.removeAllAppCrons()
 	paths := []string{
 		"/etc/init.d/" + appServiceName,
 		"/etc/config/ruopenray-ui",
+		"/usr/libexec/ruopenray-firstboot",
+		"/usr/libexec/ruopenray-recover-app",
+		"/www/luci-static/resources/view/ruopenray/dashboard.js",
 		"/usr/share/luci/menu.d/luci-app-ruopenray.json",
 		"/usr/share/rpcd/acl.d/luci-app-ruopenray.json",
 		"/usr/share/ucode/luci/template/ruopenray",
@@ -135,10 +148,6 @@ func (s *serverState) uninstallApp(purge bool) map[string]any {
 		} else {
 			steps = append(steps, map[string]any{"ok": true, "command": "purge " + s.cfg.DataDir})
 		}
-	}
-	if commandExists("uci") {
-		steps = append(steps, run("uci", "delete", "ruopenray-ui.main"))
-		steps = append(steps, run("uci", "commit", "ruopenray-ui"))
 	}
 	if runtime.GOOS != "windows" {
 		if exe, err := os.Executable(); err == nil {
@@ -159,30 +168,54 @@ func (s *serverState) uninstallApp(purge bool) map[string]any {
 }
 
 func (s *serverState) removeGeoCron() map[string]any {
+	return s.removeCronMarkers(geoCronMarker)
+}
+
+func (s *serverState) removeAllAppCrons() map[string]any {
+	return s.removeCronMarkers(geoCronMarker, subscriptionCronMarker, routePresetCronMarker)
+}
+
+func (s *serverState) removeCronMarkers(markers ...string) map[string]any {
 	if runtime.GOOS == "windows" {
 		return map[string]any{"ok": true, "stdout": "dev-mode"}
 	}
 	const rootCrontab = "/etc/crontabs/root"
 	body, err := os.ReadFile(rootCrontab)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return map[string]any{"ok": true, "stdout": "crontab not found"}
 	}
-	content, changed := removeGeoCronLines(string(body))
+	if err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
+	content, changed := removeCronLinesByMarkers(string(body), markers...)
 	if !changed {
 		return map[string]any{"ok": true, "stdout": "cron unchanged"}
 	}
-	if err := os.WriteFile(rootCrontab, []byte(content), 0o600); err != nil {
+	if err := writeFileAtomic(rootCrontab, []byte(content), 0o600); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
-	_ = exec.Command("/etc/init.d/cron", "restart").Run()
-	return map[string]any{"ok": true, "stdout": "geo cron removed"}
+	if fileExists("/etc/init.d/cron") {
+		_ = runTimeout(10*time.Second, "/etc/init.d/cron", "restart")
+	}
+	return map[string]any{"ok": true, "stdout": "cron entries removed"}
 }
 
 func removeGeoCronLines(content string) (string, bool) {
+	return removeCronLinesByMarkers(content, geoCronMarker)
+}
+
+func removeCronLinesByMarkers(content string, markers ...string) (string, bool) {
 	var lines []string
 	changed := false
 	for _, line := range strings.Split(content, "\n") {
-		if strings.Contains(line, geoCronMarker) {
+		matched := false
+		for _, marker := range markers {
+			if marker != "" && strings.Contains(line, marker) {
+				matched = true
+				break
+			}
+		}
+		if matched {
 			changed = true
 			continue
 		}

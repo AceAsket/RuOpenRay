@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -21,7 +22,7 @@ type storagePathStats struct {
 
 func (s *serverState) storageReport() map[string]any {
 	cfg, _ := s.readActiveConfig()
-	usedDat := referencedDatFiles(cfg)
+	usedDat := s.allReferencedDatFiles(cfg)
 	unusedDat := s.unusedGeoDatFiles(usedDat)
 	geoBaseSize, geoBaseCount := s.geoDatStats(false)
 	geoExtraSize, geoExtraCount := s.geoDatStats(true)
@@ -85,7 +86,7 @@ func (s *serverState) storageReport() map[string]any {
 }
 
 func (s *serverState) cleanupStorage(payload map[string]any) map[string]any {
-	target := strings.TrimSpace(fmt.Sprint(payload["target"]))
+	target := trimmedPayloadString(payload, "target")
 	if target == "" {
 		target = "all"
 	}
@@ -122,12 +123,12 @@ func (s *serverState) cleanupStorage(payload map[string]any) map[string]any {
 		addStep("package-cache", cleanupPackageCache())
 	case "unused-dat":
 		cfg, _ := s.readActiveConfig()
-		addStep("unused-dat", s.cleanupUnusedGeoDat(referencedDatFiles(cfg)))
+		addStep("unused-dat", s.cleanupUnusedGeoDat(s.allReferencedDatFiles(cfg)))
 	case "all":
 		addStep("backups", cleanupDirectoryContents(s.cfg.BackupDir, true))
 		addStep("package-cache", cleanupPackageCache())
 		cfg, _ := s.readActiveConfig()
-		addStep("unused-dat", s.cleanupUnusedGeoDat(referencedDatFiles(cfg)))
+		addStep("unused-dat", s.cleanupUnusedGeoDat(s.allReferencedDatFiles(cfg)))
 	default:
 		result["ok"] = false
 		result["errors"] = []string{"неизвестная цель очистки"}
@@ -159,6 +160,40 @@ type storageCleanupResult struct {
 	Deleted int
 	Freed   int64
 	Errors  []string
+}
+
+func (s *serverState) allReferencedDatFiles(activeCfg map[string]any) map[string]bool {
+	refs := referencedDatFiles(activeCfg)
+	if draft := s.readConfigDraft(); draft["exists"] == true {
+		for name := range referencedDatFiles(draft["config"]) {
+			refs[name] = true
+		}
+	}
+	for _, rule := range s.disabledRouteRules() {
+		for name := range referencedDatFiles(rule) {
+			refs[name] = true
+		}
+	}
+	if s.cfg.ProfilesDir != "" {
+		if entries, err := os.ReadDir(s.cfg.ProfilesDir); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+					continue
+				}
+				body, err := os.ReadFile(filepath.Join(s.cfg.ProfilesDir, entry.Name()))
+				if err != nil {
+					continue
+				}
+				var profileCfg map[string]any
+				if json.Unmarshal(body, &profileCfg) == nil {
+					for name := range referencedDatFiles(profileCfg) {
+						refs[name] = true
+					}
+				}
+			}
+		}
+	}
+	return refs
 }
 
 func referencedDatFiles(value any) map[string]bool {

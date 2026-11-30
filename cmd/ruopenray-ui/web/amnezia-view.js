@@ -670,7 +670,7 @@ AllowedIPs = 0.0.0.0/0">${escapeHtml(text)}</textarea>
       <section class="route-hero amnezia-hero">
         <div>
           <span class="eyebrow">AmneziaWG</span>
-          <h1>${escapeHtml(heroTitle)}</h1>
+          <h2>${escapeHtml(heroTitle)}</h2>
           <p>${escapeHtml(heroDetail)}</p>
         </div>
         <div class="split-actions">

@@ -75,16 +75,54 @@ func requestSessionToken(r *http.Request) string {
 	return cookie.Value
 }
 
+func (s *serverState) reloadAuthStateAfterRestore() {
+	reloaded := loadAppConfig().Password
+	s.sessionsMu.Lock()
+	if reloaded != "" {
+		s.cfg.Password = reloaded
+	}
+	s.rememberKey = ""
+	s.revokedCache = nil
+	s.revokedCacheLoaded = false
+	s.revokedCacheMod = time.Time{}
+	s.sessions = map[string]bool{}
+	s.sessionUntil = map[string]time.Time{}
+	s.sessionsMu.Unlock()
+}
+
 func (s *serverState) revokedSessionsLocked() (map[string]time.Time, error) {
-	values := map[string]time.Time{}
 	if s.cfg.DataDir == "" {
 		if s.revokedMemory == nil {
-			s.revokedMemory = values
+			s.revokedMemory = map[string]time.Time{}
 		}
 		return s.revokedMemory, nil
 	}
-	body, err := os.ReadFile(filepath.Join(s.cfg.DataDir, "auth-revoked.json"))
+	path := filepath.Join(s.cfg.DataDir, "auth-revoked.json")
+	info, statErr := os.Stat(path)
+	if os.IsNotExist(statErr) {
+		s.revokedCache = map[string]time.Time{}
+		s.revokedCacheLoaded = true
+		s.revokedCacheMod = time.Time{}
+		return s.revokedCache, nil
+	}
+	if statErr != nil {
+		return nil, statErr
+	}
+	if s.revokedCacheLoaded && info.ModTime().Equal(s.revokedCacheMod) && s.revokedCache != nil {
+		now := time.Now()
+		for key, until := range s.revokedCache {
+			if now.After(until) {
+				delete(s.revokedCache, key)
+			}
+		}
+		return s.revokedCache, nil
+	}
+	values := map[string]time.Time{}
+	body, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
+		s.revokedCache = values
+		s.revokedCacheLoaded = true
+		s.revokedCacheMod = time.Time{}
 		return values, nil
 	}
 	if err != nil {
@@ -96,11 +134,15 @@ func (s *serverState) revokedSessionsLocked() (map[string]time.Time, error) {
 	if values == nil {
 		return nil, fmt.Errorf("Некорректное хранилище отозванных сессий")
 	}
+	now := time.Now()
 	for key, until := range values {
-		if time.Now().After(until) {
+		if now.After(until) {
 			delete(values, key)
 		}
 	}
+	s.revokedCache = values
+	s.revokedCacheLoaded = true
+	s.revokedCacheMod = info.ModTime()
 	return values, nil
 }
 
@@ -124,9 +166,15 @@ func (s *serverState) revokeSession(token string) error {
 		}
 		values[draftRevision([]byte(token))] = time.Now().Add(rememberSessionTTL)
 		if s.cfg.DataDir != "" {
+			path := filepath.Join(s.cfg.DataDir, "auth-revoked.json")
 			body, _ := json.Marshal(values)
-			if err = writeFileAtomic(filepath.Join(s.cfg.DataDir, "auth-revoked.json"), body, 0600); err != nil {
+			if err = writeFileAtomic(path, body, 0600); err != nil {
 				return err
+			}
+			s.revokedCache = values
+			s.revokedCacheLoaded = true
+			if info, statErr := os.Stat(path); statErr == nil {
+				s.revokedCacheMod = info.ModTime()
 			}
 		}
 	}

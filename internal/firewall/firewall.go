@@ -18,6 +18,34 @@ func PayloadString(payload map[string]any, key, fallback string) string {
 	return value
 }
 
+var (
+	lanInterfacePattern = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,15}$`)
+	nftMarkPattern      = regexp.MustCompile(`^(0x[0-9a-fA-F]+|\d+)$`)
+	metaDomainPattern   = regexp.MustCompile(`^[A-Za-z0-9._:*@-]+$`)
+)
+
+func sanitizeLanInterface(value string) string {
+	clean := strings.TrimSpace(value)
+	if !lanInterfacePattern.MatchString(clean) {
+		return "br-lan"
+	}
+	return clean
+}
+
+func sanitizeMetaDomainList(value any) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, item := range stringList(value) {
+		clean := strings.TrimSpace(item)
+		if clean == "" || len(clean) > 255 || !metaDomainPattern.MatchString(clean) || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
 func PortList(payload map[string]any) []string {
 	if PayloadString(payload, "portMode", "custom") == "all" {
 		return []string{}
@@ -25,8 +53,12 @@ func PortList(payload map[string]any) []string {
 	ports := []string{}
 	for _, item := range stringList(payload["ports"]) {
 		clean := strings.ReplaceAll(strings.TrimSpace(item), ":", "-")
-		if regexp.MustCompile(`^\d+(-\d+)?$`).MatchString(clean) {
-			ports = append(ports, clean)
+		if start, end, ok := portRange(clean); ok && start >= 1 && end <= 65535 {
+			if start == end {
+				ports = append(ports, strconv.Itoa(start))
+			} else {
+				ports = append(ports, strconv.Itoa(start)+"-"+strconv.Itoa(end))
+			}
 		}
 	}
 	if len(ports) == 0 {
@@ -53,10 +85,17 @@ func PortListCovers(ports []string, port int) bool {
 }
 
 func IPList(value any) []string {
+	seen := map[string]bool{}
 	out := []string{}
 	for _, item := range stringList(value) {
-		if net.ParseIP(item) != nil {
-			out = append(out, item)
+		ip := net.ParseIP(item)
+		if ip == nil || ip.To4() == nil {
+			continue
+		}
+		clean := ip.String()
+		if !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
 		}
 	}
 	return out
@@ -115,7 +154,7 @@ func NftSet(items []string) string {
 
 func NftMark(value string) string {
 	clean := strings.TrimSpace(value)
-	if regexp.MustCompile(`^(0x[0-9a-fA-F]+|\d+)$`).MatchString(clean) {
+	if nftMarkPattern.MatchString(clean) {
 		return clean
 	}
 	return ""
@@ -225,7 +264,11 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	if deviceMode != "selected" && deviceMode != "exclude" {
 		deviceMode = "all"
 	}
-	lanInterface := PayloadString(payload, "lanInterface", "br-lan")
+	portMode := PayloadString(payload, "portMode", "custom")
+	if portMode != "all" {
+		portMode = "custom"
+	}
+	lanInterface := sanitizeLanInterface(PayloadString(payload, "lanInterface", "br-lan"))
 	transparentPort := number(payload["transparentPort"], 52345)
 	if transparentPort <= 0 || transparentPort > 65535 {
 		transparentPort = 52345
@@ -243,7 +286,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	dnsIntercept := DNSIntercept(payload)
 	killSwitch := boolPayload(payload, "killSwitch", false)
 	killSwitchIPs := CIDRList(payload["killSwitchIps"])
-	killSwitchDomains := stringList(payload["killSwitchDomains"])
+	killSwitchDomains := sanitizeMetaDomainList(payload["killSwitchDomains"])
 	killSwitchDomainMode := PayloadString(payload, "killSwitchDomainMode", "dns-block")
 	if killSwitchDomainMode != "nftset" {
 		killSwitchDomainMode = "dns-block"
@@ -251,10 +294,10 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	directIPs := CIDRList(payload["directIps"])
 	proxyIPs := CIDRList(payload["proxyIps"])
 	amneziaPolicyIPs := CIDRList(payload["amneziaPolicyIps"])
-	amneziaPolicyDomains := stringList(payload["amneziaPolicyDomains"])
+	amneziaPolicyDomains := sanitizeMetaDomainList(payload["amneziaPolicyDomains"])
 	amneziaPolicyMark := NftMark(PayloadString(payload, "amneziaPolicyMark", ""))
-	directDomains := stringList(payload["directDomains"])
-	proxyDomains := stringList(payload["proxyDomains"])
+	directDomains := sanitizeMetaDomainList(payload["directDomains"])
+	proxyDomains := sanitizeMetaDomainList(payload["proxyDomains"])
 	routerBypassIPs := CIDRList(payload["routerBypassIps"])
 	dnatReplyBypass := DnatReplyBypassList(payload["dnatReplyBypass"])
 	localBypass := mergeCIDRLists(
@@ -360,7 +403,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		"deviceMode":           deviceMode,
 		"devices":              devices,
 		"ports":                ports,
-		"portMode":             PayloadString(payload, "portMode", "custom"),
+		"portMode":             portMode,
 		"blockQuic":            blockQuic,
 		"dnsIntercept":         dnsIntercept,
 		"lanInterface":         lanInterface,
@@ -388,7 +431,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		bypassMode,
 		deviceMode,
 		strings.Join(devices, ","),
-		PayloadString(payload, "portMode", "custom"),
+		portMode,
 		strings.Join(ports, ","),
 		blockQuic,
 		dnsIntercept,
@@ -503,6 +546,14 @@ func portRange(value string) (int, int, bool) {
 }
 
 func number(value any, fallback int) int {
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	}
 	clean := strings.TrimSpace(fmt.Sprint(value))
 	if clean == "" || clean == "<nil>" {
 		return fallback

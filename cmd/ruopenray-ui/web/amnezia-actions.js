@@ -35,21 +35,22 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
     );
   }
 
-  function syncAmneziaStatus(result) {
+  function syncAmneziaStatus(result, { forcePool = false } = {}) {
     if (!result || typeof result !== 'object') return;
     state.amneziaStatus = result;
     if (state.status) state.status.amnezia = result;
     if (result.clientConfig?.preflight) state.amneziaPreflight = result.clientConfig.preflight;
     const profiles = result.clientConfig?.profiles || {};
-    if (Array.isArray(profiles.selectedIds)) {
-      state.amneziaSelectedProfileIds = profiles.selectedIds.filter(Boolean);
-    } else if (Array.isArray(profiles.items)) {
-      state.amneziaSelectedProfileIds = profiles.items.filter((item) => item.selected || item.active).map((item) => item.id).filter(Boolean);
+    if (forcePool || !state.amneziaPoolEdited) {
+      if (Array.isArray(profiles.selectedIds)) {
+        state.amneziaSelectedProfileIds = profiles.selectedIds.filter(Boolean);
+      } else if (Array.isArray(profiles.items)) {
+        state.amneziaSelectedProfileIds = profiles.items.filter((item) => item.selected || item.active).map((item) => item.id).filter(Boolean);
+      }
+      if (profiles.strategy) state.amneziaPoolStrategy = profiles.strategy;
+      if (profiles.mode) state.amneziaIntegrationMode = profiles.mode;
     }
-    if (profiles.strategy) state.amneziaPoolStrategy = profiles.strategy;
-    if (profiles.mode) state.amneziaIntegrationMode = profiles.mode;
     state.amneziaPolicyRules = Array.isArray(profiles.policyRules) ? profiles.policyRules : [];
-    ensureAmneziaXrayOutboundDraft({ silent: true });
   }
 
   async function refreshAmnezia({ silent = false } = {}) {
@@ -147,7 +148,8 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
       body: JSON.stringify({ id })
     });
     if (!result?.ok) throw new Error(result?.error || 'Не удалось активировать профиль AmneziaWG');
-    syncAmneziaStatus(result.status);
+    state.amneziaPoolEdited = false;
+    syncAmneziaStatus(result.status, { forcePool: true });
     state.amneziaProfileId = id;
     if (!state.amneziaSelectedProfileIds.includes(id)) state.amneziaSelectedProfileIds = [...state.amneziaSelectedProfileIds, id].filter(Boolean);
     state.message = 'Профиль AmneziaWG выбран активным. Туннель не запускался.';
@@ -164,7 +166,8 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
       })
     });
     if (!result?.ok) throw new Error(result?.error || 'Не удалось сохранить пул AmneziaWG');
-    syncAmneziaStatus(result.status);
+    state.amneziaPoolEdited = false;
+    syncAmneziaStatus(result.status, { forcePool: true });
     state.message = 'Пул профилей AmneziaWG сохранен.';
     render();
   }

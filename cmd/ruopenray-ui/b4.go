@@ -4,11 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+)
+
+var (
+	b4IPTablesExplicitPattern = regexp.MustCompile(`(?i)(?:^|[\s"'/-])b4(?:_[a-z0-9_]+|(?=$|[\s"'/]))`)
+	b4RuleExplicitPattern     = regexp.MustCompile(`(?i)\b(?:lookup|table)\s+b4(?:_[a-z0-9_]+|\b)`)
 )
 
 const (
@@ -413,7 +419,7 @@ func b4IPTablesStatus() map[string]any {
 	upper := strings.ToUpper(text)
 	return map[string]any{
 		"available":  true,
-		"hasB4":      strings.Contains(strings.ToLower(text), "b4"),
+		"hasB4":      b4IPTablesExplicitPattern.MatchString(text),
 		"hasNFQUEUE": strings.Contains(upper, "NFQUEUE") || strings.Contains(text, "--queue-num"),
 		"sample":     text,
 	}
@@ -455,7 +461,7 @@ func b4RoutingStatus() map[string]any {
 	sort.Ints(tables)
 	sort.Strings(marks)
 	lowerRules := strings.ToLower(rulesText)
-	explicitRule := strings.Contains(lowerRules, "lookup "+b4RouteTable) || strings.Contains(lowerRules, "table "+b4RouteTable) || strings.Contains(lowerRules, "b4")
+	explicitRule := strings.Contains(lowerRules, "lookup "+b4RouteTable) || strings.Contains(lowerRules, "table "+b4RouteTable) || b4RuleExplicitPattern.MatchString(lowerRules)
 	explicitRoute := b4RouteOutputActive(namedRouteResult)
 	return map[string]any{
 		"available":        true,

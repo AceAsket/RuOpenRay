@@ -113,15 +113,24 @@ export function saveUiTheme(theme) {
   return normalized;
 }
 
-export function randomPanelPassword() {
+export function randomPanelPassword(length = 16) {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-  const bytes = new Uint8Array(16);
-  if (window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  const cryptoObj = globalThis.crypto || (typeof window !== 'undefined' ? window.crypto : null);
+  if (!cryptoObj?.getRandomValues) {
+    throw new Error('Web Crypto API is unavailable for password generation');
   }
-  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
+  const maxUnbiased = Math.floor(256 / alphabet.length) * alphabet.length;
+  const chars = [];
+  const buf = new Uint8Array(Math.max(16, length * 2));
+  while (chars.length < length) {
+    cryptoObj.getRandomValues(buf);
+    for (let i = 0; i < buf.length && chars.length < length; i += 1) {
+      if (buf[i] < maxUnbiased) {
+        chars.push(alphabet[buf[i] % alphabet.length]);
+      }
+    }
+  }
+  return chars.join('');
 }
 
 export function initialInstallPassword() {

@@ -1,17 +1,24 @@
 #!/bin/sh
 set -eu
 umask 077
-password="$(uci -q get ruopenray-ui.main.password || true)"
-data_dir="$(uci -q get ruopenray-ui.main.data_dir || true)"
+mkdir -p /etc/config
+[ -f /etc/config/ruopenray-ui ] || : > /etc/config/ruopenray-ui
+chmod 600 /etc/config/ruopenray-ui
+if ! uci -q get ruopenray-ui.main >/dev/null 2>&1; then
+	uci -q set ruopenray-ui.main=ruopenray-ui
+fi
+password="$(uci -q get ruopenray-ui.main.password 2>/dev/null || true)"
+data_dir="$(uci -q get ruopenray-ui.main.data_dir 2>/dev/null || true)"
 [ -n "$data_dir" ] || data_dir=/etc/ruopenray-ui
 case "$data_dir" in /*) ;; *) logger -t ruopenray 'data_dir must be absolute'; exit 1 ;; esac
 mkdir -p "$data_dir/profiles" "$data_dir/backups"
-chmod 600 /etc/config/ruopenray-ui
 [ -z "$password" ] || exit 0
-password="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 48)"
-[ "${#password}" -eq 48 ] || exit 1
-printf '%s\n' "$password" > "$data_dir/initial-password"
-chmod 600 "$data_dir/initial-password"
+password="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | dd bs=1 count=48 2>/dev/null || true)"
+[ "${#password}" -eq 48 ] || { logger -t ruopenray 'failed to generate initial panel password'; exit 1; }
+printf '%s\n' "$password" > "$data_dir/initial-password.next"
+chmod 600 "$data_dir/initial-password.next"
+mv -f "$data_dir/initial-password.next" "$data_dir/initial-password"
 uci set "ruopenray-ui.main.password=$password"
 uci commit ruopenray-ui
+chmod 600 /etc/config/ruopenray-ui
 logger -t ruopenray "Initial panel password saved locally in $data_dir/initial-password (root only)"

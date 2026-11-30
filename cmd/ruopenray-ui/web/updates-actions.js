@@ -613,9 +613,9 @@ export function createUpdatesActions({
     render();
   }
 
-  async function loadGeoCatalog(kind, file = '') {
+  async function loadGeoCatalog(kind, file = '', { forceReload = false } = {}) {
     const safeKind = kind === 'geoip' ? 'geoip' : 'geosite';
-    if (file && state.geoCatalog?.file === file && !state.geoCatalogLoading) {
+    if (!forceReload && file && state.geoCatalog?.file === file && !state.geoCatalogLoading) {
       state.geoCatalog = null;
       state.geoCatalogSearch = '';
       render();
@@ -707,9 +707,11 @@ export function createUpdatesActions({
       });
       state.geoUpdate = result;
       state.geoStatus = result.status || state.geoStatus;
-      state.message = result.ok ? result.stdout || 'Категория DAT сохранена' : result.stderr || 'Не удалось сохранить категорию DAT';
+      const savedMessage = result.ok ? result.stdout || 'Категория DAT сохранена' : result.stderr || 'Не удалось сохранить категорию DAT';
+      state.message = savedMessage;
       if (result.ok) {
-        await loadGeoCatalog(kind, result.file || state.geoCatalogEditFile);
+        await loadGeoCatalog(kind, result.file || state.geoCatalogEditFile, { forceReload: true });
+        state.message = savedMessage;
       }
     } finally {
       state.geoUpdating = false;

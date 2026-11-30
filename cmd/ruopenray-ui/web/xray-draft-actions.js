@@ -97,6 +97,19 @@ export function createXrayDraftActions({
     }
     delete next.dns.fakeDNS;
     next.dns.servers = next.dns.servers.filter((server) => !(typeof server === 'object' && server?.address === 'fakedns'));
+    if (Array.isArray(next.inbounds)) {
+      next.inbounds = next.inbounds.map((inbound) => {
+        if (!Array.isArray(inbound?.sniffing?.destOverride) || !inbound.sniffing.destOverride.includes('fakedns')) return inbound;
+        const filtered = inbound.sniffing.destOverride.filter((item) => item !== 'fakedns');
+        return {
+          ...inbound,
+          sniffing: {
+            ...inbound.sniffing,
+            destOverride: filtered.length ? filtered : ['http', 'tls']
+          }
+        };
+      });
+    }
     syncConfig(next);
     state.message = 'DNS-режим возвращен к обычному черновику.';
     render();

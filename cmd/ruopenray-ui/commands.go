@@ -2,17 +2,29 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 	"time"
 )
 
+func commandExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return 1
+}
+
 func run(name string, args ...string) map[string]any {
 	cmd := exec.Command(name, args...)
 	out, err := cmd.CombinedOutput()
 	stdout := cleanCommandStdout(string(out))
-	result := map[string]any{"ok": err == nil, "code": 0, "stdout": stdout, "stderr": "", "message": ""}
+	result := map[string]any{"ok": err == nil, "code": commandExitCode(err), "stdout": stdout, "stderr": "", "message": ""}
 	if err != nil {
 		result["message"] = err.Error()
 		result["stderr"] = err.Error()
@@ -26,9 +38,10 @@ func runTimeout(timeout time.Duration, name string, args ...string) map[string]a
 	cmd := exec.CommandContext(ctx, name, args...)
 	out, err := cmd.CombinedOutput()
 	stdout := cleanCommandStdout(string(out))
-	result := map[string]any{"ok": err == nil, "code": 0, "stdout": stdout, "stderr": "", "message": ""}
+	result := map[string]any{"ok": err == nil, "code": commandExitCode(err), "stdout": stdout, "stderr": "", "message": ""}
 	if ctx.Err() == context.DeadlineExceeded {
 		result["ok"] = false
+		result["code"] = 124
 		result["stderr"] = "команда превысила лимит времени"
 		result["message"] = ctx.Err().Error()
 		return result

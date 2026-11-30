@@ -69,6 +69,7 @@ export function bindDnsControls({
   document.querySelectorAll('[data-lan-dns-mode]').forEach((button) => {
     button.addEventListener('click', () => {
       state.lanDnsMode = button.dataset.lanDnsMode;
+      state.lanDnsEdited = true;
       state.lanDnsPreview = null;
       render();
     });
@@ -115,10 +116,12 @@ export function bindDnsControls({
   });
   document.querySelector('#lanDnsUpstream')?.addEventListener('input', (event) => {
     state.lanDnsUpstream = event.target.value;
+    state.lanDnsEdited = true;
     state.lanDnsPreview = null;
   });
   document.querySelector('#dnsInboundPort')?.addEventListener('input', (event) => {
     state.dnsInboundPort = event.target.value;
+    state.lanDnsEdited = true;
     state.lanDnsPreview = null;
   });
   document.querySelector('#lanDnsRestart')?.addEventListener('change', (event) => {

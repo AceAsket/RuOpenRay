@@ -1,7 +1,8 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -39,6 +40,133 @@ func validateGeoData(body []byte) error {
 				ok = geoSkipField(entry, &offset, kind)
 			}
 			if !ok {
+				return fmt.Errorf("Повреждены данные DAT")
+			}
+		}
+		if strings.TrimSpace(code) == "" {
+			return fmt.Errorf("В категории DAT нет кода")
+		}
+		count++
+	}
+	if count == 0 {
+		return fmt.Errorf("DAT не содержит категорий")
+	}
+	return nil
+}
+
+type geoStreamReader struct {
+	br        *bufio.Reader
+	remaining int64
+}
+
+func (r *geoStreamReader) ReadByte() (byte, error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	b, err := r.br.ReadByte()
+	if err != nil {
+		return 0, err
+	}
+	r.remaining--
+	return b, nil
+}
+
+func (r *geoStreamReader) discard(n int64) error {
+	if n < 0 || n > r.remaining {
+		return io.ErrUnexpectedEOF
+	}
+	if n == 0 {
+		return nil
+	}
+	copied, err := io.CopyN(io.Discard, r.br, n)
+	r.remaining -= copied
+	if err != nil {
+		return err
+	}
+	if copied != n {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (r *geoStreamReader) readExact(n int64) ([]byte, error) {
+	if n < 0 || n > r.remaining {
+		return nil, io.ErrUnexpectedEOF
+	}
+	buf := make([]byte, n)
+	read, err := io.ReadFull(r.br, buf)
+	r.remaining -= int64(read)
+	if err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+// Stream-validate DAT protobuf framing in O(1) memory for low-RAM OpenWrt routers.
+func validateGeoDataFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxGeoDataBytes {
+		return fmt.Errorf("DAT должен иметь размер от 1 байта до 64 МиБ")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	outer := &geoStreamReader{br: bufio.NewReaderSize(f, 32*1024), remaining: info.Size()}
+	count := 0
+	for outer.remaining > 0 {
+		tag, err := binary.ReadUvarint(outer)
+		if err != nil || int(tag>>3) != 1 || int(tag&7) != 2 {
+			return fmt.Errorf("Некорректный формат DAT")
+		}
+		length, err := binary.ReadUvarint(outer)
+		if err != nil || length > uint64(outer.remaining) {
+			return fmt.Errorf("DAT обрезан")
+		}
+		entry := &geoStreamReader{br: outer.br, remaining: int64(length)}
+		outer.remaining -= int64(length)
+		code := ""
+		for entry.remaining > 0 {
+			innerTag, err := binary.ReadUvarint(entry)
+			if err != nil {
+				return fmt.Errorf("Повреждена категория DAT")
+			}
+			key, kind := int(innerTag>>3), int(innerTag&7)
+			if key == 1 && kind == 2 {
+				codeLen, err := binary.ReadUvarint(entry)
+				if err != nil || codeLen > 4096 || codeLen > uint64(entry.remaining) {
+					return fmt.Errorf("Повреждены данные DAT")
+				}
+				buf, err := entry.readExact(int64(codeLen))
+				if err != nil {
+					return fmt.Errorf("Повреждены данные DAT")
+				}
+				code = string(buf)
+				continue
+			}
+			switch kind {
+			case 0:
+				if _, err := binary.ReadUvarint(entry); err != nil {
+					return fmt.Errorf("Повреждены данные DAT")
+				}
+			case 1:
+				if err := entry.discard(8); err != nil {
+					return fmt.Errorf("Повреждены данные DAT")
+				}
+			case 2:
+				n, err := binary.ReadUvarint(entry)
+				if err != nil || n > uint64(entry.remaining) || entry.discard(int64(n)) != nil {
+					return fmt.Errorf("Повреждены данные DAT")
+				}
+			case 5:
+				if err := entry.discard(4); err != nil {
+					return fmt.Errorf("Повреждены данные DAT")
+				}
+			default:
 				return fmt.Errorf("Повреждены данные DAT")
 			}
 		}
@@ -117,15 +245,16 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".dat") {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(stageDir, entry.Name()))
+		stagedPath := filepath.Join(stageDir, entry.Name())
+		livePath := filepath.Join(s.cfg.GeoDir, entry.Name())
+		stagedSHA, err := regularFileSHA(stagedPath)
 		if err != nil {
 			return fail(err)
 		}
-		old, _ := os.ReadFile(filepath.Join(s.cfg.GeoDir, entry.Name()))
-		if bytes.Equal(body, old) {
+		if liveSHA, err := regularFileSHA(livePath); err == nil && liveSHA == stagedSHA {
 			continue
 		}
-		if err := validateGeoData(body); err != nil {
+		if err := validateGeoDataFile(stagedPath); err != nil {
 			return fail(fmt.Errorf("%s: %w", entry.Name(), err))
 		}
 		changed = append(changed, entry.Name())
@@ -149,6 +278,12 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 	if err != nil {
 		return fail(err)
 	}
+	keepBackupDir := false
+	defer func() {
+		if !keepBackupDir {
+			_ = os.RemoveAll(backup)
+		}
+	}()
 	for _, name := range changed {
 		path := filepath.Join(s.cfg.GeoDir, name)
 		if _, err := os.Stat(path); err == nil {
@@ -194,6 +329,7 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		return fail(err)
 	}
 	journalReady = true
+	keepBackupDir = true
 	rollback := func() error {
 		var errors []string
 		for _, f := range snapshots {

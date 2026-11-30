@@ -30,12 +30,14 @@ func (s *serverState) geoCustomSources() []map[string]any {
 }
 
 func (s *serverState) saveGeoCustomSources(payload map[string]any) map[string]any {
+	values, ok := payload["sources"].([]any)
+	if !ok {
+		return map[string]any{"ok": false, "stderr": "sources должен быть массивом", "sources": s.geoCustomSources()}
+	}
 	var raw []map[string]any
-	if values, ok := payload["sources"].([]any); ok {
-		for _, value := range values {
-			if item, ok := value.(map[string]any); ok {
-				raw = append(raw, item)
-			}
+	for _, value := range values {
+		if item, ok := value.(map[string]any); ok {
+			raw = append(raw, item)
 		}
 	}
 	sources := make([]map[string]any, 0, len(raw))

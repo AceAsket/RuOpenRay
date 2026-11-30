@@ -180,9 +180,19 @@ func killSwitchDNSBlockStatus() map[string]any {
 	}
 }
 
-func applyKillSwitchDNSBlock(domains []string, enabled bool) []map[string]any {
+func commitDHCPAndRestartDnsmasq() []map[string]any {
+	steps := []map[string]any{
+		runTimeout(5*time.Second, "uci", "commit", "dhcp"),
+	}
+	if commandExists("/etc/init.d/dnsmasq") {
+		steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart"))
+	}
+	return steps
+}
+
+func stageKillSwitchDNSBlock(domains []string, enabled bool) ([]map[string]any, bool) {
 	if runtime.GOOS == "windows" || !commandExists("uci") {
-		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}
+		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}, false
 	}
 	steps := []map[string]any{}
 	previousDomains := readKillSwitchDNSBlockDomains()
@@ -193,7 +203,7 @@ func applyKillSwitchDNSBlock(domains []string, enabled bool) []map[string]any {
 	}
 	nextEntries := killSwitchDNSBlockEntries(nextDomains)
 	if sameStringSet(previousEntries, nextEntries) {
-		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq DNS block already matches"}}
+		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq DNS block already matches"}}, false
 	}
 	for _, entry := range previousEntries {
 		steps = append(steps, runTimeout(5*time.Second, "uci", "del_list", "dhcp.@dnsmasq[0].address="+entry))
@@ -203,35 +213,50 @@ func applyKillSwitchDNSBlock(domains []string, enabled bool) []map[string]any {
 	}
 	if len(nextDomains) > 0 {
 		if err := os.MkdirAll(filepath.Dir(ruOpenRayKillSwitchDNSPath), 0o755); err != nil {
-			return append(steps, map[string]any{"ok": false, "stderr": err.Error()})
+			return append(steps, map[string]any{"ok": false, "stderr": err.Error()}), false
 		}
 		if err := writeFileAtomic(ruOpenRayKillSwitchDNSPath, []byte(strings.Join(nextDomains, "\n")+"\n"), 0o644); err != nil {
-			return append(steps, map[string]any{"ok": false, "stderr": err.Error()})
+			return append(steps, map[string]any{"ok": false, "stderr": err.Error()}), false
 		}
 	} else {
 		if err := os.Remove(ruOpenRayKillSwitchDNSPath); err != nil && !os.IsNotExist(err) {
-			return append(steps, map[string]any{"ok": false, "stderr": err.Error()})
+			return append(steps, map[string]any{"ok": false, "stderr": err.Error()}), false
 		}
 	}
-	steps = append(steps, runTimeout(5*time.Second, "uci", "commit", "dhcp"))
-	if commandExists("/etc/init.d/dnsmasq") {
-		steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart"))
+	return steps, true
+}
+
+func applyKillSwitchDNSBlock(domains []string, enabled bool) []map[string]any {
+	steps, changed := stageKillSwitchDNSBlock(domains, enabled)
+	if changed {
+		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
 	}
 	return steps
 }
 
 func applyKillSwitchDomainProtection(domains []string, enabled bool, mode string) []map[string]any {
+	var steps []map[string]any
+	var changed1, changed2 bool
 	if mode == "nftset" {
-		steps := applyKillSwitchDNSBlock(nil, false)
-		return append(steps, applyKillSwitchNftsets(domains, enabled)...)
+		steps, changed1 = stageKillSwitchDNSBlock(nil, false)
+		s2, c2 := stageKillSwitchNftsets(domains, enabled)
+		steps = append(steps, s2...)
+		changed2 = c2
+	} else {
+		steps, changed1 = stageKillSwitchNftsets(nil, false)
+		s2, c2 := stageKillSwitchDNSBlock(domains, enabled)
+		steps = append(steps, s2...)
+		changed2 = c2
 	}
-	steps := applyKillSwitchNftsets(nil, false)
-	return append(steps, applyKillSwitchDNSBlock(domains, enabled)...)
+	if changed1 || changed2 {
+		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
+	}
+	return steps
 }
 
-func applyKillSwitchNftsets(domains []string, enabled bool) []map[string]any {
+func stageKillSwitchNftsets(domains []string, enabled bool) ([]map[string]any, bool) {
 	if runtime.GOOS == "windows" || !commandExists("uci") {
-		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}
+		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}, false
 	}
 	steps := []map[string]any{}
 	existing := killSwitchNftsetValues()
@@ -242,7 +267,7 @@ func applyKillSwitchNftsets(domains []string, enabled bool) []map[string]any {
 		}
 	}
 	if sameStringSet(existing, desired) {
-		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq nftset already matches"}}
+		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq nftset already matches"}}, false
 	}
 	for _, entry := range existing {
 		steps = append(steps, runTimeout(5*time.Second, "uci", "del_list", "dhcp.@dnsmasq[0].nftset="+entry))
@@ -250,16 +275,20 @@ func applyKillSwitchNftsets(domains []string, enabled bool) []map[string]any {
 	for _, entry := range desired {
 		steps = append(steps, runTimeout(5*time.Second, "uci", "add_list", "dhcp.@dnsmasq[0].nftset="+entry))
 	}
-	steps = append(steps, runTimeout(5*time.Second, "uci", "commit", "dhcp"))
-	if commandExists("/etc/init.d/dnsmasq") {
-		steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart"))
+	return steps, true
+}
+
+func applyKillSwitchNftsets(domains []string, enabled bool) []map[string]any {
+	steps, changed := stageKillSwitchNftsets(domains, enabled)
+	if changed {
+		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
 	}
 	return steps
 }
 
-func applyRouteNftsets(setName string, domains []string, enabled bool) []map[string]any {
+func stageRouteNftsets(setName string, domains []string, enabled bool) ([]map[string]any, bool) {
 	if runtime.GOOS == "windows" || !commandExists("uci") {
-		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}
+		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}, false
 	}
 	steps := []map[string]any{}
 	existing := dnsmasqNftsetValuesForSet(setName)
@@ -270,7 +299,7 @@ func applyRouteNftsets(setName string, domains []string, enabled bool) []map[str
 		}
 	}
 	if sameStringSet(existing, desired) {
-		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq route nftset already matches"}}
+		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq route nftset already matches"}}, false
 	}
 	for _, entry := range existing {
 		steps = append(steps, runTimeout(5*time.Second, "uci", "del_list", "dhcp.@dnsmasq[0].nftset="+entry))
@@ -278,18 +307,59 @@ func applyRouteNftsets(setName string, domains []string, enabled bool) []map[str
 	for _, entry := range desired {
 		steps = append(steps, runTimeout(5*time.Second, "uci", "add_list", "dhcp.@dnsmasq[0].nftset="+entry))
 	}
-	steps = append(steps, runTimeout(5*time.Second, "uci", "commit", "dhcp"))
-	if commandExists("/etc/init.d/dnsmasq") {
-		steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart"))
+	return steps, true
+}
+
+func applyRouteNftsets(setName string, domains []string, enabled bool) []map[string]any {
+	steps, changed := stageRouteNftsets(setName, domains, enabled)
+	if changed {
+		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
 	}
 	return steps
 }
 
 func applyRouteDomainNftsets(payload map[string]any, bypassMode string) []map[string]any {
+	steps, changed := stageRouteDomainNftsets(payload, bypassMode)
+	if changed {
+		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
+	}
+	return steps
+}
+
+func stageRouteDomainNftsets(payload map[string]any, bypassMode string) ([]map[string]any, bool) {
 	steps := []map[string]any{}
-	steps = append(steps, applyRouteNftsets("bypass4", stringList(payload["directDomains"]), bypassMode == "bypass")...)
-	steps = append(steps, applyRouteNftsets("proxy4", stringList(payload["proxyDomains"]), bypassMode == "redirect")...)
-	steps = append(steps, applyRouteNftsets("amnezia4", stringList(payload["amneziaPolicyDomains"]), rfw.PayloadString(payload, "amneziaPolicyMark", "") != "")...)
+	s1, c1 := stageRouteNftsets("bypass4", stringList(payload["directDomains"]), bypassMode == "bypass")
+	s2, c2 := stageRouteNftsets("proxy4", stringList(payload["proxyDomains"]), bypassMode == "redirect")
+	s3, c3 := stageRouteNftsets("amnezia4", stringList(payload["amneziaPolicyDomains"]), rfw.PayloadString(payload, "amneziaPolicyMark", "") != "")
+	steps = append(steps, s1...)
+	steps = append(steps, s2...)
+	steps = append(steps, s3...)
+	return steps, c1 || c2 || c3
+}
+
+func applyFirewallDNSMasqProtection(payload map[string]any) []map[string]any {
+	domains := stringList(payload["killSwitchDomains"])
+	enabled := boolPayload(payload, "killSwitch", false)
+	mode := cleanPayloadString(payload, "killSwitchDomainMode")
+	bypassMode := cleanPayloadString(payload, "bypassMode")
+	var steps []map[string]any
+	var c1, c2 bool
+	if mode == "nftset" {
+		steps, c1 = stageKillSwitchDNSBlock(nil, false)
+		s2, ch2 := stageKillSwitchNftsets(domains, enabled)
+		steps = append(steps, s2...)
+		c2 = ch2
+	} else {
+		steps, c1 = stageKillSwitchNftsets(nil, false)
+		s2, ch2 := stageKillSwitchDNSBlock(domains, enabled)
+		steps = append(steps, s2...)
+		c2 = ch2
+	}
+	s3, c3 := stageRouteDomainNftsets(payload, bypassMode)
+	steps = append(steps, s3...)
+	if c1 || c2 || c3 {
+		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
+	}
 	return steps
 }
 

@@ -163,6 +163,7 @@ export function createDiagnosticsActions({
         state.message = result.ok ? 'Серия TLS-проверок завершена' : (result.error || 'Проверка не выполнена');
       } catch (error) {
         state.tlsStabilityResult = { ok: false, error: error.message };
+        state.message = error.message || 'Серия TLS-проверок не выполнена';
       } finally {
         state.tlsStabilityRunning = false;
         render();

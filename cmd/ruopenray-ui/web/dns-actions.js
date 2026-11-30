@@ -355,7 +355,8 @@ export function createDnsActions({
           restart: state.lanDnsRestart
         })
       });
-      syncLanDnsStatus(result);
+      if (result.ok) state.lanDnsEdited = false;
+      syncLanDnsStatus(result, { force: Boolean(result.ok) });
       state.message = result.ok ? 'LAN DNS настроен, dnsmasq обновлен' : (result.error || 'Не удалось настроить LAN DNS');
     } finally {
       state.lanDnsSaving = false;

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -67,7 +66,10 @@ func (s *serverState) installSubscriptionCron(schedule map[string]any) map[strin
 	}
 	const marker = "# RuOpenRay subscription update"
 	rootCrontab := "/etc/crontabs/root"
-	body, _ := os.ReadFile(rootCrontab)
+	body, err := os.ReadFile(rootCrontab)
+	if err != nil && !os.IsNotExist(err) {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
 	var lines []string
 	for _, line := range strings.Split(string(body), "\n") {
 		if strings.Contains(line, marker) || strings.TrimSpace(line) == "" {
@@ -88,12 +90,14 @@ func (s *serverState) installSubscriptionCron(schedule map[string]any) map[strin
 	if strings.TrimSpace(content) != "" {
 		content += "\n"
 	}
-	if err := os.WriteFile(rootCrontab, []byte(content), 0o600); err != nil {
+	if err := writeFileAtomic(rootCrontab, []byte(content), 0o600); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
-	restart := exec.Command("/etc/init.d/cron", "restart").Run()
-	if restart != nil {
-		return map[string]any{"ok": false, "stderr": "Расписание записано. Не удалось перезапустить cron: " + restart.Error()}
+	if fileExists("/etc/init.d/cron") {
+		restart := runTimeout(10*time.Second, "/etc/init.d/cron", "restart")
+		if restart["ok"] != true {
+			return map[string]any{"ok": false, "stderr": "Расписание записано. Не удалось перезапустить cron: " + fmt.Sprint(restart["stderr"])}
+		}
 	}
 	return map[string]any{"ok": true, "stdout": "Расписание подписок обновлено"}
 }

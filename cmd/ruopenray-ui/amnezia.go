@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +18,11 @@ import (
 	"time"
 
 	rfw "github.com/AceAsket/RuOpenRay/internal/firewall"
+)
+
+var (
+	amneziaProfileIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+	amneziaPingHostPattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:_-]{0,252}$`)
 )
 
 const (
@@ -235,7 +239,7 @@ func (s *serverState) amneziaClientConfig() map[string]any {
 }
 
 func (s *serverState) saveAmneziaClientConfig(payload map[string]any) map[string]any {
-	raw := strings.TrimSpace(fmt.Sprint(payload["config"]))
+	raw := trimmedPayloadString(payload, "config")
 	if raw == "" {
 		return map[string]any{"ok": false, "error": "Вставьте клиентский конфиг AmneziaWG."}
 	}
@@ -250,14 +254,14 @@ func (s *serverState) saveAmneziaClientConfig(payload map[string]any) map[string
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	if err := os.WriteFile(path, []byte(raw+"\n"), 0o600); err != nil {
+	if err := writeFileAtomic(path, []byte(raw+"\n"), 0o600); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	name := strings.TrimSpace(fmt.Sprint(payload["name"]))
+	name := trimmedPayloadString(payload, "name")
 	if name == "" {
 		name = "AmneziaWG"
 	}
-	if err := s.saveAmneziaProfile(raw, name, strings.TrimSpace(cleanPayloadString(payload, "id")), true); err != nil {
+	if err := s.saveAmneziaProfile(raw, name, trimmedPayloadString(payload, "id"), true); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	s.clearAmneziaCache()
@@ -316,6 +320,9 @@ func (s *serverState) amneziaProfiles() map[string]any {
 		selectedSet[id] = true
 	}
 	for _, profile := range reg.Profiles {
+		if invalidAmneziaProfileFile(profile.File) {
+			continue
+		}
 		path := filepath.Join(s.amneziaProfilesDir(), profile.File)
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -411,12 +418,13 @@ func (s *serverState) writeAmneziaProfileRegistry(reg amneziaProfileRegistry) er
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.amneziaProfilesRegistryPath(), append(body, '\n'), 0o600)
+	return writeFileAtomic(s.amneziaProfilesRegistryPath(), append(body, '\n'), 0o600)
 }
 
 func (s *serverState) saveAmneziaProfile(raw, name, id string, active bool) error {
 	reg := s.loadAmneziaProfileRegistry()
 	now := time.Now().Format(time.RFC3339)
+	id = strings.TrimSpace(id)
 	if invalidAmneziaProfileID(id) || id == "legacy" {
 		id = amneziaProfileID(name)
 	}
@@ -449,7 +457,7 @@ func (s *serverState) saveAmneziaProfile(raw, name, id string, active bool) erro
 	if err := os.MkdirAll(s.amneziaProfilesDir(), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(s.amneziaProfilesDir(), record.File), []byte(strings.TrimSpace(raw)+"\n"), 0o600); err != nil {
+	if err := writeFileAtomic(filepath.Join(s.amneziaProfilesDir(), record.File), []byte(strings.TrimSpace(raw)+"\n"), 0o600); err != nil {
 		return err
 	}
 	return s.writeAmneziaProfileRegistry(reg)
@@ -462,7 +470,7 @@ func (s *serverState) loadAmneziaProfileConfig(id string) (string, bool) {
 	}
 	reg := s.loadAmneziaProfileRegistry()
 	for _, profile := range reg.Profiles {
-		if profile.ID != id {
+		if profile.ID != id || invalidAmneziaProfileFile(profile.File) {
 			continue
 		}
 		body, err := os.ReadFile(filepath.Join(s.amneziaProfilesDir(), profile.File))
@@ -472,7 +480,7 @@ func (s *serverState) loadAmneziaProfileConfig(id string) (string, bool) {
 }
 
 func (s *serverState) loadAmneziaProfile(payload map[string]any) map[string]any {
-	id := strings.TrimSpace(fmt.Sprint(payload["id"]))
+	id := trimmedPayloadString(payload, "id")
 	raw, ok := s.loadAmneziaProfileConfig(id)
 	if !ok {
 		return map[string]any{"ok": false, "error": "Профиль AmneziaWG не найден."}
@@ -485,7 +493,7 @@ func (s *serverState) loadAmneziaProfile(payload map[string]any) map[string]any 
 }
 
 func (s *serverState) activateAmneziaProfile(payload map[string]any) map[string]any {
-	id := strings.TrimSpace(fmt.Sprint(payload["id"]))
+	id := trimmedPayloadString(payload, "id")
 	raw, ok := s.loadAmneziaProfileConfig(id)
 	if !ok {
 		return map[string]any{"ok": false, "error": "Профиль AmneziaWG не найден."}
@@ -493,7 +501,7 @@ func (s *serverState) activateAmneziaProfile(payload map[string]any) map[string]
 	if err := os.MkdirAll(filepath.Dir(s.amneziaClientConfigPath()), 0o700); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	if err := os.WriteFile(s.amneziaClientConfigPath(), []byte(strings.TrimSpace(raw)+"\n"), 0o600); err != nil {
+	if err := writeFileAtomic(s.amneziaClientConfigPath(), []byte(strings.TrimSpace(raw)+"\n"), 0o600); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	reg := s.loadAmneziaProfileRegistry()
@@ -510,7 +518,7 @@ func (s *serverState) activateAmneziaProfile(payload map[string]any) map[string]
 }
 
 func (s *serverState) deleteAmneziaProfile(payload map[string]any) map[string]any {
-	id := strings.TrimSpace(fmt.Sprint(payload["id"]))
+	id := trimmedPayloadString(payload, "id")
 	if id == "" || id == "legacy" {
 		return s.deleteAmneziaClientConfig()
 	}
@@ -520,7 +528,9 @@ func (s *serverState) deleteAmneziaProfile(payload map[string]any) map[string]an
 	for _, profile := range reg.Profiles {
 		if profile.ID == id {
 			removed = true
-			_ = os.Remove(filepath.Join(s.amneziaProfilesDir(), profile.File))
+			if !invalidAmneziaProfileFile(profile.File) {
+				_ = os.Remove(filepath.Join(s.amneziaProfilesDir(), profile.File))
+			}
 			continue
 		}
 		next = append(next, profile)
@@ -537,12 +547,13 @@ func (s *serverState) deleteAmneziaProfile(payload map[string]any) map[string]an
 	if err := s.writeAmneziaProfileRegistry(reg); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
+	s.clearAmneziaCache()
 	return map[string]any{"ok": true, "status": s.amneziaStatus()}
 }
 
 func (s *serverState) updateAmneziaProfilePool(payload map[string]any) map[string]any {
 	reg := s.loadAmneziaProfileRegistry()
-	reg.Strategy = amneziaProfileStrategy(fmt.Sprint(payload["strategy"]))
+	reg.Strategy = amneziaProfileStrategy(trimmedPayloadString(payload, "strategy"))
 	if value := cleanPayloadString(payload, "mode"); value != "" {
 		reg.Mode = amneziaIntegrationMode(value)
 	}
@@ -561,7 +572,7 @@ func (s *serverState) updateAmneziaProfilePool(payload map[string]any) map[strin
 			if err := os.MkdirAll(filepath.Dir(s.amneziaClientConfigPath()), 0o700); err != nil {
 				return map[string]any{"ok": false, "error": err.Error()}
 			}
-			if err := os.WriteFile(s.amneziaClientConfigPath(), []byte(strings.TrimSpace(raw)+"\n"), 0o600); err != nil {
+			if err := writeFileAtomic(s.amneziaClientConfigPath(), []byte(strings.TrimSpace(raw)+"\n"), 0o600); err != nil {
 				return map[string]any{"ok": false, "error": err.Error()}
 			}
 		}
@@ -774,7 +785,7 @@ func normalizeAmneziaProfileRegistry(reg amneziaProfileRegistry) amneziaProfileR
 
 func invalidAmneziaProfileID(id string) bool {
 	id = strings.TrimSpace(id)
-	return id == "" || id == "<nil>"
+	return id == "" || id == "<nil>" || !amneziaProfileIDPattern.MatchString(id)
 }
 
 func invalidAmneziaProfileFile(name string) bool {
@@ -782,7 +793,10 @@ func invalidAmneziaProfileFile(name string) bool {
 	return name == "" ||
 		name == "<nil>" ||
 		strings.Contains(name, "<nil>") ||
-		strings.ContainsAny(name, `/\`)
+		strings.ContainsAny(name, `/\`) ||
+		strings.Contains(name, "..") ||
+		filepath.Base(name) != name ||
+		!strings.HasSuffix(strings.ToLower(name), ".conf")
 }
 
 func stableAmneziaProfileID(name string) string {
@@ -1105,12 +1119,9 @@ func amneziaPolicyRollbackMessage(ok bool) string {
 }
 
 func (s *serverState) amneziaPreflight(payload map[string]any) map[string]any {
-	raw := ""
-	if value, ok := payload["config"]; ok {
-		raw = strings.TrimSpace(fmt.Sprint(value))
-	}
+	raw := trimmedPayloadString(payload, "config")
 	if raw == "" {
-		id := strings.TrimSpace(fmt.Sprint(payload["id"]))
+		id := trimmedPayloadString(payload, "id")
 		var ok bool
 		raw, ok = s.loadAmneziaProfileConfig(id)
 		if !ok {
@@ -1135,8 +1146,8 @@ func (s *serverState) prepareAmneziaUserspace(payload map[string]any) map[string
 		return map[string]any{"ok": false, "error": "Userspace backend готовится только на роутере."}
 	}
 	target := s.amneziaUserspaceInstallPath()
-	sourceURL := strings.TrimSpace(fmt.Sprint(payload["url"]))
-	expectedSHA256, checksumOK := normalizeAmneziaSHA256(fmt.Sprint(payload["sha256"]))
+	sourceURL := trimmedPayloadString(payload, "url")
+	expectedSHA256, checksumOK := normalizeAmneziaSHA256(trimmedPayloadString(payload, "sha256"))
 	plan := []string{
 		"Создать каталог " + filepath.Dir(target) + ".",
 		"Скачать amneziawg-go по указанному URL.",
@@ -1154,14 +1165,19 @@ func (s *serverState) prepareAmneziaUserspace(payload map[string]any) map[string
 			"message": "URL не указан: показан только план подготовки userspace backend.",
 		}
 	}
-	if !strings.HasPrefix(sourceURL, "https://") {
-		return map[string]any{"ok": false, "error": "Для бинарника amneziawg-go разрешен только HTTPS URL."}
+	if err := validateExternalURL(sourceURL, true); err != nil {
+		return map[string]any{"ok": false, "error": "Для бинарника amneziawg-go разрешен только внешний HTTPS URL: " + err.Error()}
 	}
 	if !checksumOK {
 		return map[string]any{"ok": false, "error": "Укажите ожидаемый SHA-256 бинарника (64 шестнадцатеричных символа)."}
 	}
 	downloadURL := s.mirrorURL(sourceURL)
-	resp, err := (&http.Client{Timeout: 90 * time.Second}).Get(downloadURL)
+	if err := validateExternalURL(downloadURL, true); err != nil {
+		return map[string]any{"ok": false, "error": err.Error(), "url": downloadURL}
+	}
+	client, cleanup := newSafeExternalHTTPClient(90*time.Second, true, nil)
+	defer cleanup()
+	resp, err := client.Get(downloadURL)
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error(), "url": downloadURL}
 	}
@@ -1169,18 +1185,40 @@ func (s *serverState) prepareAmneziaUserspace(payload map[string]any) map[string
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("download HTTP %d", resp.StatusCode), "url": downloadURL}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, amneziaUserspaceMax+1))
-	if err != nil {
-		return map[string]any{"ok": false, "error": err.Error(), "url": downloadURL}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	if len(body) > amneziaUserspaceMax {
+	tmpFile, err := os.CreateTemp(filepath.Dir(target), ".amneziawg-go-*.tmp")
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	tmp := tmpFile.Name()
+	keepTmp := false
+	defer func() {
+		if !keepTmp {
+			_ = os.Remove(tmp)
+		}
+	}()
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(resp.Body, amneziaUserspaceMax+1))
+	syncErr := tmpFile.Sync()
+	closeErr := tmpFile.Close()
+	if copyErr != nil {
+		return map[string]any{"ok": false, "error": copyErr.Error(), "url": downloadURL}
+	}
+	if syncErr != nil {
+		return map[string]any{"ok": false, "error": syncErr.Error(), "url": downloadURL}
+	}
+	if closeErr != nil {
+		return map[string]any{"ok": false, "error": closeErr.Error(), "url": downloadURL}
+	}
+	if written > amneziaUserspaceMax {
 		return map[string]any{"ok": false, "error": "Файл слишком большой для amneziawg-go.", "url": downloadURL}
 	}
-	if len(body) < amneziaUserspaceMin {
-		return map[string]any{"ok": false, "error": "Файл слишком маленький, похоже на HTML/ошибку загрузки.", "url": downloadURL, "size": len(body)}
+	if written < amneziaUserspaceMin {
+		return map[string]any{"ok": false, "error": "Файл слишком маленький, похоже на HTML/ошибку загрузки.", "url": downloadURL, "size": written}
 	}
-	actualSum := sha256.Sum256(body)
-	actualSHA256 := hex.EncodeToString(actualSum[:])
+	actualSHA256 := hex.EncodeToString(hasher.Sum(nil))
 	if actualSHA256 != expectedSHA256 {
 		return map[string]any{
 			"ok":             false,
@@ -1188,33 +1226,25 @@ func (s *serverState) prepareAmneziaUserspace(payload map[string]any) map[string
 			"url":            downloadURL,
 			"expectedSHA256": expectedSHA256,
 			"actualSHA256":   actualSHA256,
-			"size":           len(body),
+			"size":           written,
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		return map[string]any{"ok": false, "error": err.Error()}
-	}
-	tmp := target + ".new"
-	if err := os.WriteFile(tmp, body, 0o755); err != nil {
-		return map[string]any{"ok": false, "error": err.Error()}
-	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
-		_ = os.Remove(tmp)
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Remove(tmp)
+	if err := renameDurable(tmp, target); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
+	keepTmp = true
 	s.clearAmneziaCache()
 	return map[string]any{
 		"ok":      true,
 		"target":  target,
 		"url":     downloadURL,
 		"sha256":  actualSHA256,
-		"size":    len(body),
+		"size":    written,
 		"status":  s.amneziaStatus(),
-		"message": fmt.Sprintf("amneziawg-go сохранен: %s.", byteCount(int64(len(body)))),
+		"message": fmt.Sprintf("amneziawg-go сохранен: %s.", byteCount(written)),
 	}
 }
 
@@ -1233,10 +1263,10 @@ func (s *serverState) startAmnezia(payload map[string]any) map[string]any {
 	if runtime.GOOS == "windows" {
 		return map[string]any{"ok": false, "error": "AmneziaWG запускается только на роутере."}
 	}
-	raw := strings.TrimSpace(fmt.Sprint(payload["config"]))
+	raw := trimmedPayloadString(payload, "config")
 	if raw == "" {
 		var ok bool
-		id := strings.TrimSpace(fmt.Sprint(payload["id"]))
+		id := trimmedPayloadString(payload, "id")
 		raw, ok = s.loadAmneziaProfileConfig(id)
 		if !ok {
 			raw, ok = s.loadAmneziaProfileConfig("legacy")
@@ -1249,9 +1279,9 @@ func (s *serverState) startAmnezia(payload map[string]any) map[string]any {
 	if preflight["ok"] != true {
 		return map[string]any{"ok": false, "error": "Preflight AmneziaWG не пройден.", "preflight": preflight}
 	}
-	backend := strings.TrimSpace(fmt.Sprint(payload["backend"]))
-	if backend == "" || backend == "<nil>" || backend == "auto" {
-		backend = strings.TrimSpace(fmt.Sprint(preflight["backend"]))
+	backend := trimmedPayloadString(payload, "backend")
+	if backend == "" || backend == "auto" {
+		backend = trimmedPayloadString(preflight, "backend")
 	}
 	if backend == "glinet-native" || backend == "glinet-wireguard" {
 		return map[string]any{"ok": false, "error": "Запуск через GL.iNet native пока не применяется автоматически: сначала нужен отдельный безопасный адаптер UCI.", "preflight": preflight}
@@ -1267,7 +1297,7 @@ func (s *serverState) startAmnezia(payload map[string]any) map[string]any {
 			return map[string]any{"ok": false, "error": "amneziawg-go не найден.", "preflight": preflight}
 		}
 		steps = append(steps, runTimeout(6*time.Second, "sh", "-c", fmt.Sprintf(
-			"nohup %s %s >%s 2>&1 & echo $! >%s; sleep 1",
+			"(%s -f %s </dev/null >%s 2>&1 & echo $! >%s); sleep 1",
 			amneziaShellQuote(command),
 			amneziaShellQuote(amneziaInterfaceName),
 			amneziaShellQuote(s.amneziaRuntimePath("amneziawg-go.log")),
@@ -1351,13 +1381,32 @@ func (s *serverState) amneziaRuntimeConfig(raw string) (string, amneziaRuntimeCo
 		return "", amneziaRuntimeConfig{}, fmt.Errorf("не удалось собрать awg setconf")
 	}
 	setconfPath := s.amneziaRuntimePath("client.setconf")
-	if err := os.WriteFile(setconfPath, []byte(setconf), 0o600); err != nil {
+	if err := writeFileAtomic(setconfPath, []byte(setconf), 0o600); err != nil {
 		return "", amneziaRuntimeConfig{}, err
 	}
+	addresses := []string{}
+	for _, rawAddr := range splitAmneziaCSV(trimmedPayloadString(parsed.iface, "address")) {
+		if strings.Contains(rawAddr, "/") {
+			if _, _, err := net.ParseCIDR(rawAddr); err != nil {
+				return "", amneziaRuntimeConfig{}, fmt.Errorf("некорректный Address в конфиге AmneziaWG: %q", rawAddr)
+			}
+		} else if net.ParseIP(rawAddr) == nil {
+			return "", amneziaRuntimeConfig{}, fmt.Errorf("некорректный Address в конфиге AmneziaWG: %q", rawAddr)
+		}
+		addresses = append(addresses, rawAddr)
+	}
+	mtu := "1280"
+	if rawMTU := trimmedPayloadString(parsed.iface, "mtu"); rawMTU != "" {
+		parsedMTU, err := strconv.Atoi(rawMTU)
+		if err != nil || parsedMTU < 576 || parsedMTU > 9000 {
+			return "", amneziaRuntimeConfig{}, fmt.Errorf("некорректный MTU в конфиге AmneziaWG: %q", rawMTU)
+		}
+		mtu = strconv.Itoa(parsedMTU)
+	}
 	run := amneziaRuntimeConfig{
-		addresses: splitAmneziaCSV(fmt.Sprint(parsed.iface["address"])),
-		mtu:       firstNonEmpty(strings.TrimSpace(fmt.Sprint(parsed.iface["mtu"])), "1280"),
-		endpoint:  strings.TrimSpace(fmt.Sprint(parsed.peer["endpoint"])),
+		addresses: addresses,
+		mtu:       mtu,
+		endpoint:  trimmedPayloadString(parsed.peer, "endpoint"),
 	}
 	return setconfPath, run, nil
 }
@@ -2034,7 +2083,7 @@ func amneziaRuntimeStatus(clientConfig map[string]any, interfaces []map[string]a
 		"endpointLatencyMs":     -1,
 		"errors":                []string{},
 	}
-	command := strings.TrimSpace(fmt.Sprint(wg["command"]))
+	command := trimmedPayloadString(wg, "command")
 	if command == "" && boolMap(commands, "awg") {
 		command = "awg"
 	} else if command == "" && boolMap(commands, "wg") {
@@ -2080,7 +2129,7 @@ func amneziaRuntimeStatus(clientConfig map[string]any, interfaces []map[string]a
 	}
 	if result["endpoint"] == "" {
 		if peer, ok := clientConfig["peer"].(map[string]any); ok {
-			result["endpoint"] = strings.TrimSpace(fmt.Sprint(peer["endpoint"]))
+			result["endpoint"] = trimmedPayloadString(peer, "endpoint")
 		}
 	}
 	host, port := amneziaEndpointParts(fmt.Sprint(result["endpoint"]))
@@ -2231,6 +2280,11 @@ func amneziaEndpointPing(host string) map[string]any {
 	result := map[string]any{
 		"endpointReachable": false,
 		"endpointLatencyMs": -1,
+	}
+	host = strings.TrimSpace(host)
+	if host == "" || strings.HasPrefix(host, "-") || (net.ParseIP(host) == nil && !amneziaPingHostPattern.MatchString(host)) {
+		result["endpointError"] = "invalid endpoint host"
+		return result
 	}
 	if !commandExists("ping") {
 		result["endpointError"] = "ping not found"
@@ -2617,14 +2671,16 @@ func amneziaPrimaryInterface(value any) string {
 
 func amneziaInterfaceNameLooksRelevant(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	return strings.HasPrefix(lower, "awg") ||
+	return lower == amneziaInterfaceName ||
+		strings.HasPrefix(lower, "awg") ||
+		strings.Contains(lower, "awg") ||
 		strings.HasPrefix(lower, "wg") ||
 		strings.Contains(lower, "amnezia")
 }
 
 func amneziaInterfaceKind(name string) string {
-	lower := strings.ToLower(name)
-	if strings.HasPrefix(lower, "awg") || strings.Contains(lower, "amnezia") {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == amneziaInterfaceName || strings.HasPrefix(lower, "awg") || strings.Contains(lower, "awg") || strings.Contains(lower, "amnezia") {
 		return "AmneziaWG"
 	}
 	return "WireGuard"

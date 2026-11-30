@@ -9,7 +9,8 @@ export function createSettingsActions({
   configureLogTimer,
   configureStatusTimer,
   syncLoggingSettings,
-  syncServiceSettings
+  syncServiceSettings,
+  cancelServerDraftSave
 }) {
   function formatStorageBytes(value) {
     const bytes = Number(value || 0);
@@ -36,20 +37,53 @@ export function createSettingsActions({
     }
   }
 
+  function clearSensitiveSessionState() {
+    state.password = '';
+    state.settingsCurrentPassword = '';
+    state.settingsNewPassword = '';
+    state.settingsConfirmPassword = '';
+    state.config = null;
+    state.jsonDraft = '';
+    state.appliedConfigText = '';
+    state.activeConfigRevision = '';
+    state.serverDraftRevision = '';
+    state.serverDraftExists = false;
+    state.serverDraftConflict = false;
+    state.activeConfigConflict = false;
+    state.profiles = [];
+    state.logs = '';
+    state.amneziaConfigText = '';
+    state.serverModeDraft = null;
+    state.serverModeAWGClientKeys = {};
+    state.serverModeAWGClientExport = null;
+    state.serverModeClientExport = null;
+    state.setupSnapshot = null;
+    state.setupSnapshotRevision = '';
+    state.setupSnapshotLoaded = false;
+    state.localProxyForm = null;
+    state.interfaceFormEdited = false;
+    state.loggingSettingsEdits = 0;
+    state.serviceSettingsEdits = 0;
+    state.serverCheckHistoryEdited = false;
+  }
+
   async function login(event) {
     event.preventDefault();
     const passwordInput = document.querySelector('#password');
     const rememberInput = document.querySelector('#rememberPassword');
-    state.password = passwordInput?.value || state.password;
+    const password = passwordInput?.value || state.password;
+    state.password = password;
     state.rememberPassword = Boolean(rememberInput?.checked);
     try {
       const result = await request('/api/login', {
         method: 'POST',
-        body: JSON.stringify({ password: state.password, remember: state.rememberPassword })
+        body: JSON.stringify({ password, remember: state.rememberPassword })
       });
       state.token = result.token;
       saveAuthToken(result.token, state.rememberPassword);
-      promptBrowserPasswordSave(state.password);
+      promptBrowserPasswordSave(password);
+      state.password = '';
+      if (passwordInput) passwordInput.value = '';
       state.message = '';
       render();
       refresh({ background: true }).catch((error) => {
@@ -66,23 +100,22 @@ export function createSettingsActions({
   }
 
   async function logout() {
-    await request('/api/logout', { method: 'POST', body: '{}' });
-    state.token = '';
-    state.setupSnapshot = null;
-    state.setupSnapshotRevision = '';
-    state.setupSnapshotLoaded = false;
-    state.localProxyForm = null;
-    state.interfaceFormEdited = false;
-    state.loggingSettingsEdits = 0;
-    state.serviceSettingsEdits = 0;
-    state.serverCheckHistoryEdited = false;
-    state.rememberPassword = false;
-    clearAuthToken();
-    state.message = '';
-    state.tab = 'dashboard';
-    configureLogTimer();
-    configureStatusTimer();
-    render();
+    try {
+      if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
+      await request('/api/logout', { method: 'POST', body: '{}' });
+    } catch {
+      // Even if the session was already revoked or the router is unreachable, clear local auth state.
+    } finally {
+      state.token = '';
+      state.rememberPassword = false;
+      clearSensitiveSessionState();
+      clearAuthToken();
+      state.message = '';
+      state.tab = 'dashboard';
+      configureLogTimer();
+      configureStatusTimer();
+      render();
+    }
   }
 
   async function changePanelPassword() {
@@ -111,13 +144,13 @@ export function createSettingsActions({
       if (!result.ok) {
         state.message = result.stderr || 'Не удалось изменить пароль';
       } else {
+        if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
         state.token = '';
         state.rememberPassword = false;
+        clearSensitiveSessionState();
         clearAuthToken();
-        state.password = '';
-        state.settingsCurrentPassword = '';
-        state.settingsNewPassword = '';
-        state.settingsConfirmPassword = '';
+        configureLogTimer();
+        configureStatusTimer();
         state.message = 'Пароль изменён. Войдите заново.';
       }
     } finally {

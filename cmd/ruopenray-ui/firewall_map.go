@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -100,6 +101,14 @@ func readFirewallMap() ([]byte, error) {
 		return nil, fmt.Errorf("Снимок nftables превышает 8 МиБ; частичная карта не показана")
 	}
 	if err != nil {
+		detail := strings.TrimSpace(stderr.buffer.String())
+		lower := strings.ToLower(detail)
+		if strings.Contains(lower, "unrecognized option") || strings.Contains(lower, "invalid option") || strings.Contains(lower, "json") {
+			return nil, fmt.Errorf("nftables собран без поддержки JSON (установите пакет nftables-json вместо nftables-nojson): %s", firstLine(detail, err.Error()))
+		}
+		if detail != "" {
+			return nil, fmt.Errorf("Не удалось прочитать nftables в JSON: %s (%w)", firstLine(detail, ""), err)
+		}
 		return nil, fmt.Errorf("Не удалось прочитать nftables в JSON: %w", err)
 	}
 	return stdout.buffer.Bytes(), nil

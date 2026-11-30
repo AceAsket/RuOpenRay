@@ -131,7 +131,15 @@ func TestFirewallPolicyCollisionAndStrictOwnership(t *testing.T) {
 }
 
 func TestFirewallRestoreOnlyAcceptsOwnedTable(t *testing.T) {
-	for _, body := range []string{"flush ruleset", "table inet other {}", "table inet ruopenray {}\nflush ruleset", "include \"/tmp/rules\"", "table inet ruopenray {"} {
+	for _, body := range []string{
+		"flush ruleset",
+		"table inet other {}",
+		"table inet ruopenray {}\nflush ruleset",
+		"include \"/tmp/rules\"",
+		"table inet ruopenray { include \"/tmp/rules\" }",
+		"table inet ruopenray { chain p { iifname \"br-lan\\\" } flush ruleset #\"; } }",
+		"table inet ruopenray {",
+	} {
 		if validateFirewallTable(body) == nil {
 			t.Fatal("accepted", body)
 		}

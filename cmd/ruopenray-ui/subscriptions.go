@@ -721,21 +721,58 @@ func (s *serverState) fallbackSubscriptionWithProbe(w http.ResponseWriter, r *ht
 		return
 	}
 
-	cfg["outbounds"] = rproxy.ReplaceOutboundByTag(outbounds, pool.Tag, cloneSubscriptionOutbound(pool.Candidates[selected], current, pool.Tag))
-	backup, _ := s.backupActive("subscription-fallback")
-	if err := s.writeActiveConfig(cfg); err != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error(), "backup": backup, "results": results})
+	unlock, lockErr := s.beginMutation()
+	if lockErr != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "busy": true, "retryable": true, "error": lockErr.Error(), "results": results})
 		return
 	}
+	defer unlock()
+
+	latestCfg, cfgErr := s.readActiveConfig()
+	if cfgErr != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": cfgErr.Error(), "results": results})
+		return
+	}
+	latestOutbounds := asArray(latestCfg["outbounds"])
+	latestCfg["outbounds"] = rproxy.ReplaceOutboundByTag(latestOutbounds, pool.Tag, cloneSubscriptionOutbound(pool.Candidates[selected], current, pool.Tag))
+	if test := s.validateConfig(latestCfg); test["ok"] != true {
+		writeJSON(w, 422, map[string]any{"ok": false, "error": "Конфигурация кандидата не прошла проверку Xray", "test": test, "results": results})
+		return
+	}
+	backup, backupErr := s.backupActive("subscription-fallback")
+	if backupErr != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": backupErr.Error(), "results": results})
+		return
+	}
+	_, restoreProfile, writeErr := s.writeCandidateProfile(latestCfg, backup)
+	if writeErr != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": writeErr.Error(), "backup": backup, "results": results})
+		return
+	}
+	previousPool := store.Pools[poolIndex]
 	pool.Active = selected
 	pool.ActiveMissing = false
 	pool.MissingCandidate = nil
 	pool.UpdatedAt = time.Now().Format(time.RFC3339)
 	store.Pools[poolIndex] = pool
-	_ = s.writeSubscriptionStore(store)
+	if err := s.writeSubscriptionStore(store); err != nil {
+		if restoreProfile != nil {
+			_ = restoreProfile()
+		}
+		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error(), "backup": backup, "results": results})
+		return
+	}
 	restart := map[string]any{"ok": true, "stdout": "Xray не перезапущен"}
 	if boolPayload(payload, "restart", true) {
 		restart = s.restartSubscriptionWithRollback(backup)
+		if restart["ok"] != true {
+			store.Pools[poolIndex] = previousPool
+			_ = s.writeSubscriptionStore(store)
+			if restoreProfile != nil {
+				restart["profileRollbackOK"] = restoreProfile() == nil
+			}
+			pool = previousPool
+		}
 	}
 	writeJSON(w, 200, map[string]any{"ok": restart["ok"], "pool": rsubscription.PublicPool(pool), "selected": rproxy.OutboundSummary(pool.Candidates[selected]), "results": results, "backup": backup, "restart": restart})
 }
@@ -795,9 +832,12 @@ func (s *serverState) checkOutbounds(w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil {
 		response["error"] = "Истекло общее время проверки прокси. Показаны завершённые проверки."
 	}
-	if err := s.saveOutboundCheckResults(results); err != nil {
+	s.outboundChecksMu.Lock()
+	saveErr := s.saveOutboundCheckResults(results)
+	s.outboundChecksMu.Unlock()
+	if saveErr != nil {
 		response["saved"] = false
-		response["saveError"] = err.Error()
+		response["saveError"] = saveErr.Error()
 	}
 	writeJSON(w, 200, response)
 }

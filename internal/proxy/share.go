@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -163,7 +164,7 @@ func ParseShareLink(raw string) (map[string]any, error) {
 	case "trojan":
 		return parseTrojan(u), nil
 	case "ss":
-		return parseSS(u), nil
+		return parseSS(u)
 	case "vmess":
 		outbound, err := parseVMess(u)
 		if err != nil {
@@ -425,17 +426,89 @@ func parseTrojan(u *url.URL) map[string]any {
 	return outbound
 }
 
-func parseSS(u *url.URL) map[string]any {
+func decodeBase64Flexible(raw string) ([]byte, error) {
+	raw = strings.TrimSpace(raw)
+	for _, enc := range []*base64.Encoding{
+		base64.RawURLEncoding,
+		base64.URLEncoding,
+		base64.RawStdEncoding,
+		base64.StdEncoding,
+	} {
+		if decoded, err := enc.DecodeString(raw); err == nil {
+			return decoded, nil
+		}
+	}
+	return nil, errors.New("invalid base64")
+}
+
+func parseSS(u *url.URL) (map[string]any, error) {
 	q := u.Query()
 	tag, country := tagAndCountryFromURL(u, "ss-out")
+	address := strings.TrimSpace(u.Hostname())
+	portNum := port(u, 443)
+	method := strings.TrimSpace(q.Get("method"))
+	password := ""
+
+	if u.User != nil {
+		if pw, hasPw := u.User.Password(); hasPw {
+			method = strings.TrimSpace(u.User.Username())
+			password = pw
+		} else {
+			userInfo := strings.TrimSpace(u.User.Username())
+			if decoded, err := decodeBase64Flexible(userInfo); err == nil {
+				if parts := strings.SplitN(string(decoded), ":", 2); len(parts) == 2 && strings.TrimSpace(parts[0]) != "" && parts[1] != "" {
+					method = strings.TrimSpace(parts[0])
+					password = parts[1]
+				}
+			}
+			if password == "" && userInfo != "" {
+				password = userInfo
+				if method == "" {
+					method = "2022-blake3-aes-128-gcm"
+				}
+			}
+		}
+	} else {
+		rawBody := strings.TrimLeft(u.Opaque+u.Host+u.Path, "/")
+		decoded, err := decodeBase64Flexible(rawBody)
+		if err != nil {
+			return nil, errors.New("некорректная ссылка Shadowsocks")
+		}
+		text := string(decoded)
+		at := strings.LastIndex(text, "@")
+		if at <= 0 || at+1 >= len(text) {
+			return nil, errors.New("некорректная ссылка Shadowsocks")
+		}
+		creds := strings.SplitN(text[:at], ":", 2)
+		if len(creds) != 2 || strings.TrimSpace(creds[0]) == "" || creds[1] == "" {
+			return nil, errors.New("в ссылке Shadowsocks отсутствует метод шифрования или пароль")
+		}
+		host, portStr, splitErr := net.SplitHostPort(text[at+1:])
+		if splitErr != nil || strings.TrimSpace(host) == "" {
+			return nil, errors.New("в ссылке Shadowsocks отсутствует сервер или порт")
+		}
+		parsedPort, convErr := strconv.Atoi(portStr)
+		if convErr != nil || parsedPort < 1 || parsedPort > 65535 {
+			return nil, errors.New("некорректный порт в ссылке Shadowsocks")
+		}
+		method = strings.TrimSpace(creds[0])
+		password = creds[1]
+		address = strings.TrimSpace(host)
+		portNum = parsedPort
+	}
+
+	if address == "" || method == "" || password == "" || portNum < 1 || portNum > 65535 {
+		return nil, errors.New("в ссылке Shadowsocks отсутствуют обязательные параметры подключения")
+	}
+
 	outbound := map[string]any{
 		"tag": tag, "protocol": "shadowsocks",
 		"settings": map[string]any{"servers": []any{map[string]any{
-			"address": u.Hostname(), "port": port(u, 443), "method": firstNonEmpty(q.Get("method"), "2022-blake3-aes-128-gcm"), "password": u.User.Username(),
+			"address": address, "port": portNum, "method": method, "password": password,
 		}}},
 	}
 	applyOutboundCountry(outbound, country)
-	return outbound
+	return outbound, nil
 }
 
 func parseVMess(u *url.URL) (map[string]any, error) {

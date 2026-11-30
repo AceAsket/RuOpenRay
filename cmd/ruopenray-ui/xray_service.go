@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -219,12 +220,12 @@ func (s *serverState) enableXrayServiceConfig() map[string]any {
 	}
 	steps := []map[string]any{}
 	if commandExists("uci") {
-		steps = append(steps, run("uci", "set", "xray.enabled=xray"))
-		steps = append(steps, run("uci", "set", "xray.config=xray"))
-		steps = append(steps, run("uci", "set", "xray.enabled.enabled=1"))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.enabled=xray"))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config=xray"))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.enabled.enabled=1"))
 		if strings.TrimSpace(s.cfg.ActiveConfig) != "" {
-			steps = append(steps, run("uci", "set", "xray.config.conffiles="+s.cfg.ActiveConfig))
-			deleteConfdir := run("uci", "-q", "delete", "xray.config.confdir")
+			steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config.conffiles="+s.cfg.ActiveConfig))
+			deleteConfdir := runTimeout(5*time.Second, "uci", "-q", "delete", "xray.config.confdir")
 			// Missing confdir is the desired state. OpenWrt uci returns 1 when
 			// deleting a non-existing option, so keep the operation quiet.
 			if deleteConfdir["ok"] != true {
@@ -235,13 +236,13 @@ func (s *serverState) enableXrayServiceConfig() map[string]any {
 			steps = append(steps, deleteConfdir)
 		}
 		if strings.TrimSpace(s.cfg.GeoDir) != "" {
-			steps = append(steps, run("uci", "set", "xray.config.datadir="+s.cfg.GeoDir))
+			steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config.datadir="+s.cfg.GeoDir))
 		}
-		steps = append(steps, run("uci", "set", "xray.config.format=json"))
-		steps = append(steps, run("uci", "commit", "xray"))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config.format=json"))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "commit", "xray"))
 	}
 	if _, err := os.Stat("/etc/init.d/xray"); err == nil {
-		steps = append(steps, run("/etc/init.d/xray", "enable"))
+		steps = append(steps, runTimeout(10*time.Second, "/etc/init.d/xray", "enable"))
 	}
 	ok := true
 	for _, step := range steps {
@@ -356,16 +357,6 @@ func (s *serverState) applyConfigWithProgress(w http.ResponseWriter, r *http.Req
 		respondApply(200, map[string]any{"ok": restart["ok"], "test": test, "analysis": analysis, "restart": restart, "backup": backup, "profile": profileName, "draft": draft})
 		return
 	}
-	test := s.validateConfig(nil)
-	if test["ok"] != true {
-		respondApply(422, map[string]any{"ok": false, "test": test})
-		return
-	}
-	restart := s.serviceAction("restart")
-	if restart["ok"] == true {
-		_ = s.clearConfigDraftRevision(&draftVersion)
-	}
-	respondApply(200, map[string]any{"ok": restart["ok"], "test": test, "restart": restart})
 }
 
 func (s *serverState) backupActive(prefixes ...string) (string, error) {
@@ -382,7 +373,48 @@ func (s *serverState) backupActive(prefixes ...string) (string, error) {
 	if err := os.MkdirAll(s.cfg.BackupDir, 0o755); err != nil {
 		return "", err
 	}
-	return path, os.WriteFile(path, body, 0o600)
+	if err := writeFileAtomic(path, body, 0o600); err != nil {
+		return "", err
+	}
+	s.pruneAutoBackups(30)
+	return path, nil
+}
+
+func (s *serverState) pruneAutoBackups(keep int) {
+	if keep <= 0 || s.cfg.BackupDir == "" {
+		return
+	}
+	entries, err := os.ReadDir(s.cfg.BackupDir)
+	if err != nil {
+		return
+	}
+	type backupEntry struct {
+		path    string
+		modTime time.Time
+	}
+	items := []backupEntry{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		items = append(items, backupEntry{
+			path:    filepath.Join(s.cfg.BackupDir, entry.Name()),
+			modTime: info.ModTime(),
+		})
+	}
+	if len(items) <= keep {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].modTime.After(items[j].modTime)
+	})
+	for _, old := range items[keep:] {
+		_ = os.Remove(old.path)
+	}
 }
 
 func (s *serverState) latestBackup() (map[string]any, error) {
@@ -425,8 +457,16 @@ func (s *serverState) restoreBackup(rawPath string) map[string]any {
 	}
 	cleanBackupDir, _ := filepath.Abs(s.cfg.BackupDir)
 	cleanBackupPath, _ := filepath.Abs(backupPath)
-	if !strings.HasPrefix(cleanBackupPath, cleanBackupDir+string(os.PathSeparator)) {
-		return map[string]any{"ok": false, "stderr": "можно восстановить только файл из backup-каталога"}
+	if !strings.HasPrefix(cleanBackupPath, cleanBackupDir+string(os.PathSeparator)) || !strings.HasSuffix(strings.ToLower(cleanBackupPath), ".json") {
+		return map[string]any{"ok": false, "stderr": "можно восстановить только JSON-файл из backup-каталога"}
+	}
+	if realDir, errDir := filepath.EvalSymlinks(cleanBackupDir); errDir == nil {
+		if realPath, errPath := filepath.EvalSymlinks(cleanBackupPath); errPath == nil {
+			if !strings.HasPrefix(realPath, realDir+string(os.PathSeparator)) {
+				return map[string]any{"ok": false, "stderr": "можно восстановить только файл из backup-каталога"}
+			}
+			cleanBackupPath = realPath
+		}
 	}
 	body, err := os.ReadFile(cleanBackupPath)
 	if err != nil {

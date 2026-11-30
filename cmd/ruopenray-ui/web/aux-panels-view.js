@@ -39,7 +39,7 @@ function devicesPanel() {
     <div class="route-layout devices-layout">
       <section class="panel">
         <div class="panel-title">
-          <div><h2>Добавить устройство</h2><span>${state.leases.length ? `${state.leases.length} DHCP leases · ${state.leasesSource || '/tmp/dhcp.leases'}` : 'Выберите клиента из DHCP leases или введите IP вручную.'}</span></div>
+          <div><h2>Добавить устройство</h2><span>${state.leases.length ? `${state.leases.length} DHCP leases · ${escapeHtml(state.leasesSource || '/tmp/dhcp.leases')}` : 'Выберите клиента из DHCP leases или введите IP вручную.'}</span></div>
           <button class="btn secondary" data-action="refreshDhcpLeases">Обновить DHCP</button>
         </div>
         <input class="lease-search" data-lease-search value="${escapeHtml(state.leaseSearch)}" placeholder="Найти устройство: имя, IP или MAC" />

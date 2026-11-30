@@ -467,7 +467,8 @@ function flagSvgBody(code) {
 }
 
 export function countryFlagSvg(code) {
-  const normalized = String(code || '').trim().toUpperCase();
+  const raw = String(code || '').trim().toUpperCase();
+  const normalized = /^[A-Z0-9]{1,3}$/.test(raw) ? raw : '';
   const label = normalized || 'LOC';
   return `<svg class="flag-svg" viewBox="0 0 24 18" role="img" aria-label="${label}" focusable="false">${flagSvgBody(normalized)}<rect width="24" height="18" rx="2" fill="none" stroke="rgba(255,255,255,.3)"/></svg>`;
 }

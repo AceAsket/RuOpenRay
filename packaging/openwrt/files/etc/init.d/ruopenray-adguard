@@ -9,12 +9,15 @@ start_service() {
     # Native HTTPS upstreams work without Xray. Start the optional relay only
     # when its configuration exists (the earlier SOCKS-based installation).
     if [ -f /etc/ruopenray-adguard/doh-relay.json ]; then
+        [ -x /usr/bin/xray ] || return 1
         if ! [ /usr/bin/xray -ef /opt/ruopenray-adguard/doh-transport ]; then
-            ln -f /usr/bin/xray /opt/ruopenray-adguard/doh-transport || {
-                cp /usr/bin/xray /opt/ruopenray-adguard/doh-transport.next || return 1
-                chmod 755 /opt/ruopenray-adguard/doh-transport.next
-                mv /opt/ruopenray-adguard/doh-transport.next /opt/ruopenray-adguard/doh-transport || return 1
-            }
+            if ! ln -f /usr/bin/xray /opt/ruopenray-adguard/doh-transport 2>/dev/null; then
+                if ! [ -x /opt/ruopenray-adguard/doh-transport ] || ! cmp -s /usr/bin/xray /opt/ruopenray-adguard/doh-transport; then
+                    cp /usr/bin/xray /opt/ruopenray-adguard/doh-transport.next || { rm -f /opt/ruopenray-adguard/doh-transport.next; return 1; }
+                    chmod 755 /opt/ruopenray-adguard/doh-transport.next
+                    mv -f /opt/ruopenray-adguard/doh-transport.next /opt/ruopenray-adguard/doh-transport || { rm -f /opt/ruopenray-adguard/doh-transport.next; return 1; }
+                fi
+            fi
         fi
         procd_open_instance doh-relay
         procd_set_param command /opt/ruopenray-adguard/doh-transport run -config /etc/ruopenray-adguard/doh-relay.json

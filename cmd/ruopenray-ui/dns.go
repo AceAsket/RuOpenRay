@@ -637,12 +637,12 @@ func (s *serverState) applyLANDNSUpstream(payload map[string]any) map[string]any
 		if command[0] == "/etc/init.d/dnsmasq" {
 			return runTimeout(15*time.Second, command[0], command[1:]...)
 		}
-		return run(command[0], command[1:]...)
+		return runTimeout(10*time.Second, command[0], command[1:]...)
 	})
 }
 
 func applyLANDNSUpstreamWith(payload map[string]any, statusFn func(map[string]any) map[string]any, readinessFn func() map[string]any, targetFn func() string, commandFn func([]string) map[string]any) map[string]any {
-	mode := strings.TrimSpace(fmt.Sprint(payload["mode"]))
+	mode := trimmedPayloadString(payload, "mode")
 	if mode == "" {
 		mode = "xray"
 	}
@@ -651,8 +651,8 @@ func applyLANDNSUpstreamWith(payload map[string]any, statusFn func(map[string]an
 		restart = value
 	}
 	dryRun := boolPayload(payload, "dryRun", false)
-	upstream := fmt.Sprint(payload["upstream"])
-	if mode == "xray" && strings.TrimSpace(upstream) == "" {
+	upstream := trimmedPayloadString(payload, "upstream")
+	if mode == "xray" && upstream == "" {
 		upstream = targetFn()
 	}
 	plan, err := dnsconfig.LANCommandPlan(mode, upstream, restart)
@@ -913,6 +913,7 @@ func (s *serverState) guardXrayDNSPortBeforeStart() map[string]any {
 		message := "DNS-вход Xray найден, но RuOpenRay не смог изменить его порт."
 		return map[string]any{"ok": false, "port": port, "owner": owner, "stderr": message, "message": message}
 	}
+	_, _ = s.backupActive("config-before-dns-port-guard")
 	if err := s.writeActiveConfig(cfg); err != nil {
 		message := "Не удалось сохранить новый порт DNS-входа Xray: " + err.Error()
 		return map[string]any{"ok": false, "port": port, "owner": owner, "stderr": message, "message": message}
@@ -955,9 +956,9 @@ func (s *serverState) repointDnsmasqTarget(oldTarget, newTarget string) map[stri
 		return map[string]any{"ok": true, "skipped": true, "message": "dnsmasq не был направлен на старый DNS-вход"}
 	}
 	steps := []map[string]any{
-		run("uci", "-q", "del_list", "dhcp.@dnsmasq[0].server="+oldTarget),
-		run("uci", "add_list", "dhcp.@dnsmasq[0].server="+newTarget),
-		run("uci", "commit", "dhcp"),
+		runTimeout(5*time.Second, "uci", "-q", "del_list", "dhcp.@dnsmasq[0].server="+oldTarget),
+		runTimeout(5*time.Second, "uci", "add_list", "dhcp.@dnsmasq[0].server="+newTarget),
+		runTimeout(5*time.Second, "uci", "commit", "dhcp"),
 	}
 	if _, err := os.Stat("/etc/init.d/dnsmasq"); err == nil {
 		steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart"))
@@ -1003,7 +1004,7 @@ func dnsInboundPortOwner(_ string, port int) string {
 	if runtime.GOOS == "windows" || port <= 0 || port > 65535 {
 		return ""
 	}
-	result := runTimeout(2*time.Second, "sh", "-c", fmt.Sprintf("(netstat -lntup 2>/dev/null || ss -lntup 2>/dev/null) | grep ':%d'", port))
+	result := runTimeout(2*time.Second, "sh", "-c", fmt.Sprintf("(netstat -lntup 2>/dev/null || ss -lntup 2>/dev/null) | grep -E ':%d([[:space:]]|$)'", port))
 	return dnsPortOwnerFromText(strings.TrimSpace(fmt.Sprint(result["stdout"])))
 }
 

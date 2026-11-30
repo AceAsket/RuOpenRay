@@ -33,6 +33,9 @@ type serverState struct {
 	sessionUntil       map[string]time.Time
 	rememberKey        string
 	revokedMemory      map[string]time.Time
+	revokedCache       map[string]time.Time
+	revokedCacheLoaded bool
+	revokedCacheMod    time.Time
 	loginMu            sync.Mutex
 	loginAttempts      map[string]loginAttempt
 	started            time.Time
@@ -70,6 +73,7 @@ type serverState struct {
 	firewallMapAt      time.Time
 
 	subscriptionChecksMu sync.Mutex
+	outboundChecksMu     sync.Mutex
 }
 
 func (s *serverState) addSession(token string) {

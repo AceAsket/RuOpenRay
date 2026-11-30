@@ -13,9 +13,20 @@ var errMutationBusy = errors.New("Выполняется другая опера
 
 func apiMutatesState(path string) bool {
 	switch path {
-	case "/firewall/preview", "/diagnostics/http-probe", "/diagnostics/domain-probe", "/diagnostics/tls-stability", "/diagnostics/dpi-probe", "/subscriptions/export", "/sni/scan", "/amnezia/preflight":
-		return false
-	case "/config/test", "/config/analyze", "/import/preview", "/subscriptions/check-candidate", "/subscriptions/check", "/subscriptions/check-all", "/routing/preset-sources/check", "/server-mode/preview", "/server-mode/client/export", "/server-mode/firewall/preview", "/dns/check", "/dns/benchmark", "/tls-stability/check", "/diagnostics/domain", "/diagnostics/dpi", "/diagnostics/tls":
+	case "/logout",
+		"/config/test", "/config/analyze", "/config/routing-api",
+		"/firewall/preview",
+		"/diagnostics/http-probe", "/diagnostics/domain-probe", "/diagnostics/tls-stability", "/diagnostics/dpi-probe",
+		"/geo/audit",
+		"/import/preview",
+		"/subscriptions/check-candidate", "/subscriptions/export", "/subscriptions/fallback",
+		"/routing/preset-sources/check",
+		"/server-mode/preview", "/server-mode/client", "/server-mode/client/export", "/server-mode/reality-key", "/server-mode/awg/keypair", "/server-mode/security", "/server-mode/firewall/preview",
+		"/dns/check",
+		"/outbounds/check",
+		"/sni/scan",
+		"/backup/full/check",
+		"/amnezia/preflight", "/amnezia/prepare", "/amnezia/profile/load":
 		return false
 	}
 	return true

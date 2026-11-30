@@ -67,7 +67,7 @@ func (s *serverState) cachedXrayVersion() map[string]any {
 		return cached
 	}
 	s.metricsMu.Unlock()
-	version := run("xray", "version")
+	version := runTimeout(5*time.Second, "xray", "version")
 	s.metricsMu.Lock()
 	s.coreVersionCache = version
 	s.coreVersionAt = now
@@ -96,7 +96,7 @@ func (s *serverState) xrayServiceStatus() map[string]any {
 	if runtime.GOOS == "windows" {
 		return map[string]any{"running": true, "detail": "dev-mode: имитация сервиса"}
 	}
-	result := run("/etc/init.d/"+s.cfg.ServiceName, "status")
+	result := runTimeout(5*time.Second, "/etc/init.d/"+s.cfg.ServiceName, "status")
 	text := result["stdout"].(string) + " " + result["stderr"].(string)
 	normalized := strings.ToLower(text)
 	managed := result["ok"].(bool) && !strings.Contains(normalized, "no instances") && regexp.MustCompile(`(?i)running|active`).MatchString(text)
@@ -159,14 +159,18 @@ func (s *serverState) saveXrayStatsSettings(enabled bool) map[string]any {
 	if err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error(), "test": test, "analysis": analysis}
 	}
-	if err := s.writeActiveConfig(cfg); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error(), "backup": backup, "test": test, "analysis": analysis}
+	_, restoreProfile, writeErr := s.writeCandidateProfile(cfg, backup)
+	if writeErr != nil {
+		return map[string]any{"ok": false, "stderr": writeErr.Error(), "backup": backup, "test": test, "analysis": analysis}
 	}
 	s.metricsMu.Lock()
 	s.prevXrayStats = nil
 	s.prevXrayStatsAt = time.Time{}
 	s.metricsMu.Unlock()
-	restart := s.serviceAction("restart")
+	restart := s.restartSubscriptionWithRollback(backup)
+	if restart["ok"] != true && restoreProfile != nil {
+		restart["profileRollbackOK"] = restoreProfile() == nil
+	}
 	return map[string]any{"ok": restart["ok"], "enabled": enabled, "settings": rxraystats.APIInfo(cfg), "backup": backup, "test": test, "analysis": analysis, "restart": restart}
 }
 

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,8 +28,36 @@ const rememberSessionTTL = 30 * 24 * time.Hour
 func writeJSON(w http.ResponseWriter, code int, payload any) {
 	w.Header().Set("content-type", "application/json; charset=utf-8")
 	w.Header().Set("cache-control", "no-store")
+	w.Header().Set("x-content-type-options", "nosniff")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func isCrossSiteCookieRequest(r *http.Request) bool {
+	if header := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(header), "bearer ") {
+		return false
+	}
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "same-site" && sfs != "none" {
+		return true
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		if strings.EqualFold(origin, "null") {
+			return true
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Host == "" || !strings.EqualFold(parsed.Host, r.Host) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLongRunningAPIPath(path string) bool {
+	switch path {
+	case "/core/update", "/app/update", "/diagnostics/package", "/diagnostics/dpi-probe", "/geo/update", "/subscriptions/fallback", "/subscriptions/refresh-all":
+		return true
+	}
+	return false
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
@@ -69,22 +98,25 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/login" && r.Method == http.MethodPost {
+		if isCrossSiteCookieRequest(r) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "Запрос отклонен защитой от межсайтовых запросов (CSRF)"})
+			return
+		}
 		if s.loginLimited(r, false, false) {
 			writeJSON(w, 429, map[string]any{"ok": false, "error": "Слишком много попыток входа. Повторите через минуту."})
 			return
 		}
-		unlock, err := s.beginMutation()
-		if err != nil {
-			writeJSON(w, 409, map[string]any{"ok": false, "busy": true, "error": err.Error()})
-			return
-		}
-		defer unlock()
 		payload, err := readJSON(w, r)
 		if err != nil {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			code := http.StatusBadRequest
+			if _, oversized := err.(*http.MaxBytesError); oversized {
+				code = http.StatusRequestEntityTooLarge
+			}
+			writeJSON(w, code, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(fmt.Sprint(payload["password"])), []byte(s.panelPassword())) != 1 {
+		rawPassword, _ := payload["password"].(string)
+		if subtle.ConstantTimeCompare([]byte(rawPassword), []byte(s.panelPassword())) != 1 {
 			s.loginLimited(r, true, false)
 			writeJSON(w, 401, map[string]any{"ok": false, "error": "Неверный пароль"})
 			return
@@ -122,9 +154,21 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "Карта firewall доступна только для чтения"})
 		return
 	}
+	if isLongRunningAPIPath(path) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
+	}
 	applyOperationID := ""
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if isCrossSiteCookieRequest(r) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "Запрос отклонен защитой от межсайтовых запросов (CSRF)"})
+			return
+		}
+		skipMutation := false
 		if path != "/geo/upload" {
+			if ctype := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))); ctype != "" && !strings.HasPrefix(ctype, "application/json") {
+				writeJSON(w, http.StatusUnsupportedMediaType, map[string]any{"ok": false, "error": "Ожидается Content-Type: application/json"})
+				return
+			}
 			payload, err := readJSON(w, r)
 			if err != nil {
 				code := http.StatusBadRequest
@@ -141,8 +185,11 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 					applyOperationID = id
 				}
 			}
+			if path == "/dns/adguard" && trimmedPayloadString(payload, "action") == "upstream-check" {
+				skipMutation = true
+			}
 		}
-		if apiMutatesState(path) {
+		if !skipMutation && apiMutatesState(path) {
 			unlock, err := s.beginMutation()
 			if err != nil {
 				response := map[string]any{"ok": false, "busy": true, "retryable": true, "error": err.Error()}
@@ -307,7 +354,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.serverModeFirewallDisable())
 	case path == "/service" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.serviceAction(fmt.Sprint(payload["action"])))
+		writeJSON(w, 200, s.serviceAction(trimmedPayloadString(payload, "action")))
 	case path == "/compat/stop-ruopenray" && r.Method == http.MethodPost:
 		writeJSON(w, 200, s.stopRuOpenRayMode())
 	case path == "/compat/status" && r.Method == http.MethodGet:
@@ -439,7 +486,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"ok": true, "releases": releases, "asset": xrayAssetName(), "arch": systemArchitecture("github-release")}, err)
 	case path == "/core/update" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.updateCore(strings.TrimSpace(fmt.Sprint(payload["version"])), boolPayload(payload, "backup", false)))
+		writeJSON(w, 200, s.updateCore(trimmedPayloadString(payload, "version"), boolPayload(payload, "backup", false)))
 	case path == "/app/releases" && r.Method == http.MethodGet:
 		release, err := appLatestRelease(r.URL.Query().Get("channel"))
 		respond(w, map[string]any{"ok": true, "version": appVersion, "asset": ruOpenRayAssetName(), "arch": systemArchitecture("github-release"), "release": release}, err)
@@ -460,7 +507,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	case path == "/app/update" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.updateApp(strings.TrimSpace(fmt.Sprint(payload["version"])), boolPayload(payload, "backup", false), fmt.Sprint(payload["channel"]), fmt.Sprint(payload["updateId"])))
+		writeJSON(w, 200, s.updateApp(trimmedPayloadString(payload, "version"), boolPayload(payload, "backup", false), trimmedPayloadString(payload, "channel"), trimmedPayloadString(payload, "updateId")))
 	case path == "/diagnostics" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.diagnostics())
 	case path == "/diagnostics/package" && r.Method == http.MethodGet:
@@ -587,6 +634,8 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.controlDomainMonitor(payload))
 	case path == "/logs" && r.Method == http.MethodGet:
 		w.Header().Set("content-type", "text/plain; charset=utf-8")
+		w.Header().Set("cache-control", "no-store")
+		w.Header().Set("x-content-type-options", "nosniff")
 		_, _ = w.Write([]byte(s.readLogs(r.URL.Query())))
 	case path == "/backup" && r.Method == http.MethodPost:
 		backup, err := s.backupActive()
@@ -607,7 +656,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"ok": true, "backup": backup}, err)
 	case path == "/backup/restore" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.restoreBackup(strings.TrimSpace(fmt.Sprint(payload["path"]))))
+		writeJSON(w, 200, s.restoreBackup(trimmedPayloadString(payload, "path")))
 	default:
 		writeJSON(w, 404, map[string]any{"ok": false, "error": "Неизвестный API-маршрут"})
 	}
