@@ -17,7 +17,7 @@ case "$sdk_url" in
 esac
 trap 'rm -f "$archive.next"' EXIT HUP INT TERM
 if ! [ -f "$archive" ] || ! printf '%s  %s\n' "$sdk_sha" "$archive" | sha256sum -c --status; then
-    curl --fail --location --retry 3 --connect-timeout 15 --max-time 600 -- "$sdk_url" -o "$archive.next"
+    curl --fail --location --retry 3 --connect-timeout 15 --max-time 600 -o "$archive.next" -- "$sdk_url"
     printf '%s  %s\n' "$sdk_sha" "$archive.next" | sha256sum -c --strict
     mv -f "$archive.next" "$archive"
     rm -rf "$work_dir"/openwrt-sdk-*
