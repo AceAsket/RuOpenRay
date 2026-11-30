@@ -661,7 +661,7 @@ func (s *serverState) fetchRoutePresetCatalog(rawURL string) (map[string]any, st
 		return nil, "", "", nil, fmt.Errorf("URL источника пустой")
 	}
 	downloadURL := s.mirrorURL(normalized)
-	if err := validateExternalURL(downloadURL, false); err != nil {
+	if _, err := validateExternalURL(downloadURL, false); err != nil {
 		return nil, "", "", nil, err
 	}
 	client, cleanup := newSafeExternalHTTPClient(20*time.Second, false, nil)

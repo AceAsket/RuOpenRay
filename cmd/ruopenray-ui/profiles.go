@@ -451,7 +451,7 @@ func (s *serverState) importLink(w http.ResponseWriter, r *http.Request) {
 
 func subscriptionLinks(rawURL string) ([]string, error) {
 	rawURL = strings.TrimSpace(rawURL)
-	if err := validateExternalURL(rawURL, false); err != nil {
+	if _, err := validateExternalURL(rawURL, false); err != nil {
 		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
 	}
 	parsed, err := url.Parse(rawURL)

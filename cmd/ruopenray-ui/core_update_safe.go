@@ -39,7 +39,7 @@ func boundedDownload(address string, limit int64) ([]byte, error) {
 }
 
 func boundedDownloadWithTimeout(address string, limit int64, timeout time.Duration) ([]byte, error) {
-	if err := validateExternalURL(address, false); err != nil {
+	if _, err := validateExternalURL(address, false); err != nil {
 		return nil, err
 	}
 	client, cleanup := newSafeExternalHTTPClient(timeout, false, nil)
@@ -63,7 +63,7 @@ func boundedDownloadWithTimeout(address string, limit int64, timeout time.Durati
 }
 
 func downloadToTempFileWithSHA(address string, limit int64, timeout time.Duration) (string, string, error) {
-	if err := validateExternalURL(address, false); err != nil {
+	if _, err := validateExternalURL(address, false); err != nil {
 		return "", "", err
 	}
 	client, cleanup := newSafeExternalHTTPClient(timeout, false, nil)
