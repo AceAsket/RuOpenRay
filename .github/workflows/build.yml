@@ -2,11 +2,21 @@ name: build
 
 on:
   push:
+    tags-ignore:
+      - "v*"
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -20,6 +30,17 @@ jobs:
       - name: Check private material
         shell: pwsh
         run: ./scripts/scan-private.ps1
+      - name: Shell syntax check
+        run: |
+          sh -n scripts/install-openwrt.sh
+          sh -n scripts/build-openwrt-sdk.sh
+          sh -n packaging/openwrt/files/etc/init.d/ruopenray-ui
+          sh -n packaging/openwrt/files/etc/init.d/ruopenray-adguard
+          sh -n packaging/openwrt/files/usr/libexec/ruopenray-recover-app
+          sh -n packaging/openwrt/files/usr/libexec/ruopenray-firstboot
+      - name: ShellCheck
+        run: |
+          shellcheck -s sh -S error scripts/install-openwrt.sh scripts/build-openwrt-sdk.sh packaging/openwrt/files/usr/libexec/ruopenray-recover-app packaging/openwrt/files/usr/libexec/ruopenray-firstboot
       - run: go test ./... -count=1 -timeout=120s
       - name: Race detector
         run: go test -race ./... -count=1 -timeout=180s
@@ -31,6 +52,7 @@ jobs:
   go:
     needs: [test, xray]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
         include:
@@ -63,9 +85,10 @@ jobs:
           suffix="${GOOS}-${GOARCH}"
           if [ -n "${GOARM}" ]; then suffix="${suffix}v${GOARM}"; fi
           if [ -n "${GOMIPS}" ]; then suffix="${suffix}-${GOMIPS}"; fi
-          version="0.6.2-test.${GITHUB_RUN_NUMBER}+${GITHUB_SHA:0:7}"
+          base_version="$(jq -r '.version' package.json)"
+          version="${base_version}-test.${GITHUB_RUN_NUMBER}+${GITHUB_SHA:0:7}"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME}"; fi
-          go build -trimpath -ldflags="-s -w -X main.appVersion=${version}" -o "dist/ruopenray-ui-${suffix}" ./cmd/ruopenray-ui
+          go build -trimpath -ldflags="-s -w -buildid= -X main.appVersion=${version}" -o "dist/ruopenray-ui-${suffix}" ./cmd/ruopenray-ui
       - uses: actions/upload-artifact@v4
         with:
           name: ruopenray-ui-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}

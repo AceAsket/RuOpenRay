@@ -420,7 +420,7 @@ func (s *serverState) activateProfileWithRestart(w http.ResponseWriter, r *http.
 		writeJSON(w, 200, map[string]any{"ok": result["ok"], "active": s.readActiveProfileName(), "backup": backup, "restart": result, "restartRequired": false, "activeRevision": s.activeConfigRevision()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "active": s.normalizeProfileID(fmt.Sprint(payload["name"])), "backup": backup, "restartRequired": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "active": s.normalizeProfileID(fmt.Sprint(payload["name"])), "backup": backup, "restartRequired": true, "activeRevision": s.activeConfigRevision()})
 }
 
 func (s *serverState) importLink(w http.ResponseWriter, r *http.Request) {
@@ -433,7 +433,11 @@ func (s *serverState) importLink(w http.ResponseWriter, r *http.Request) {
 	if tag := outboundTagFallback(fmt.Sprint(payload["outboundTag"])); tag != "" {
 		outbound["tag"] = tag
 	}
-	cfg, _ := s.readActiveConfig()
+	cfg, err := s.readActiveConfig()
+	if err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
 	outbounds := removeOutboundByTag(asArray(cfg["outbounds"]), fmt.Sprint(outbound["tag"]))
 	cfg["outbounds"] = append([]any{outbound}, outbounds...)
 	name := profileNameFallback(fmt.Sprint(payload["profileName"]), fmt.Sprint(outbound["tag"]), "server")
@@ -447,6 +451,9 @@ func (s *serverState) importLink(w http.ResponseWriter, r *http.Request) {
 
 func subscriptionLinks(rawURL string) ([]string, error) {
 	rawURL = strings.TrimSpace(rawURL)
+	if err := validateExternalURL(rawURL, false); err != nil {
+		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
@@ -464,7 +471,8 @@ func subscriptionLinks(rawURL string) ([]string, error) {
 		password, _ := user.Password()
 		req.SetBasicAuth(username, password)
 	}
-	client := &http.Client{Timeout: 12 * time.Second}
+	client, cleanup := newSafeExternalHTTPClient(12*time.Second, false, nil)
+	defer cleanup()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
@@ -514,7 +522,11 @@ func (s *serverState) importSubscription(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	cfg, _ := s.readActiveConfig()
+	cfg, err := s.readActiveConfig()
+	if err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
 	outbounds := asArray(cfg["outbounds"])
 	var imported []map[string]any
 	parsed, report := rproxy.ParseSubscriptionEntries(links)

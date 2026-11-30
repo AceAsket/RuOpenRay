@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -212,28 +215,69 @@ func serverModeAWGSetconfText(awg serverModeAWGServer, peers []serverModeAWGPeer
 func serverModeAWGConfigTextWithRuntime(awg serverModeAWGServer, peers []serverModeAWGPeer, mtu int, includeRuntime bool) string {
 	lines := []string{
 		"[Interface]",
-		"PrivateKey = " + strings.TrimSpace(awg.PrivateKey),
+		"PrivateKey = " + serverModeSanitizeINILine(awg.PrivateKey),
 		"ListenPort = " + fmt.Sprint(awg.ListenPort),
 	}
 	if includeRuntime {
 		lines = append(lines,
-			"Address = "+strings.TrimSpace(awg.AddressCIDR),
+			"Address = "+serverModeSanitizeINILine(awg.AddressCIDR),
 			"MTU = "+fmt.Sprint(mtu),
 		)
 	}
 	lines = append(lines, serverModeAWGAdvancedLines(awg.Advanced)...)
 	for _, peer := range peers {
 		lines = append(lines, "", "[Peer]")
-		if name := strings.TrimSpace(peer.Name); name != "" {
+		if name := serverModeSanitizeINILine(peer.Name); name != "" {
 			lines = append(lines, "# Name = "+name)
 		}
-		lines = append(lines, "PublicKey = "+strings.TrimSpace(peer.PublicKey))
-		if psk := strings.TrimSpace(peer.PresharedKey); psk != "" {
+		lines = append(lines, "PublicKey = "+serverModeSanitizeINILine(peer.PublicKey))
+		if psk := serverModeSanitizeINILine(peer.PresharedKey); psk != "" {
 			lines = append(lines, "PresharedKey = "+psk)
 		}
-		lines = append(lines, "AllowedIPs = "+strings.TrimSpace(peer.AllowedIPs))
+		lines = append(lines, "AllowedIPs = "+serverModeSanitizeINILine(peer.AllowedIPs))
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+func serverModeSanitizeINILine(value string) string {
+	clean := strings.ReplaceAll(value, "\r", " ")
+	clean = strings.ReplaceAll(clean, "\n", " ")
+	clean = strings.ReplaceAll(clean, "\x00", "")
+	return strings.TrimSpace(clean)
+}
+
+func serverModeAWGFormatAdvancedValue(raw any) string {
+	var text string
+	switch v := raw.(type) {
+	case nil:
+		return ""
+	case string:
+		text = v
+	case int:
+		text = strconv.Itoa(v)
+	case int64:
+		text = strconv.FormatInt(v, 10)
+	case uint64:
+		text = strconv.FormatUint(v, 10)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return ""
+		}
+		if math.Trunc(v) == v && v >= -9007199254740992 && v <= 9007199254740992 {
+			text = strconv.FormatInt(int64(v), 10)
+		} else {
+			text = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+	case json.Number:
+		text = v.String()
+	default:
+		text = fmt.Sprint(v)
+	}
+	text = strings.TrimSpace(text)
+	if text == "" || text == "<nil>" || strings.ContainsAny(text, "\r\n\x00") {
+		return ""
+	}
+	return text
 }
 
 func serverModeAWGAdvancedLines(values map[string]interface{}) []string {
@@ -250,8 +294,8 @@ func serverModeAWGAdvancedLines(values map[string]interface{}) []string {
 		if cleanKey == "" {
 			continue
 		}
-		cleanValue := strings.TrimSpace(fmt.Sprint(raw))
-		if cleanValue == "" || cleanValue == "<nil>" {
+		cleanValue := serverModeAWGFormatAdvancedValue(raw)
+		if cleanValue == "" {
 			continue
 		}
 		linesByKey[cleanKey] = cleanValue

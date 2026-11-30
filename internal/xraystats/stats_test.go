@@ -48,9 +48,16 @@ func TestEnablingStatsReusesSimplifiedRoutingAPI(t *testing.T) {
 }
 
 func TestParseOutputJSON(t *testing.T) {
-	counters := ParseOutput(`{"stat":[{"name":"outbound>>>proxy>>>traffic>>>downlink","value":42}]}`)
+	counters := ParseOutput(`{"stat":[{"name":"outbound>>>proxy>>>traffic>>>downlink","value":42},{"name":"user>>>alice@example>>>traffic>>>uplink","value":"87618"}]}`)
 	if counters["outbound>>>proxy>>>traffic>>>downlink"] != 42 {
-		t.Fatalf("unexpected counters: %#v", counters)
+		t.Fatalf("unexpected numeric counter: %#v", counters)
+	}
+	if counters["user>>>alice@example>>>traffic>>>uplink"] != 87618 {
+		t.Fatalf("proto3 stringified uint64 was not parsed: %#v", counters)
+	}
+	textCounters := ParseOutput("user>>>bob@example>>>traffic>>>downlink: 1234\noutbound>>>direct>>>traffic>>>uplink: 5678\n")
+	if textCounters["user>>>bob@example>>>traffic>>>downlink"] != 1234 || textCounters["outbound>>>direct>>>traffic>>>uplink"] != 5678 {
+		t.Fatalf("text fallback missed user or outbound counter: %#v", textCounters)
 	}
 }
 

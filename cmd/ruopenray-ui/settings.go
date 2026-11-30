@@ -16,13 +16,16 @@ import (
 
 func (s *serverState) changePassword(payload map[string]any) map[string]any {
 	current := fmt.Sprint(payload["currentPassword"])
-	next := strings.TrimSpace(fmt.Sprint(payload["newPassword"]))
-	confirm := strings.TrimSpace(fmt.Sprint(payload["confirmPassword"]))
+	next := trimmedPayloadString(payload, "newPassword")
+	confirm := trimmedPayloadString(payload, "confirmPassword")
 	if subtle.ConstantTimeCompare([]byte(current), []byte(s.panelPassword())) != 1 {
 		return map[string]any{"ok": false, "stderr": "Текущий пароль не подошел"}
 	}
 	if len(next) < 8 {
 		return map[string]any{"ok": false, "stderr": "Новый пароль должен быть не короче 8 символов"}
+	}
+	if strings.ContainsAny(next, "\r\n\x00") {
+		return map[string]any{"ok": false, "stderr": "Пароль не может содержать перенос строки или управляющие символы"}
 	}
 	if next != confirm {
 		return map[string]any{"ok": false, "stderr": "Пароли не совпадают"}
@@ -31,8 +34,8 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 	steps := []map[string]any{}
 	persisted := false
 	if runtime.GOOS != "windows" && commandExists("uci") {
-		set := run("uci", "set", "ruopenray-ui.main.password="+next)
-		commit := run("uci", "commit", "ruopenray-ui")
+		set := runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.password="+next)
+		commit := runTimeout(5*time.Second, "uci", "commit", "ruopenray-ui")
 		steps = append(steps, set, commit)
 		persisted = set["ok"] == true && commit["ok"] == true
 	} else if runtime.GOOS == "windows" {
@@ -42,6 +45,9 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 		return map[string]any{"ok": false, "stderr": "Не удалось сохранить пароль в UCI", "steps": steps}
 	}
 
+	if s.cfg.DataDir != "" {
+		_ = os.Remove(filepath.Join(s.cfg.DataDir, "initial-password"))
+	}
 	s.sessionsMu.Lock()
 	s.cfg.Password = next
 	s.sessionsMu.Unlock()
@@ -106,7 +112,7 @@ func (s *serverState) writeLoggingRuntimeSettings(settings map[string]any) error
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.loggingSettingsPath(), body, 0o600)
+	return writeFileAtomic(s.loggingSettingsPath(), body, 0o600)
 }
 
 func (s *serverState) serviceSettingsPath() string {
@@ -370,6 +376,16 @@ func (s *serverState) normalizeManagedLogPath(value string, fallback string) str
 	if isVolatileLogPath(path) {
 		return fallback
 	}
+	if s.cfg.DataDir != "" {
+		absBase, errBase := filepath.Abs(s.cfg.DataDir)
+		absPath, errPath := filepath.Abs(path)
+		if errBase == nil && errPath == nil {
+			prefix := absBase + string(os.PathSeparator)
+			if absPath != absBase && !strings.HasPrefix(absPath, prefix) {
+				return fallback
+			}
+		}
+	}
 	return path
 }
 
@@ -533,23 +549,32 @@ func (s *serverState) saveLoggingSettings(payload map[string]any) map[string]any
 	if test["ok"] != true {
 		return map[string]any{"ok": false, "stderr": "Конфигурация Xray не прошла проверку", "test": test, "settings": s.loggingSettings()}
 	}
+	previousRuntimeSettings := s.readLoggingRuntimeSettings()
 	backup, backupErr := s.backupActive("logging-before-apply")
 	if backupErr != nil {
 		return map[string]any{"ok": false, "stderr": backupErr.Error(), "test": test}
 	}
-	if err := s.writeActiveConfig(cfg); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error(), "test": test, "backup": backup}
+	_, restoreProfile, writeErr := s.writeCandidateProfile(cfg, backup)
+	if writeErr != nil {
+		return map[string]any{"ok": false, "stderr": writeErr.Error(), "test": test, "backup": backup}
 	}
 	if err := s.writeLoggingRuntimeSettings(runtimeSettings); err != nil {
+		if restoreProfile != nil {
+			_ = restoreProfile()
+		}
 		return map[string]any{"ok": false, "stderr": err.Error(), "test": test, "backup": backup}
 	}
 	maintenance := s.maintainLogFiles(false)
 	var restart map[string]any
 	stdout := "Логирование сохранено и применено через перезапуск Xray"
 	if boolPayload(payload, "restart", true) {
-		restart = s.serviceAction("restart")
+		restart = s.restartSubscriptionWithRollback(backup)
 		if restart["ok"] != true {
-			stdout = "Логирование сохранено в конфигурацию Xray"
+			_ = s.writeLoggingRuntimeSettings(previousRuntimeSettings)
+			if restoreProfile != nil {
+				restart["profileRollbackOK"] = restoreProfile() == nil
+			}
+			stdout = "Перезапуск Xray не удался, настройки логирования откачены"
 		}
 	} else {
 		stdout = "Логирование сохранено в конфигурацию Xray. Работающий Xray применит его после перезапуска."
@@ -609,6 +634,11 @@ func (s *serverState) clearLogFiles() map[string]any {
 	deletedFds, deletedFDErrors := s.truncateDeletedXrayLogFDs()
 	cleared = append(cleared, deletedFds...)
 	errors = append(errors, deletedFDErrors...)
+	s.metricsMu.Lock()
+	s.logCacheKey = ""
+	s.logCacheText = ""
+	s.logCacheAt = time.Time{}
+	s.metricsMu.Unlock()
 	return map[string]any{
 		"ok":       len(errors) == 0,
 		"cleared":  cleared,
@@ -621,9 +651,17 @@ func (s *serverState) clearLogFiles() map[string]any {
 
 func (s *serverState) startLogMaintenance() {
 	go func() {
+		runLocked := func() {
+			unlock, err := s.beginMutation()
+			if err != nil {
+				return
+			}
+			defer unlock()
+			s.maintainLogFiles(false)
+		}
 		ticker := time.NewTicker(debugLogMaintenanceEvery)
 		defer ticker.Stop()
-		s.maintainLogFiles(false)
+		runLocked()
 		last := time.Now()
 		for range ticker.C {
 			settings := s.loggingSettings()
@@ -637,7 +675,7 @@ func (s *serverState) startLogMaintenance() {
 			if time.Since(last)+time.Second < interval {
 				continue
 			}
-			s.maintainLogFiles(false)
+			runLocked()
 			last = time.Now()
 		}
 	}()

@@ -66,3 +66,7 @@ func cleanPayloadString(payload map[string]any, key string) string {
 	}
 	return text
 }
+
+func trimmedPayloadString(payload map[string]any, key string) string {
+	return strings.TrimSpace(cleanPayloadString(payload, key))
+}

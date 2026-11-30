@@ -1,25 +1,38 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 )
 
+var sniScanSem = make(chan struct{}, 2)
+
 func (s *serverState) scanSNI(w http.ResponseWriter, r *http.Request) {
 	payload, _ := readJSON(w, r)
-	target := strings.TrimSpace(fmt.Sprint(payload["target"]))
-	if target == "" || target == "<nil>" {
+	target := trimmedPayloadString(payload, "target")
+	if target == "" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "Укажите IP или домен для поиска"})
 		return
 	}
 	targetIP, err := resolveIPv4(target)
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if isDisallowedExternalIP(targetIP) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "Сканирование loopback/link-local адресов запрещено"})
+		return
+	}
+	select {
+	case sniScanSem <- struct{}{}:
+		defer func() { <-sniScanSem }()
+	default:
+		writeJSON(w, 429, map[string]any{"ok": false, "error": "Сканирование SNI уже выполняется, повторите чуть позже"})
 		return
 	}
 	cidr := number(payload["cidr"], 24)
@@ -51,13 +64,18 @@ func (s *serverState) scanSNI(w http.ResponseWriter, r *http.Request) {
 		limit = 1024
 	}
 
+	ctx := r.Context()
 	ips, network := cidrHosts(targetIP, cidr, limit)
 	jobs := make(chan net.IP)
 	results := make(chan map[string]any, len(ips))
 	for worker := 0; worker < threads; worker++ {
 		go func() {
 			for ip := range jobs {
-				results <- probeSNI(ip, targetIP, timeoutMs)
+				if ctx.Err() != nil {
+					results <- nil
+					continue
+				}
+				results <- probeSNIContext(ctx, ip, targetIP, timeoutMs)
 			}
 		}()
 	}
@@ -71,6 +89,9 @@ func (s *serverState) scanSNI(w http.ResponseWriter, r *http.Request) {
 		if item := <-results; item != nil {
 			found = append(found, item)
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	sort.Slice(found, func(i, j int) bool {
 		return number(found[i]["proximity"], 0) > number(found[j]["proximity"], 0)
@@ -112,7 +133,7 @@ func cidrHosts(target net.IP, cidr int, limit int) ([]net.IP, string) {
 		if cidr < 31 && (offset == 0 || offset == (1<<(bits-ones))-1) {
 			continue
 		}
-		if ip.Equal(target) {
+		if cidr < 32 && ip.Equal(target) {
 			continue
 		}
 		ips = append(ips, ip)
@@ -121,17 +142,30 @@ func cidrHosts(target net.IP, cidr int, limit int) ([]net.IP, string) {
 }
 
 func probeSNI(ip net.IP, target net.IP, timeoutMs int) map[string]any {
+	return probeSNIContext(context.Background(), ip, target, timeoutMs)
+}
+
+func probeSNIContext(ctx context.Context, ip net.IP, target net.IP, timeoutMs int) map[string]any {
 	started := time.Now()
-	dialer := &net.Dialer{Timeout: time.Duration(timeoutMs) * time.Millisecond}
-	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(ip.String(), "443"), &tls.Config{
-		InsecureSkipVerify: true,
-		NextProtos:         []string{"h2", "http/1.1"},
-	})
+	dialCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+	dialer := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: time.Duration(timeoutMs) * time.Millisecond},
+		Config: &tls.Config{
+			InsecureSkipVerify: true,
+			NextProtos:         []string{"h2", "http/1.1"},
+		},
+	}
+	rawConn, err := dialer.DialContext(dialCtx, "tcp", net.JoinHostPort(ip.String(), "443"))
 	latency := time.Since(started).Milliseconds()
 	if err != nil {
 		return nil
 	}
-	defer conn.Close()
+	defer rawConn.Close()
+	conn, ok := rawConn.(*tls.Conn)
+	if !ok {
+		return nil
+	}
 	state := conn.ConnectionState()
 	if len(state.PeerCertificates) == 0 {
 		return nil

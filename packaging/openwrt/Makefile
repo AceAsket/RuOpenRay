@@ -4,6 +4,7 @@ PKG_NAME:=ruopenray-ui
 PKG_VERSION:=0.6.2
 APP_VERSION:=v0.6.2
 PKG_RELEASE:=1
+PKG_MAINTAINER:=AceAsket
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/AceAsket/RuOpenRay.git
@@ -41,6 +42,7 @@ endef
 
 define Package/ruopenray-ui/conffiles
 /etc/config/ruopenray-ui
+/etc/ruopenray-ui/
 endef
 
 define Package/ruopenray-ui/install
@@ -72,8 +74,13 @@ mkdir -p /etc/ruopenray-ui/profiles /etc/ruopenray-ui/backups
 /usr/libexec/ruopenray-firstboot || exit 1
 sync
 /usr/bin/ruopenray-ui --self-check >/dev/null || exit 1
-[ -x /etc/init.d/ruopenray-ui ] && /etc/init.d/ruopenray-ui enable >/dev/null 2>&1 || true
-/etc/init.d/ruopenray-ui restart || exit 1
+enabled="$$(uci -q get ruopenray-ui.main.enabled 2>/dev/null || echo 1)"
+if [ "$$PKG_UPGRADE" != "1" ]; then
+	[ -x /etc/init.d/ruopenray-ui ] && /etc/init.d/ruopenray-ui enable >/dev/null 2>&1 || true
+fi
+if [ "$$enabled" = "1" ]; then
+	/etc/init.d/ruopenray-ui restart || exit 1
+fi
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
 endef
@@ -82,9 +89,20 @@ define Package/ruopenray-ui/prerm
 #!/bin/sh
 [ -n "$$IPKG_INSTROOT" ] && exit 0
 [ "$$PKG_UPGRADE" = "1" ] && exit 0
-/usr/bin/ruopenray-ui --firewall-disable >/tmp/ruopenray-package-remove.log 2>&1 || exit 1
 [ -x /etc/init.d/ruopenray-ui ] && /etc/init.d/ruopenray-ui stop >/dev/null 2>&1 || true
 [ -x /etc/init.d/ruopenray-ui ] && /etc/init.d/ruopenray-ui disable >/dev/null 2>&1 || true
+if [ -x /usr/bin/ruopenray-ui ]; then
+	/usr/bin/ruopenray-ui --firewall-disable >/tmp/ruopenray-package-remove.log 2>&1 || echo "Warning: firewall cleanup failed, see /tmp/ruopenray-package-remove.log" >&2
+fi
+if [ -f /etc/crontabs/root ]; then
+	cron_tmp="$$(mktemp /etc/crontabs/.ruopenray-cron.XXXXXX)"
+	if [ -n "$$cron_tmp" ]; then
+		grep -v -e 'RuOpenRay geo update' -e 'RuOpenRay route preset sources update' -e 'RuOpenRay subscriptions refresh' /etc/crontabs/root > "$$cron_tmp" || true
+		mv -f "$$cron_tmp" /etc/crontabs/root
+		[ -x /etc/init.d/cron ] && /etc/init.d/cron restart >/dev/null 2>&1 || true
+	fi
+fi
+[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
 endef
 

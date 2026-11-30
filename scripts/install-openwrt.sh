@@ -38,6 +38,7 @@ ENABLE_ATTEMPTED=0
 OPERATION_LOCKED=0
 RETAINED_BINARY_BACKUP=""
 tmp=""
+WORK_TMP_DIR=""
 digest_tmp=""
 selfcheck_tmp=""
 ready_tmp=""
@@ -52,13 +53,15 @@ die() {
 }
 
 generate_password() {
-	if [ -r /dev/urandom ] && command -v hexdump >/dev/null 2>&1; then
-		dd if=/dev/urandom bs=12 count=1 2>/dev/null | hexdump -v -e '/1 "%02x"' | cut -c1-16
-	elif [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
-		dd if=/dev/urandom bs=12 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n' | cut -c1-16
-	else
-		printf 'ruopenray%s' "$(date +%s)"
+	[ -r /dev/urandom ] || die "недоступен /dev/urandom для генерации пароля"
+	generated="$(dd if=/dev/urandom bs=256 count=1 2>/dev/null | LC_ALL=C tr -dc 'A-Za-z0-9' 2>/dev/null | cut -c1-32 || true)"
+	if [ "${#generated}" -lt 24 ] && command -v hexdump >/dev/null 2>&1; then
+		generated="$(dd if=/dev/urandom bs=16 count=1 2>/dev/null | hexdump -v -e '/1 "%02x"' | cut -c1-32 || true)"
+	elif [ "${#generated}" -lt 24 ] && command -v od >/dev/null 2>&1; then
+		generated="$(dd if=/dev/urandom bs=16 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n' | cut -c1-32 || true)"
 	fi
+	[ "${#generated}" -ge 24 ] || die "не удалось криптостойко сгенерировать пароль; задайте RUOPENRAY_PASSWORD вручную"
+	printf '%s' "$generated"
 }
 
 current_panel_password() {
@@ -135,32 +138,53 @@ ensure_password() {
 
 uninstall_openwrt() {
 	need_root
+	if command -v flock >/dev/null 2>&1; then
+		acquire_installer_lock
+		acquire_operation_lock || die "выполняется другая операция панели; повторите удаление после её завершения"
+	fi
+	if [ "${RUOPENRAY_DATA_DIR+x}" != x ] && command -v uci >/dev/null 2>&1; then
+		saved_data_dir="$(uci -q get ruopenray-ui.main.data_dir 2>/dev/null || true)"
+		[ -z "$saved_data_dir" ] || DATA_DIR="$saved_data_dir"
+	fi
 	if [ -x "/etc/init.d/$SERVICE_NAME" ]; then
-		/etc/init.d/$SERVICE_NAME disable >/dev/null 2>&1 || true
-		/etc/init.d/$SERVICE_NAME stop >/dev/null 2>&1 || true
+		/etc/init.d/$SERVICE_NAME stop 8>&- 9>&- >/dev/null 2>&1 || true
+		/etc/init.d/$SERVICE_NAME disable 8>&- 9>&- >/dev/null 2>&1 || true
+	fi
+	if [ -x "$INSTALL_DIR/$APP_NAME" ]; then
+		"$INSTALL_DIR/$APP_NAME" --firewall-disable 8>&- 9>&- >/dev/null 2>&1 || log "Предупреждение: не удалось отключить firewall-правила через $INSTALL_DIR/$APP_NAME"
 	fi
 	rm -f "/etc/init.d/$SERVICE_NAME"
+	rm -f /usr/libexec/ruopenray-recover-app /usr/libexec/ruopenray-firstboot
 	rm -f /usr/share/luci/menu.d/luci-app-ruopenray.json
 	rm -f /usr/share/rpcd/acl.d/luci-app-ruopenray.json
 	rm -rf /usr/share/ucode/luci/template/ruopenray
 	rm -rf /www/luci-static/resources/view/ruopenray
-	rm -f "$INSTALL_DIR/$APP_NAME"
+	rm -f "$INSTALL_DIR/$APP_NAME" "$INSTALL_DIR/$APP_NAME".backup-*
 	if command -v uci >/dev/null 2>&1; then
 		uci -q delete ruopenray-ui.main || true
 		uci -q commit ruopenray-ui || true
 	fi
 	if [ -f /etc/crontabs/root ]; then
-		grep -v 'RuOpenRay geo update' /etc/crontabs/root > /tmp/ruopenray-cron.$$ || true
-		grep -v 'RuOpenRay route preset sources update' /tmp/ruopenray-cron.$$ > /tmp/ruopenray-cron2.$$ || true
-		mv /tmp/ruopenray-cron2.$$ /tmp/ruopenray-cron.$$
-		cat /tmp/ruopenray-cron.$$ > /etc/crontabs/root
-		rm -f /tmp/ruopenray-cron.$$
-		[ -x /etc/init.d/cron ] && /etc/init.d/cron restart >/dev/null 2>&1 || true
+		cron_tmp="$(mktemp /etc/crontabs/.ruopenray-cron.XXXXXX)"
+		if [ -n "$cron_tmp" ]; then
+			grep -v -e 'RuOpenRay geo update' -e 'RuOpenRay route preset sources update' -e 'RuOpenRay subscriptions refresh' /etc/crontabs/root > "$cron_tmp" || true
+			mv -f "$cron_tmp" /etc/crontabs/root
+			[ -x /etc/init.d/cron ] && /etc/init.d/cron restart 8>&- 9>&- >/dev/null 2>&1 || true
+		fi
 	fi
 	if [ "${RUOPENRAY_PURGE:-0}" = "1" ]; then
-		rm -rf "$DATA_DIR"
+		case "$DATA_DIR" in
+			""|"/"|"/etc"|"/usr"|"/tmp"|"/var"|"/root"|"/bin"|"/sbin"|"/lib"|"/opt"|"/overlay"|*[!/.]*)
+				case "$DATA_DIR" in
+					""|"/"|"/etc"|"/usr"|"/tmp"|"/var"|"/root"|"/bin"|"/sbin"|"/lib"|"/opt"|"/overlay")
+						die "отказ от удаления небезопасного каталога DATA_DIR=$DATA_DIR" ;;
+					/*) rm -rf "$DATA_DIR" ;;
+					*) die "DATA_DIR должен быть абсолютным путем: $DATA_DIR" ;;
+				esac ;;
+		esac
 	fi
-	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+	release_operation_lock
+	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload 8>&- 9>&- >/dev/null 2>&1 || true
 	log "RuOpenRay UI удален. Xray и geo-файлы не тронуты. Для удаления данных запустите с RUOPENRAY_PURGE=1."
 }
 
@@ -188,6 +212,33 @@ detect_manager() {
 	fi
 }
 
+detect_mips_endianness() {
+	arch_hint="${DISTRIB_ARCH:-}"
+	if [ -z "$arch_hint" ] && command -v apk >/dev/null 2>&1; then
+		arch_hint="$(apk --print-arch 2>/dev/null || true)"
+	fi
+	if [ -z "$arch_hint" ] && command -v opkg >/dev/null 2>&1; then
+		arch_hint="$(opkg print-architecture 2>/dev/null | awk '{print $2}' | tr '\n' ' ' || true)"
+	fi
+	case "$arch_hint" in
+		*mipsel*|*mipsle*) printf 'mipsle'; return 0 ;;
+		*mips_*) printf 'mips'; return 0 ;;
+	esac
+	if [ -r /bin/sh ]; then
+		elf_data=""
+		if command -v od >/dev/null 2>&1; then
+			elf_data="$(od -An -tx1 -j5 -N1 /bin/sh 2>/dev/null | tr -d ' \n' || true)"
+		elif command -v hexdump >/dev/null 2>&1; then
+			elf_data="$(dd if=/bin/sh bs=1 skip=5 count=1 2>/dev/null | hexdump -v -e '/1 "%02x"' || true)"
+		fi
+		case "$elf_data" in
+			01) printf 'mipsle'; return 0 ;;
+			02) printf 'mips'; return 0 ;;
+		esac
+	fi
+	printf 'mips'
+}
+
 detect_arch() {
 	UNAME_ARCH="$(uname -m)"
 	case "$UNAME_ARCH" in
@@ -195,7 +246,13 @@ detect_arch() {
 		aarch64|arm64) ASSET_ARCH="arm64"; ASSET_NAME="ruopenray-ui-linux-arm64" ;;
 		armv7*|armv7l) ASSET_ARCH="armv7"; ASSET_NAME="ruopenray-ui-linux-armv7" ;;
 		mipsel|mipsle) ASSET_ARCH="mipsle"; ASSET_NAME="ruopenray-ui-linux-mipsle-softfloat" ;;
-		mips) ASSET_ARCH="mips"; ASSET_NAME="ruopenray-ui-linux-mips-softfloat" ;;
+		mips)
+			if [ "$(detect_mips_endianness)" = "mipsle" ]; then
+				ASSET_ARCH="mipsle"; ASSET_NAME="ruopenray-ui-linux-mipsle-softfloat"
+			else
+				ASSET_ARCH="mips"; ASSET_NAME="ruopenray-ui-linux-mips-softfloat"
+			fi
+			;;
 		*) die "неподдерживаемая архитектура $UNAME_ARCH" ;;
 	esac
 	log "Архитектура: $UNAME_ARCH -> $ASSET_ARCH"
@@ -232,6 +289,14 @@ check_space() {
 	fi
 }
 
+pkg_is_installed() {
+	case "$PKG_MANAGER" in
+		apk) apk info -e "$1" >/dev/null 2>&1 ;;
+		opkg) opkg status "$1" 2>/dev/null | grep -q '^Status:.* installed' ;;
+		*) return 1 ;;
+	esac
+}
+
 install_dependencies() {
 	pkg_update || log "Предупреждение: не удалось обновить индекс пакетов"
 	pkg_install_oneof ca-bundle ca-certificates || log "Предупреждение: CA certificates не установлены через пакетный менеджер"
@@ -244,7 +309,16 @@ install_dependencies() {
 	if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
 		pkg_install_oneof curl wget-ssl wget || die "нужен curl или wget для скачивания RuOpenRay UI"
 	fi
-	pkg_install kmod-nf-tproxy kmod-nft-tproxy kmod-nft-socket || die "не удалось установить TPROXY-модули: kmod-nf-tproxy, kmod-nft-tproxy, kmod-nft-socket"
+	missing_kmods=""
+	for kmod in kmod-nf-tproxy kmod-nft-tproxy kmod-nft-socket; do
+		if ! pkg_is_installed "$kmod"; then
+			missing_kmods="$missing_kmods $kmod"
+		fi
+	done
+	if [ -n "$missing_kmods" ]; then
+		# shellcheck disable=SC2086
+		pkg_install $missing_kmods || die "не удалось установить TPROXY-модули: kmod-nf-tproxy, kmod-nft-tproxy, kmod-nft-socket"
+	fi
 	if [ "$INSTALL_XRAY" = "1" ] && ! command -v xray >/dev/null 2>&1; then
 		log "Xray не найден, устанавливаю xray-core..."
 		pkg_install_oneof xray-core xray || die "не удалось установить Xray"
@@ -274,18 +348,19 @@ mirror_url() {
 
 download_file() {
 	if command -v curl >/dev/null 2>&1; then
-		curl -fL --connect-timeout 15 --max-time "$3" -o "$2" "$1"
+		curl -fL --connect-timeout 15 --max-time "$3" -o "$2" -- "$1"
 	else
-		wget -T "$3" -O "$2" "$1"
+		wget -T "$3" -O "$2" -- "$1"
 	fi
 }
 
 download_binary() {
 	mkdir -p "$INSTALL_DIR"
+	WORK_TMP_DIR="$(umask 077; mktemp -d /tmp/ruopenray-install-tmp.XXXXXX)"
 	tmp="${INSTALL_DIR}/.${APP_NAME}.new.$$"
-	digest_tmp="${tmp}.sha256"
-	selfcheck_tmp="${tmp}.selfcheck"
-	ready_tmp="${tmp}.ready"
+	digest_tmp="${WORK_TMP_DIR}/binary.sha256"
+	selfcheck_tmp="${WORK_TMP_DIR}/selfcheck.json"
+	ready_tmp="${WORK_TMP_DIR}/ready.json"
 	if [ -n "${RUOPENRAY_BINARY_URL:-}" ]; then
 		url="$RUOPENRAY_BINARY_URL"
 	else
@@ -311,8 +386,8 @@ download_binary() {
 	[ "$actual_sha" = "$expected_sha" ] || die "SHA-256 бинарника не совпадает; текущая панель сохранена"
 	chmod 0755 "$tmp"
 	"$tmp" --self-check 8>&- >"$selfcheck_tmp" || die "новая панель не прошла самопроверку; текущая установка сохранена"
-	[ "$(jsonfilter -i "$selfcheck_tmp" -e '@.ok')" = true ] || die "некорректная самопроверка панели"
-	CANDIDATE_VERSION="$(jsonfilter -i "$selfcheck_tmp" -e '@.version')"
+	[ "$(jsonfilter -i "$selfcheck_tmp" -e '@.ok' 2>/dev/null || true)" = true ] || die "некорректная самопроверка панели"
+	CANDIDATE_VERSION="$(jsonfilter -i "$selfcheck_tmp" -e '@.version' 2>/dev/null || true)"
 	[ -n "$CANDIDATE_VERSION" ] || die "самопроверка не вернула версию панели"
 }
 
@@ -343,7 +418,11 @@ save_install_file() {
 	INSTALL_FILE_COUNT=$((INSTALL_FILE_COUNT + 1))
 	if [ -e "$path" ]; then
 		[ -f "$path" ] || die "ожидался обычный файл: $path"
-		cp -p "$path" "$INSTALL_TRANSACTION/$INSTALL_FILE_COUNT"
+		if [ "$INSTALL_FILE_COUNT" = 1 ]; then
+			ln "$path" "$INSTALL_TRANSACTION/$INSTALL_FILE_COUNT" 2>/dev/null || cp -p "$path" "$INSTALL_TRANSACTION/$INSTALL_FILE_COUNT"
+		else
+			cp -p "$path" "$INSTALL_TRANSACTION/$INSTALL_FILE_COUNT"
+		fi
 	else
 		: >"$INSTALL_TRANSACTION/$INSTALL_FILE_COUNT.absent"
 	fi
@@ -371,17 +450,22 @@ begin_install_transaction() {
 
 rollback_installation() {
 	log "Установка не завершена. Восстанавливаю прежнюю панель и служебные файлы."
-	if ! acquire_operation_lock; then
-		log "Панель выполняет другую операцию. Откат не начат, копии сохранены: $INSTALL_TRANSACTION" >&2
-		return 1
-	fi
+	lock_try=0
+	while ! acquire_operation_lock; do
+		lock_try=$((lock_try + 1))
+		if [ "$lock_try" -ge 3 ]; then
+			log "Панель выполняет другую операцию. Откат не начат, копии сохранены: $INSTALL_TRANSACTION" >&2
+			return 1
+		fi
+		sleep 1
+	done
 	if [ -f "$DATA_DIR/app-update-pending.json" ]; then
 		log "Началось отдельное обновление панели. Откат установщика не начат, копии сохранены: $INSTALL_TRANSACTION" >&2
 		return 1
 	fi
 	if [ -x "/etc/init.d/$SERVICE_NAME" ]; then
 		/etc/init.d/$SERVICE_NAME stop 8>&- 9>&- >/dev/null 2>&1 || true
-		if [ "$ENABLE_ATTEMPTED" = 1 ]; then /etc/init.d/$SERVICE_NAME disable >/dev/null 2>&1 || true; fi
+		if [ "$ENABLE_ATTEMPTED" = 1 ]; then /etc/init.d/$SERVICE_NAME disable 8>&- 9>&- >/dev/null 2>&1 || true; fi
 	fi
 	index=0
 	rollback_ok=1
@@ -401,14 +485,17 @@ rollback_installation() {
 		else
 			# Copy into the target filesystem before atomic replacement; retain
 			# the recovery copy when restoring a file fails.
-			cp -p "$INSTALL_TRANSACTION/$index" "$path.install-restore.$$" && mv -f "$path.install-restore.$$" "$path" || rollback_ok=0
+			if ! { cp -p "$INSTALL_TRANSACTION/$index" "$path.install-restore.$$" && mv -f "$path.install-restore.$$" "$path"; }; then
+				rm -f "$path.install-restore.$$"
+				rollback_ok=0
+			fi
 		fi
 	done <"$INSTALL_TRANSACTION/paths"
 	release_operation_lock
 	if [ "$PANEL_WAS_RUNNING" = 1 ]; then
 		/etc/init.d/$SERVICE_NAME start 8>&- >/dev/null 2>&1 || rollback_ok=0
 	fi
-	[ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+	[ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd reload 8>&- 9>&- >/dev/null 2>&1 || true
 	if [ "$rollback_ok" != 1 ]; then
 		log "Не удалось полностью восстановить установку. Копии сохранены: $INSTALL_TRANSACTION" >&2
 		return 1
@@ -425,6 +512,9 @@ finish_installation() {
 	fi
 	release_operation_lock
 	for staged in "$tmp" "$digest_tmp" "$selfcheck_tmp" "$ready_tmp"; do [ -z "$staged" ] || rm -f "$staged"; done
+	if [ -n "$WORK_TMP_DIR" ] && [ -d "$WORK_TMP_DIR" ]; then
+		rmdir "$WORK_TMP_DIR" 2>/dev/null || true
+	fi
 	if [ -n "$INSTALL_TRANSACTION" ]; then
 		# mktemp created this exact directory under INSTALL_DIR. No recursive
 		# removal and no user-provided path is passed to a cleanup command.
@@ -478,6 +568,7 @@ write_uci_via_cli() {
 	uci -q set "ruopenray-ui.main.download_mirror=$DOWNLOAD_MIRROR"
 	uci -q set "ruopenray-ui.main.mirror_prefix=$MIRROR_PREFIX"
 	uci -q commit ruopenray-ui
+	chmod 0600 /etc/config/ruopenray-ui
 }
 
 write_uci() {
@@ -498,8 +589,8 @@ set -eu
 data_dir="${1:-/etc/ruopenray-ui}"
 target="${2:-/usr/bin/ruopenray-ui}"
 plan="$data_dir/app-update-pending.json"
-[ -f "$plan" ] || exit 0
 [ ! -L "$plan" ] || { echo 'RuOpenRay: unsafe update journal' >&2; exit 1; }
+[ -f "$plan" ] || exit 0
 field() { jsonfilter -i "$plan" -e "@.$1"; }
 saved_target="$(field Target)"
 backup="$(field Backup)"
@@ -508,12 +599,13 @@ previous="$(field PreviousSHA)"
 saved_boot="$(field BootID || true)"
 watchdog="$(field WatchdogPID || true)"
 update_id="$(field UpdateID || true)"
-case "$update_id" in *[!A-Za-z0-9_-]*) exit 1;; esac
+keep_backup="$(field KeepBackup 2>/dev/null || true)"
+case "$update_id" in *[!A-Za-z0-9_-]*) echo 'RuOpenRay: invalid update ID' >&2; exit 1;; esac
 [ "$saved_target" = "$target" ] || { echo 'RuOpenRay: update target changed' >&2; exit 1; }
-[ "$(dirname "$backup")" = "$(dirname "$target")" ] || exit 1
-case "$(basename "$backup")" in .xray-update-*) ;; *) exit 1;; esac
-[ "${#expected}" -eq 64 ] && [ "${#previous}" -eq 64 ] || exit 1
-case "$expected$previous" in *[!a-f0-9]*) exit 1;; esac
+[ "$(dirname "$backup")" = "$(dirname "$target")" ] || { echo 'RuOpenRay: invalid rollback backup directory' >&2; exit 1; }
+case "$(basename "$backup")" in .xray-update-*) ;; *) echo 'RuOpenRay: invalid rollback backup name' >&2; exit 1;; esac
+[ "${#expected}" -eq 64 ] && [ "${#previous}" -eq 64 ] || { echo 'RuOpenRay: invalid update digest length' >&2; exit 1; }
+case "$expected$previous" in *[!a-f0-9]*) echo 'RuOpenRay: invalid update digest characters' >&2; exit 1;; esac
 current_boot="$(cat /proc/sys/kernel/random/boot_id)"
 # A normal same-boot watchdog restart must retain its private readiness plan.
 case "$watchdog" in ''|*[!0-9]*|0) ;; *)
@@ -530,18 +622,25 @@ terminal="$(jsonfilter -i "$result" -e '@.state' 2>/dev/null || true)"
 terminal_sha="$(jsonfilter -i "$result" -e '@.expectedSHA' 2>/dev/null || true)"
 if [ "$terminal" = healthy ] && [ "$terminal_sha" = "$expected" ] && [ "$current" = "$expected" ]; then
  # The terminal result committed just before a power failure during cleanup.
+ if [ "$keep_backup" != true ] && [ -f "$backup" ] && [ ! -L "$backup" ]; then
+  rm -f "$backup"
+ fi
  rm -f "$plan" "$plan.armed" "$plan.watching" "$plan.waiting"
  sync
  exit 0
 fi
 if [ "$current" != "$previous" ]; then
  [ -z "$current" ] || [ "$current" = "$expected" ] || { echo 'RuOpenRay: manual replacement preserved; recovery needs review' >&2; exit 1; }
- [ -f "$backup" ] && [ ! -L "$backup" ] || exit 1
+ [ -f "$backup" ] && [ ! -L "$backup" ] || { echo 'RuOpenRay: missing rollback backup' >&2; exit 1; }
  [ "$(sha256sum "$backup" | cut -d ' ' -f 1)" = "$previous" ] || { echo 'RuOpenRay: invalid rollback SHA-256' >&2; exit 1; }
  chmod 755 "$backup"
  mv -f "$backup" "$target"
  sync
+elif [ -f "$backup" ] && [ ! -L "$backup" ]; then
+ rm -f "$backup"
+ sync
 fi
+umask 077
 printf '{"ok":true,"state":"interrupted_rollback","sha256":"%s","expectedSHA":"%s","updateId":"%s"}\n' "$previous" "$expected" "$update_id" >"$result.next"
 chmod 600 "$result.next"
 sync
@@ -569,7 +668,6 @@ load_config() {
 	config_get_bool enabled main enabled 1
 	config_get host main host '0.0.0.0'
 	config_get port main port '9090'
-	config_get password main password 'admin'
 	config_get data_dir main data_dir '/etc/ruopenray-ui'
 	config_get backup_dir main backup_dir "$data_dir/backups"
 	config_get geo_dir main geo_dir '/usr/share/xray'
@@ -580,19 +678,31 @@ load_config() {
 	config_get go_gc main go_gc '60'
 }
 
+boot() {
+	load_config
+	[ "$enabled" = "1" ] || return 0
+	[ "${start_delay:-0}" -gt 0 ] 2>/dev/null && sleep "$start_delay"
+	start "$@"
+}
+
+service_triggers() {
+	procd_add_reload_trigger "ruopenray-ui"
+}
+
 start_service() {
 	load_config
 	[ "$enabled" = "1" ] || return 0
+	if [ -x /usr/libexec/ruopenray-firstboot ]; then
+		/usr/libexec/ruopenray-firstboot || return 1
+	fi
 	/usr/libexec/ruopenray-recover-app "$data_dir" "$PROG" || return 1
 	[ -x "$PROG" ] || return 1
-	[ "${start_delay:-0}" -gt 0 ] 2>/dev/null && sleep "$start_delay"
 
 	procd_open_instance
 	procd_set_param command "$PROG"
 	procd_set_param env \
 		"RUOPENRAY_HOST=$host" \
 		"RUOPENRAY_PORT=$port" \
-		"RUOPENRAY_PASSWORD=$password" \
 		"RUOPENRAY_DATA_DIR=$data_dir" \
 		"RUOPENRAY_PROFILES_DIR=$data_dir/profiles" \
 		"RUOPENRAY_BACKUP_DIR=$backup_dir" \
@@ -636,15 +746,13 @@ EOF
 		"read": {
 			"ubus": {
 				"session": [ "access" ],
-				"uci": [ "get" ],
-				"service": [ "list" ]
+				"uci": [ "get", "changes" ]
 			},
 			"uci": [ "ruopenray-ui" ]
 		},
 		"write": {
 			"ubus": {
-				"uci": [ "set", "commit", "apply", "confirm" ],
-				"service": [ "setInitAction" ]
+				"uci": [ "add", "set", "commit", "apply", "confirm" ]
 			},
 			"uci": [ "ruopenray-ui" ]
 		}
@@ -713,15 +821,7 @@ EOF
 'use strict';
 'require view';
 'require uci';
-'require rpc';
 'require ui';
-
-const callServiceAction = rpc.declare({
-	object: 'service',
-	method: 'setInitAction',
-	params: [ 'name', 'action' ],
-	expect: { result: false }
-});
 
 function field(label, node, hint) {
 	return E('div', { class: 'cbi-value' }, [
@@ -735,6 +835,12 @@ function normalizeHost(host) {
 	return host || '0.0.0.0';
 }
 
+function isValidHost(host) {
+	host = normalizeHost(host);
+	if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+	return host.length > 0 && host.length <= 253 && /^[A-Za-z0-9.:-]+$/.test(host) && !host.includes('..');
+}
+
 function normalizePort(port) {
 	port = Number(port);
 	return Number.isInteger(port) && port >= 1 && port <= 65535 ? String(port) : '';
@@ -742,7 +848,9 @@ function normalizePort(port) {
 
 function urlHost(host) {
 	host = normalizeHost(host);
-	if (host === '0.0.0.0' || host === '::') return window.location.hostname;
+	if (host === '0.0.0.0' || host === '::' || host === '[::]') {
+		host = String(window.location.hostname || '127.0.0.1');
+	}
 	return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 }
 
@@ -751,6 +859,10 @@ function panelUrl(host, port) {
 }
 
 return view.extend({
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null,
+
 	load() {
 		return uci.load('ruopenray-ui');
 	},
@@ -788,6 +900,7 @@ return view.extend({
 		}, _('Открыть RuOpenRay UI'));
 
 		const updatePreview = () => {
+			if (!isValidHost(hostInput.value)) return;
 			const nextUrl = panelUrl(hostInput.value, portInput.value);
 			link.href = nextUrl;
 			link.textContent = nextUrl;
@@ -822,17 +935,23 @@ return view.extend({
 	saveSettings(hostInput, portInput) {
 		const host = normalizeHost(hostInput.value);
 		const port = normalizePort(portInput.value);
+		if (!isValidHost(host)) {
+			ui.addNotification(null, E('p', {}, _('Некорректный адрес привязки. Укажите IPv4, IPv6 или имя хоста.')), 'danger');
+			return Promise.resolve();
+		}
 		if (!port) {
 			ui.addNotification(null, E('p', {}, _('Порт должен быть числом от 1 до 65535.')), 'danger');
 			return Promise.resolve();
 		}
 
+		if (!uci.get('ruopenray-ui', 'main')) {
+			uci.add('ruopenray-ui', 'ruopenray-ui', 'main');
+		}
 		uci.set('ruopenray-ui', 'main', 'host', host);
 		uci.set('ruopenray-ui', 'main', 'port', port);
 
 		return uci.save()
 			.then(() => uci.apply())
-			.then(() => callServiceAction('ruopenray-ui', 'restart'))
 			.then(() => {
 				ui.addNotification(null, E('p', {}, _('Настройки сохранены, RuOpenRay UI перезапускается.')), 'info');
 				window.setTimeout(() => {
@@ -852,7 +971,7 @@ return view.extend({
 	}
 });
 EOF
-	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload 8>&- 9>&- >/dev/null 2>&1 || true
 }
 
 write_first_config() {
@@ -901,9 +1020,9 @@ install_route_scenarios() {
 	if [ "$SCENARIOS_AUTO_UPDATE" = "1" ]; then
 		auto_arg="--auto-update"
 	fi
-	log "РџРѕРґРєР»СЋС‡Р°СЋ СЃС†РµРЅР°СЂРёРё RuOpenRay: $SCENARIOS_URL"
+	log "Подключаю сценарии RuOpenRay: $SCENARIOS_URL"
 	if ! RUOPENRAY_DATA_DIR="$DATA_DIR" RUOPENRAY_GEO_DIR="$GEO_DIR" RUOPENRAY_BACKUP_DIR="$BACKUP_DIR" RUOPENRAY_XRAY_SERVICE="$XRAY_SERVICE" "$INSTALL_DIR/$APP_NAME" route-presets add-source "$SCENARIOS_URL" --name "$SCENARIOS_NAME" "$auto_arg" 8>&- >/tmp/ruopenray-scenarios-install.log 2>&1; then
-		log "РџСЂРµРґСѓРїСЂРµР¶РґРµРЅРёРµ: РЅРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ СЃС†РµРЅР°СЂРёРё. РС… РјРѕР¶РЅРѕ РїРѕРґРєР»СЋС‡РёС‚СЊ РїРѕР·Р¶Рµ РІ РІРµР±-РїР°РЅРµР»Рё. Р›РѕРі: /tmp/ruopenray-scenarios-install.log"
+		log "Предупреждение: не удалось загрузить сценарии. Их можно подключить позже в веб-панели. Лог: /tmp/ruopenray-scenarios-install.log"
 	fi
 }
 
@@ -916,11 +1035,13 @@ start_service() {
 candidate_panel_pid() {
 	pids="$(pidof "$APP_NAME" 2>/dev/null || true)"
 	for panel_pid in $pids; do
-		[ -r "/proc/$panel_pid/environ" ] || continue
+		[ -r "/proc/$panel_pid/exe" ] || continue
 		running_sha="$(sha256sum "/proc/$panel_pid/exe" 2>/dev/null | awk '{print $1}')"
 		[ "$running_sha" = "$expected_sha" ] || continue
-		running_password="$(tr '\0' '\n' <"/proc/$panel_pid/environ" | sed -n 's/^RUOPENRAY_PASSWORD=//p' | tail -n1)"
-		[ "$running_password" = "$PASSWORD" ] || continue
+		if [ -r "/proc/$panel_pid/environ" ]; then
+			running_password="$(tr '\0' '\n' <"/proc/$panel_pid/environ" | sed -n 's/^RUOPENRAY_PASSWORD=//p' | tail -n1)"
+			[ -z "$running_password" ] || [ "$running_password" = "$PASSWORD" ] || continue
+		fi
 		printf '%s' "$panel_pid"
 		return 0
 	done
@@ -941,12 +1062,12 @@ validate_service_readiness() {
 		response_ok=0
 		if [ -n "$panel_pid" ]; then
 			if command -v curl >/dev/null 2>&1; then
-				curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 -o "$ready_tmp" "$ready_url" 2>/dev/null && response_ok=1
+				curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 -o "$ready_tmp" -- "$ready_url" 2>/dev/null && response_ok=1
 			else
-				http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -q -T 3 -O "$ready_tmp" "$ready_url" 2>/dev/null && response_ok=1
+				http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -q -T 3 -O "$ready_tmp" -- "$ready_url" 2>/dev/null && response_ok=1
 			fi
 		fi
-		if [ "$response_ok" = 1 ] && [ "$(jsonfilter -i "$ready_tmp" -e '@.ok' 2>/dev/null)" = true ] && [ "$(jsonfilter -i "$ready_tmp" -e '@.appVersion' 2>/dev/null)" = "$CANDIDATE_VERSION" ]; then
+		if [ "$response_ok" = 1 ] && [ "$(jsonfilter -i "$ready_tmp" -e '@.ok' 2>/dev/null || true)" = true ] && [ "$(jsonfilter -i "$ready_tmp" -e '@.appVersion' 2>/dev/null || true)" = "$CANDIDATE_VERSION" ]; then
 			if [ "$panel_pid" = "$last_pid" ]; then stable=$((stable + 1)); else stable=1; fi
 			[ "$stable" -lt 2 ] || return 0
 			last_pid="$panel_pid"
@@ -961,18 +1082,20 @@ validate_service_readiness() {
 }
 
 print_summary() {
-	ip_addr="$(uci -q get network.lan.ipaddr 2>/dev/null | sed 's,/.*,,')"
+	ip_addr="$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | sed 's,/.*,,')"
 	[ -n "$ip_addr" ] || ip_addr="$(ip -4 addr show br-lan 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n1)"
 	[ -n "$ip_addr" ] || ip_addr="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)"
 	[ -n "$ip_addr" ] || ip_addr="192.168.1.1"
 	log ""
 	log "Готово."
 	log "Панель: http://${ip_addr}:${PORT}/"
-	log "Пароль: ${PASSWORD}"
 	if [ "$PASSWORD_GENERATED" = "1" ]; then
+		log "Пароль: ${PASSWORD}"
 		log "Пароль сгенерирован автоматически. Сохраните его; позже можно сменить в веб-панели: Настройки -> Пароль."
 	elif [ "$PASSWORD_REUSED" = "1" ]; then
-		log "Использован уже заданный пароль из /etc/config/ruopenray-ui."
+		log "Пароль: использован уже заданный пароль из /etc/config/ruopenray-ui."
+	else
+		log "Пароль: задан через переменную окружения RUOPENRAY_PASSWORD."
 	fi
 	if ! command -v xray >/dev/null 2>&1; then
 		log "Xray пока не найден. Его можно установить из веб-панели или повторить установку с RUOPENRAY_INSTALL_XRAY=1."

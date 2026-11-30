@@ -140,10 +140,13 @@ func TestAmneziaServiceStatusTextRunning(t *testing.T) {
 }
 
 func TestAmneziaInterfaceNameLooksRelevant(t *testing.T) {
-	for _, name := range []string{"awg0", "wg-client", "home-amnezia"} {
+	for _, name := range []string{"awg0", "ruopenray-awg0", "wg-client", "home-amnezia"} {
 		if !amneziaInterfaceNameLooksRelevant(name) {
 			t.Fatalf("%q should look relevant", name)
 		}
+	}
+	if got := amneziaInterfaceKind("ruopenray-awg0"); got != "AmneziaWG" {
+		t.Fatalf("ruopenray-awg0 kind = %q, want AmneziaWG", got)
 	}
 	for _, name := range []string{"eth0", "br-lan", "tailscale0"} {
 		if amneziaInterfaceNameLooksRelevant(name) {
@@ -599,5 +602,38 @@ func TestNormalizeAmneziaSHA256(t *testing.T) {
 		if got, ok := normalizeAmneziaSHA256(value); ok || got != "" {
 			t.Fatalf("invalid checksum accepted: %q -> %q", value, got)
 		}
+	}
+}
+
+func TestAmneziaProfileTraversalAndRuntimeValidation(t *testing.T) {
+	for _, bad := range []string{"", "<nil>", "../escape", "a/b", `a\b`, "bad id"} {
+		if !invalidAmneziaProfileID(bad) {
+			t.Fatalf("expected invalid profile ID for %q", bad)
+		}
+	}
+	for _, bad := range []string{"", "<nil>.conf", "../escape.conf", "sub/a.conf", "profile.txt"} {
+		if !invalidAmneziaProfileFile(bad) {
+			t.Fatalf("expected invalid profile file for %q", bad)
+		}
+	}
+
+	state := &serverState{}
+	state.cfg.DataDir = t.TempDir()
+	badAddr := `[Interface]
+PrivateKey = private
+Address = -bad-flag
+MTU = 99999
+
+[Peer]
+PublicKey = public
+Endpoint = vpn.example.com:443
+AllowedIPs = 0.0.0.0/0`
+	if _, _, err := state.amneziaRuntimeConfig(badAddr); err == nil {
+		t.Fatalf("expected error for invalid Address/MTU in amneziaRuntimeConfig")
+	}
+
+	pingRes := amneziaEndpointPing("-f")
+	if pingRes["endpointReachable"] == true || pingRes["endpointError"] != "invalid endpoint host" {
+		t.Fatalf("expected flag-injection host to be rejected, got %#v", pingRes)
 	}
 }

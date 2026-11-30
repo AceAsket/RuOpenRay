@@ -61,6 +61,7 @@ export function createConfigActions({
 
   async function applyConfig(options = {}) {
     const startedAt = Date.now();
+    if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
     const expectedDraftRevision = state.serverDraftRevision || '';
     const generation = ++applyGeneration;
     activeApplyProgress?.stop();
@@ -72,7 +73,6 @@ export function createConfigActions({
     render();
     try {
       const parsed = materializeProxyAliases(JSON.parse(state.jsonDraft), activeProxyTag);
-      if (typeof cancelServerDraftSave === 'function') cancelServerDraftSave();
       const checkedCoreVersion = String(state.status?.core?.version || '').trim();
       const sessionToken = String(state.token || '');
       const operationId = typeof options.onProgress === 'function' ? createApplyOperationId() : '';
@@ -136,6 +136,11 @@ export function createConfigActions({
     });
     state.lastApplyBackup = result.backup || state.lastApplyBackup;
     state.configAnalysis = result.analysis || state.configAnalysis;
+    if (result?.ok === false) {
+      state.message = result.stderr || result.error || result.restart?.stderr || 'Не удалось изменить настройки статистики Xray';
+      render();
+      return;
+    }
     state.xrayTrafficHistory = [];
     state.message = enabled
       ? 'Статистика Xray включена, сервис перезапущен'
@@ -356,10 +361,11 @@ function redactConfigValue(value, tagMap, key = '', parentKey = '') {
 
 function redactString(value, key, parentKey, tagMap) {
   if (tagMap.has(value)) return tagMap.get(value);
-  if (key === 'selector' && tagMap.has(value)) return tagMap.get(value);
-  if (key === 'fallbackTag' && tagMap.has(value)) return tagMap.get(value);
-  if (key === 'outboundTag' && tagMap.has(value)) return tagMap.get(value);
-  if (key === 'tag' && parentKey === 'outbounds' && tagMap.has(value)) return tagMap.get(value);
+  if (key === 'selector' && value) {
+    for (const [originalTag, replacement] of tagMap.entries()) {
+      if (originalTag.startsWith(value)) return replacement;
+    }
+  }
   // DNS servers can be plain URL strings, including Basic Auth credentials.
   // Redact URLs wherever they occur, independently of the containing key.
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
@@ -382,7 +388,8 @@ function redactString(value, key, parentKey, tagMap) {
 
 function isSensitiveKey(key, parentKey) {
   const normalized = String(key || '').toLowerCase().replace(/[-_]/g, '');
-  if (['password', 'pass', 'secret', 'token', 'privatekey', 'shortid', 'spiderx', 'path',
+  if (['password', 'pass', 'secret', 'token', 'privatekey', 'publickey', 'presharedkey', 'shortid', 'shortids', 'spiderx', 'path',
+    'servicename', 'user', 'username', 'email',
     'apikey', 'accesskey', 'accesskeyid', 'secretaccesskey', 'accesstoken', 'refreshtoken', 'clientsecret'].includes(normalized)) return true;
   if (['id', 'uuid', 'alterid'].includes(normalized)) return true;
   if (['address', 'server', 'servername', 'sni', 'host', 'dest'].includes(normalized)) return true;

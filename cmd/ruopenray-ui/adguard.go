@@ -279,6 +279,12 @@ func adGuardWaitException(cfg adGuardSettings, domain string, remove bool) error
 			return nil
 		}
 		if time.Now().After(deadline) {
+			if !remove {
+				var filtering map[string]any
+				if err := adGuardCall(cfg, "filtering/status", nil, &filtering); err == nil && !boolPayload(filtering, "enabled", true) {
+					return nil
+				}
+			}
 			return errors.New("AdGuard сохранил правило, но ещё не применил фильтр; повторите проверку домена")
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -326,6 +332,7 @@ func (s *serverState) reconcileAdGuard(cfg adGuardSettings, domains []string) (a
 		return cfg, nil, err
 	}
 	oldUpstreams, oldRules := stringSlice(dns["upstream_dns"]), stringSlice(filtering["user_rules"])
+	filteringEnabled := boolPayload(filtering, "enabled", true)
 	wantedUpstreams, wantedRules := adGuardManagedEntries(domains, cfg.BootstrapDNS)
 	upstreams, managedUpstreams := adGuardMerge(oldUpstreams, cfg.ManagedUpstreams, wantedUpstreams)
 	rules, managedRules := adGuardMerge(oldRules, cfg.ManagedRules, wantedRules)
@@ -365,9 +372,11 @@ func (s *serverState) reconcileAdGuard(cfg adGuardSettings, domains []string) (a
 		if err := adGuardCall(cfg, "filtering/set_rules", map[string]any{"rules": rules}, nil); err != nil {
 			return fail(err)
 		}
-		for _, domain := range domains {
-			if err := adGuardWaitException(cfg, domain, false); err != nil {
-				return fail(err)
+		if filteringEnabled {
+			for _, domain := range domains {
+				if err := adGuardWaitException(cfg, domain, false); err != nil {
+					return fail(err)
+				}
 			}
 		}
 		if err := adGuardRefreshDNSCache(cfg); err != nil {
@@ -494,8 +503,8 @@ func (s *serverState) adGuardAction(payload map[string]any) (map[string]any, err
 	action := fmt.Sprint(payload["action"])
 	if action == "configure" {
 		next := cfg
-		next.URL = strings.TrimRight(strings.TrimSpace(fmt.Sprint(payload["url"])), "/")
-		next.Username = strings.TrimSpace(fmt.Sprint(payload["username"]))
+		next.URL = strings.TrimRight(trimmedPayloadString(payload, "url"), "/")
+		next.Username = trimmedPayloadString(payload, "username")
 		if password, ok := payload["password"].(string); ok && password != "" {
 			next.Password = password
 		} else if next.URL != cfg.URL || next.Username != cfg.Username {

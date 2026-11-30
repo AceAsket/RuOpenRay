@@ -182,9 +182,13 @@ func runAppUpdateWatchdog(path string) int {
 	result["updateId"] = p.UpdateID
 	b, _ := json.Marshal(result)
 	recorded := writeFileAtomic(filepath.Join(filepath.Dir(path), "app-update-result.json"), b, 0600) == nil
-	if recorded && (result["state"] == "healthy" || result["rollbackOK"] == true) {
-		if removeDurable(path) == nil && !p.KeepBackup {
-			removeDurable(p.Backup)
+	if recorded {
+		if result["state"] == "healthy" || result["rollbackOK"] == true {
+			if removeDurable(path) == nil && !p.KeepBackup {
+				removeDurable(p.Backup)
+			}
+		} else if result["state"] == "superseded" {
+			_ = removeDurable(path)
 		}
 	}
 	os.Remove(path + ".watching")
@@ -228,11 +232,7 @@ func (s *serverState) scheduleAppUpdateWithScript(staged, target, expected strin
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		return nil, fmt.Errorf("предыдущее обновление ещё не завершено; проверьте app-update-result.json")
 	}
-	old, err := os.ReadFile(target)
-	if err != nil {
-		return nil, err
-	}
-	backup, err := stageExecutable(target, old)
+	backup, prevSHA, err := stageExecutableCopy(target, target)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,6 @@ func (s *serverState) scheduleAppUpdateWithScript(staged, target, expected strin
 			os.Remove(path + ".watching")
 		}
 	}()
-	sha := sha256.Sum256(old)
 	host := strings.Trim(s.cfg.Host, "[]")
 	if host == "" || host == "0.0.0.0" {
 		host = "127.0.0.1"
@@ -257,7 +256,7 @@ func (s *serverState) scheduleAppUpdateWithScript(staged, target, expected strin
 	if err != nil {
 		return nil, err
 	}
-	p := appUpdatePlan{Target: target, Backup: backup, ExpectedSHA: expected, PreviousSHA: hex.EncodeToString(sha[:]), ProbeToken: randomToken(), ReadyURL: "http://" + net.JoinHostPort(host, s.cfg.Port) + "/api/app/update-ready", ServiceScript: script, KeepBackup: keep, TimeoutSeconds: 45, BootID: strings.TrimSpace(string(bootID))}
+	p := appUpdatePlan{Target: target, Backup: backup, ExpectedSHA: expected, PreviousSHA: prevSHA, ProbeToken: randomToken(), ReadyURL: "http://" + net.JoinHostPort(host, s.cfg.Port) + "/api/app/update-ready", ServiceScript: script, KeepBackup: keep, TimeoutSeconds: 45, BootID: strings.TrimSpace(string(bootID))}
 	if len(versions) > 0 {
 		p.TargetVersion = versions[0]
 	}

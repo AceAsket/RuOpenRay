@@ -1098,6 +1098,8 @@ textarea:focus {
 }
 
 select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
   appearance: none;
   min-width: 0;
   padding-right: 42px;

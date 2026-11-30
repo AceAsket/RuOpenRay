@@ -101,7 +101,7 @@ function routeRuleDialog() {
               const label = routePresetInstallLabel(key);
               return `
               <label class="preset-check custom ${selected.has(key) ? 'active' : ''} ${install.installed ? 'installed' : install.partial ? 'partial' : ''}">
-                <input type="checkbox" data-route-preset-check="${key}" ${selected.has(key) ? 'checked' : ''} ${install.installed ? 'disabled' : ''} />
+                <input type="checkbox" data-route-preset-check="${escapeHtml(key)}" ${selected.has(key) ? 'checked' : ''} ${install.installed ? 'disabled' : ''} />
                 <span class="checkmark"></span>
                 ${routePresetIconView(escapeHtml, key, preset)}
                 <span class="preset-check-copy">
@@ -110,8 +110,8 @@ function routeRuleDialog() {
                   ${label ? `<em class="preset-install-badge">${escapeHtml(label)}</em>` : ''}
                 </span>
                 <span class="preset-check-actions">
-                  <button class="preset-edit" type="button" data-route-preset-edit="${key}">Править</button>
-                  <button class="preset-delete" type="button" data-route-preset-delete="${key}">Удалить</button>
+                  <button class="preset-edit" type="button" data-route-preset-edit="${escapeHtml(key)}">Править</button>
+                  <button class="preset-delete" type="button" data-route-preset-delete="${escapeHtml(key)}">Удалить</button>
                 </span>
               </label>
             `;
@@ -123,7 +123,7 @@ function routeRuleDialog() {
             const label = routePresetInstallLabel(key);
             return `
             <label class="preset-check ${selected.has(key) ? 'active' : ''} ${install.installed ? 'installed' : install.partial ? 'partial' : ''}">
-              <input type="checkbox" data-route-preset-check="${key}" ${selected.has(key) ? 'checked' : ''} ${install.installed ? 'disabled' : ''} />
+              <input type="checkbox" data-route-preset-check="${escapeHtml(key)}" ${selected.has(key) ? 'checked' : ''} ${install.installed ? 'disabled' : ''} />
               <span class="checkmark"></span>
               ${routePresetIconView(escapeHtml, key, preset)}
               <span class="preset-check-copy">
@@ -131,7 +131,7 @@ function routeRuleDialog() {
                 <small>${sourceBadge(preset.source)} ${escapeHtml(`${preset.detail || describeRouteRule(preset.rule || routePresetRules(key)[0]).fullValue} · ${ruleCountLabel(routePresetConditionCount(key))}`)}</small>
                 ${label ? `<em class="preset-install-badge">${escapeHtml(label)}</em>` : ''}
               </span>
-              <button class="preset-edit" type="button" data-route-preset-edit="${key}">Править</button>
+              <button class="preset-edit" type="button" data-route-preset-edit="${escapeHtml(key)}">Править</button>
             </label>
           `;
           }).join('')}

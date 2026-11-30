@@ -22,6 +22,7 @@ export function createRuntimeController({
   let refreshGeneration = 0;
   let logRequestGeneration = 0;
   let domainRequestGeneration = 0;
+  let releasesLoadedToken = '';
   function logsUrl() {
     const params = new URLSearchParams({
       kind: state.logKind,
@@ -211,9 +212,11 @@ export function createRuntimeController({
       state.amneziaStatus = status.amnezia;
       const profiles = status.amnezia.clientConfig?.profiles || {};
       if (Array.isArray(profiles.policyRules)) state.amneziaPolicyRules = profiles.policyRules;
-      if (Array.isArray(profiles.selectedIds)) state.amneziaSelectedProfileIds = profiles.selectedIds.filter(Boolean);
-      if (profiles.strategy) state.amneziaPoolStrategy = profiles.strategy;
-      if (profiles.mode) state.amneziaIntegrationMode = profiles.mode;
+      if (!state.amneziaPoolEdited) {
+        if (Array.isArray(profiles.selectedIds)) state.amneziaSelectedProfileIds = profiles.selectedIds.filter(Boolean);
+        if (profiles.strategy) state.amneziaPoolStrategy = profiles.strategy;
+        if (profiles.mode) state.amneziaIntegrationMode = profiles.mode;
+      }
     }
     if (status?.serverChecks?.results && typeof status.serverChecks.results === 'object' && !Array.isArray(status.serverChecks.results)) {
       const next = { ...state.serverChecks };
@@ -294,6 +297,11 @@ export function createRuntimeController({
     activeRefreshes++;
     const renderAfter = options.renderAfter !== false;
     const background = Boolean(options.background);
+    const includeReleases = options.includeReleases ?? (
+      releasesLoadedToken !== token
+      || (state.tab === 'settings' && state.settingsView === 'updates')
+      || Boolean(state.coreDialogOpen)
+    );
     try {
       const {
         status,
@@ -317,11 +325,12 @@ export function createRuntimeController({
         routeNames,
         routePresets,
         serverMeta
-      } = await loadAppSnapshot({ request, text: api.text, logsUrl: () => snapshotLogUrl, appChannel: state.appChannel });
+      } = await loadAppSnapshot({ request, text: api.text, logsUrl: () => snapshotLogUrl, appChannel: state.appChannel, includeReleases });
       if (!isCurrent()) {
         if (options.throwOnError) throw new Error('Состояние панели изменилось во время обновления. Повторите проверку.');
         return;
       }
+      if (includeReleases) releasesLoadedToken = token;
       recordStatusSnapshot(status);
       state.profiles = Array.isArray(profiles) ? profiles : [];
       const snapshotConfig = configDraft?.activeConfig || config;
@@ -346,14 +355,20 @@ export function createRuntimeController({
       }
       state.leases = leases.leases || [];
       state.leasesSource = leases.source || '';
-      const loadedCoreReleases = Array.isArray(releases?.releases) ? releases.releases : [];
-      state.coreReleasesError = releases?.error ? 'Не удалось загрузить список релизов Xray-core с GitHub. Попробуйте открыть выбор версии еще раз.' : '';
-      if (loadedCoreReleases.length || !state.coreReleases.length) {
-        state.coreReleases = loadedCoreReleases;
+      if (releases) {
+        const loadedCoreReleases = Array.isArray(releases?.releases) ? releases.releases : [];
+        state.coreReleasesError = releases?.error ? 'Не удалось загрузить список релизов Xray-core с GitHub. Попробуйте открыть выбор версии еще раз.' : '';
+        if (loadedCoreReleases.length || !state.coreReleases.length) {
+          state.coreReleases = loadedCoreReleases;
+        }
+        state.coreAsset = releases?.asset || state.coreAsset || '';
+        state.coreArch = releases?.arch || state.coreArch || null;
       }
-      state.coreAsset = releases?.asset || state.coreAsset || '';
-      state.coreArch = releases?.arch || state.coreArch || null;
-      state.appRelease = appRelease?.release || null;
+      if (appRelease !== undefined && appRelease !== null) {
+        state.appRelease = appRelease?.release || null;
+      } else if (includeReleases) {
+        state.appRelease = null;
+      }
       if (!state.selectedCoreVersion) {
         const latestStable = state.coreReleases.find((release) => release.assetUrl && !release.prerelease);
         const latestInstallable = state.coreReleases.find((release) => release.assetUrl);

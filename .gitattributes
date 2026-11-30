@@ -1,0 +1,18 @@
+* text=auto
+
+*.sh text eol=lf
+*.go text eol=lf
+*.mod text eol=lf
+*.sum text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.ut text eol=lf
+Makefile text eol=lf
+packaging/openwrt/Makefile text eol=lf
+packaging/openwrt/files/** text eol=lf

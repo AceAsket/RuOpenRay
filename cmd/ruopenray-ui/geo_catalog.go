@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/AceAsket/RuOpenRay/internal/geodata"
 )
@@ -55,15 +54,15 @@ func (s *serverState) geoCatalog(kind, code string, full bool, fileName ...strin
 }
 
 func (s *serverState) saveGeoCatalogCategory(payload map[string]any) map[string]any {
-	kind := strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["kind"])))
-	code := strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["code"])))
-	file, kind := geoCatalogTarget(kind, strings.TrimSpace(fmt.Sprint(payload["file"])))
-	if code == "" || code == "<nil>" || !geoListCodePattern.MatchString(code) {
+	kind := strings.ToLower(trimmedPayloadString(payload, "kind"))
+	code := strings.ToLower(trimmedPayloadString(payload, "code"))
+	file, kind := geoCatalogTarget(kind, trimmedPayloadString(payload, "file"))
+	if code == "" || !geoListCodePattern.MatchString(code) {
 		return map[string]any{"ok": false, "stderr": "Укажите категорию DAT, которую нужно изменить"}
 	}
 	items := stringList(payload["items"])
 	if len(items) == 0 {
-		if raw := strings.TrimSpace(fmt.Sprint(payload["items"])); raw != "" && raw != "<nil>" {
+		if raw := trimmedPayloadString(payload, "items"); raw != "" {
 			items = strings.Split(raw, "\n")
 		}
 	}
@@ -72,7 +71,6 @@ func (s *serverState) saveGeoCatalogCategory(payload map[string]any) map[string]
 	var normalized []string
 	var err error
 	if kind == "geoip" {
-		file = "geoip.dat"
 		category, normalized, err = buildGeoIPCategory(code, items)
 	} else {
 		category, normalized, err = buildGeoSiteCategory(code, items)
@@ -80,50 +78,39 @@ func (s *serverState) saveGeoCatalogCategory(payload map[string]any) map[string]
 	if err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error(), "status": s.geoStatus()}
 	}
-	target := filepath.Join(s.cfg.GeoDir, file)
-	body, err := os.ReadFile(target)
-	if err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error(), "status": s.geoStatus()}
-	}
-	next, replaced, err := replaceGeoCategory(body, kind, code, category)
-	if err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error(), "status": s.geoStatus()}
-	}
-	if backup {
-		if err := os.MkdirAll(s.cfg.BackupDir, 0o755); err != nil {
+	var replaced bool
+	result := s.runGeoTransaction(backup, true, func(stage *serverState) map[string]any {
+		target := filepath.Join(stage.cfg.GeoDir, file)
+		body, readErr := os.ReadFile(target)
+		if readErr != nil {
+			return map[string]any{"ok": false, "stderr": readErr.Error(), "status": s.geoStatus()}
+		}
+		var next []byte
+		next, replaced, readErr = replaceGeoCategory(body, kind, code, category)
+		if readErr != nil {
+			return map[string]any{"ok": false, "stderr": readErr.Error(), "status": s.geoStatus()}
+		}
+		if err := writeFileAtomic(target, next, 0o644); err != nil {
 			return map[string]any{"ok": false, "stderr": err.Error(), "status": s.geoStatus()}
 		}
-		backupPath := filepath.Join(s.cfg.BackupDir, file+"-"+time.Now().Format("20060102-150405"))
-		if err := os.WriteFile(backupPath, body, 0o644); err != nil {
-			return map[string]any{"ok": false, "stderr": err.Error(), "status": s.geoStatus()}
+		action := "изменена"
+		if !replaced {
+			action = "добавлена"
 		}
-	}
-	tmp := target + ".ruopenray-new"
-	if err := os.WriteFile(tmp, next, 0o644); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error(), "status": s.geoStatus()}
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Remove(tmp)
-		return map[string]any{"ok": false, "stderr": err.Error(), "status": s.geoStatus()}
-	}
-	restart := s.serviceAction("restart")
-	ok := restart["ok"] == true
-	action := "изменена"
-	if !replaced {
-		action = "добавлена"
-	}
-	stdout := fmt.Sprintf("Категория %s в %s %s: %d записей", code, file, action, len(normalized))
-	if restartText := strings.TrimSpace(fmt.Sprint(restart["stdout"])); restartText != "" && restartText != "<nil>" {
-		stdout += "\n" + restartText
-	}
-	stderr := ""
-	if !ok {
-		stderr = strings.TrimSpace(fmt.Sprint(restart["stderr"]))
-		if stderr == "" || stderr == "<nil>" {
-			stderr = "DAT сохранен, но Xray не перезапустился"
+		return map[string]any{
+			"ok":       true,
+			"file":     file,
+			"kind":     kind,
+			"code":     code,
+			"items":    len(normalized),
+			"replaced": replaced,
+			"stdout":   fmt.Sprintf("Категория %s в %s %s: %d записей", code, file, action, len(normalized)),
 		}
+	})
+	if result["status"] == nil {
+		result["status"] = s.geoStatus()
 	}
-	return map[string]any{"ok": ok, "file": file, "kind": kind, "code": code, "items": len(normalized), "replaced": replaced, "restart": restart, "status": s.geoStatus(), "stdout": stdout, "stderr": stderr}
+	return result
 }
 
 func (s *serverState) geoCatalogReport(kind, code string, full bool, fileName ...string) geoCatalogReport {

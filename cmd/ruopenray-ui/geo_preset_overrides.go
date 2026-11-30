@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/AceAsket/RuOpenRay/internal/geodata"
 )
 
 func (s *serverState) geoPresetOverridesPath() string {
@@ -37,10 +39,24 @@ func normalizeGeoPresetOverrides(raw map[string]map[string]any) map[string]map[s
 		}
 		next := map[string]any{}
 		for _, key := range []string{"name", "purpose", "detail", "compat", "mode", "geoipUrl", "geositeUrl", "url", "target", "ruleHint"} {
-			value := strings.TrimSpace(fmt.Sprint(item[key]))
-			if value != "" && value != "<nil>" {
-				next[key] = value
+			value := trimmedPayloadString(item, key)
+			if value == "" {
+				continue
 			}
+			if key == "target" {
+				value = geodata.CleanTarget(value)
+				if value == "" {
+					continue
+				}
+			}
+			if key == "mode" {
+				switch value {
+				case "base", "separate", "extra-geosite", "geoip-only":
+				default:
+					continue
+				}
+			}
+			next[key] = value
 		}
 		if enabled, ok := item["enabled"].(bool); ok {
 			next["enabled"] = enabled
@@ -53,12 +69,14 @@ func normalizeGeoPresetOverrides(raw map[string]map[string]any) map[string]map[s
 }
 
 func (s *serverState) saveGeoPresetOverrides(payload map[string]any) map[string]any {
+	values, ok := payload["overrides"].(map[string]any)
+	if !ok {
+		return map[string]any{"ok": false, "stderr": "overrides должен быть объектом", "overrides": s.geoPresetOverrides()}
+	}
 	raw := map[string]map[string]any{}
-	if values, ok := payload["overrides"].(map[string]any); ok {
-		for id, value := range values {
-			if item, ok := value.(map[string]any); ok {
-				raw[id] = item
-			}
+	for id, value := range values {
+		if item, ok := value.(map[string]any); ok {
+			raw[id] = item
 		}
 	}
 	overrides := normalizeGeoPresetOverrides(raw)

@@ -21,8 +21,12 @@
 
 ## Проверки
 
-- `go test ./...`
+- `gofmt -l .` (пустой вывод)
+- `./scripts/scan-private.ps1`
+- `go vet ./...`
+- `go test -race ./...`
 - `npm run test:frontend`
+- `npm run test:installer`
 ```
 
 Если релиз технический, все равно пишем человечески: какая проблема исправлена, какие роутеры/режимы затронуты, нужно ли перезапускать Xray и есть ли риск для firewall/DNS.
@@ -34,8 +38,11 @@
 3. Прогнать тесты:
 
 ```sh
-go test ./...
+gofmt -l .
+go vet ./...
+go test -race ./...
 npm run test:frontend
+npm run test:installer
 ```
 
 4. Для изменений firewall/DNS дополнительно проверить стенд OpenWrt.

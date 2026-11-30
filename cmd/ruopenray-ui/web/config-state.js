@@ -82,18 +82,20 @@ export function createConfigStateHelpers(state, { onDraftChange } = {}) {
     state.serviceMirrorPrefix = settings.mirrorPrefix || '';
   }
   
-  function syncLanDnsStatus(status) {
+  function syncLanDnsStatus(status, { force = false } = {}) {
     if (!status) return;
     state.lanDnsStatus = status;
-    const plannedMode = status.plan?.mode;
-    if (plannedMode) state.lanDnsMode = plannedMode;
-    else if (status.mode && status.mode !== 'manual' && status.mode !== 'unknown') state.lanDnsMode = status.mode;
-    if (Array.isArray(status.servers) && status.servers.length && status.mode === 'upstream') {
-      state.lanDnsUpstream = status.servers[0];
+    if (force || !state.lanDnsEdited) {
+      const plannedMode = status.plan?.mode;
+      if (plannedMode) state.lanDnsMode = plannedMode;
+      else if (status.mode && status.mode !== 'manual' && status.mode !== 'unknown') state.lanDnsMode = status.mode;
+      if (Array.isArray(status.servers) && status.servers.length && status.mode === 'upstream') {
+        state.lanDnsUpstream = status.servers[0];
+      }
+      const target = String(status.xrayTarget || status.suggestedXrayTarget || '');
+      const targetPort = target.includes('#') ? target.split('#').pop() : '';
+      if (!state.dnsInboundPort && targetPort) state.dnsInboundPort = targetPort;
     }
-    const target = String(status.xrayTarget || status.suggestedXrayTarget || '');
-    const targetPort = target.includes('#') ? target.split('#').pop() : '';
-    if (!state.dnsInboundPort && targetPort) state.dnsInboundPort = targetPort;
     if (status.plan) {
       state.lanDnsPreview = status.plan;
     }

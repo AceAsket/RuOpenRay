@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -18,6 +17,15 @@ import (
 	"strings"
 	"time"
 )
+
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
+}
 
 func (s *serverState) httpOutboundProbe(outbound map[string]any, probeURL string, timeoutMs int, attempts int) (int64, bool, error) {
 	return s.httpOutboundProbeStatus(outbound, probeURL, timeoutMs, attempts, false)
@@ -237,7 +245,7 @@ func (s *serverState) httpOutboundReadProbe(outbound map[string]any, probeURL st
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "xray", "run", "-config", path)
 	cmd.Env = s.xrayEnv()
-	var stderr bytes.Buffer
+	var stderr probeLogBuffer
 	cmd.Stdout = &stderr
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -266,6 +274,7 @@ func (s *serverState) httpOutboundReadProbe(outbound map[string]any, probeURL st
 			},
 		},
 	}
+	defer client.CloseIdleConnections()
 	req, err := newProbeHTTPRequest(probeURL)
 	if err != nil {
 		return dpiAnnotate("http", map[string]any{"ok": false, "targetBytes": readLimit, "error": err.Error()})
@@ -296,7 +305,7 @@ func (s *serverState) httpOutboundReadProbe(outbound map[string]any, probeURL st
 	return dpiAnnotate("http", result)
 }
 
-func (s *serverState) withOutboundHTTPProbeClient(outbound map[string]any, timeoutMs int, task func(*http.Client, *bytes.Buffer) map[string]any) map[string]any {
+func (s *serverState) withOutboundHTTPProbeClient(outbound map[string]any, timeoutMs int, task func(*http.Client, *probeLogBuffer) map[string]any) map[string]any {
 	if timeoutMs < 1000 {
 		timeoutMs = 1000
 	}
@@ -339,7 +348,7 @@ func (s *serverState) withOutboundHTTPProbeClient(outbound map[string]any, timeo
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "xray", "run", "-config", path)
 	cmd.Env = s.xrayEnv()
-	var stderr bytes.Buffer
+	var stderr probeLogBuffer
 	cmd.Stdout = &stderr
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -368,11 +377,12 @@ func (s *serverState) withOutboundHTTPProbeClient(outbound map[string]any, timeo
 			},
 		},
 	}
+	defer client.CloseIdleConnections()
 	return task(client, &stderr)
 }
 
 func (s *serverState) httpOutboundReadProbeSet(outbound map[string]any, probeURL string, timeoutMs int) map[string]any {
-	return s.withOutboundHTTPProbeClient(outbound, timeoutMs, func(client *http.Client, stderr *bytes.Buffer) map[string]any {
+	return s.withOutboundHTTPProbeClient(outbound, timeoutMs, func(client *http.Client, stderr *probeLogBuffer) map[string]any {
 		return dpiReadProbeSet(func(size int64) map[string]any {
 			result := dpiHTTPReadWithClient(client, probeURL, size)
 			if !boolPayload(result, "ok", false) {
@@ -386,7 +396,7 @@ func (s *serverState) httpOutboundReadProbeSet(outbound map[string]any, probeURL
 }
 
 func (s *serverState) httpOutboundRedirectProbe(outbound map[string]any, probeURL string, timeoutMs int) map[string]any {
-	return s.withOutboundHTTPProbeClient(outbound, timeoutMs, func(client *http.Client, stderr *bytes.Buffer) map[string]any {
+	return s.withOutboundHTTPProbeClient(outbound, timeoutMs, func(client *http.Client, stderr *probeLogBuffer) map[string]any {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		}
@@ -449,7 +459,7 @@ func (s *serverState) tcpOutboundProbe(outbound map[string]any, host string, tar
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "xray", "run", "-config", path)
 	cmd.Env = s.xrayEnv()
-	var stderr bytes.Buffer
+	var stderr probeLogBuffer
 	cmd.Stdout = &stderr
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -491,8 +501,21 @@ func (s *serverState) tcpOutboundProbe(outbound map[string]any, host string, tar
 		line, readErr := reader.ReadString('\n')
 		connectOK := readErr == nil && strings.Contains(line, " 200 ")
 		if connectOK {
+			for headerCount := 0; headerCount < 64; headerCount++ {
+				hdr, err := reader.ReadString('\n')
+				if err != nil {
+					readErr = err
+					connectOK = false
+					break
+				}
+				if hdr == "\r\n" || hdr == "\n" {
+					break
+				}
+			}
+		}
+		if connectOK {
 			if targetPort == "443" {
-				tlsConn := tls.Client(conn, &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+				tlsConn := tls.Client(&bufferedConn{Conn: conn, r: reader}, &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
 				readErr = tlsConn.Handshake()
 			} else if targetPort == "80" {
 				_, _ = fmt.Fprintf(conn, "HEAD / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", host)

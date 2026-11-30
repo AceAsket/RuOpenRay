@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { escapeHtml } from '../cmd/ruopenray-ui/web/formatters.js';
+import { anonymizeConfig } from '../cmd/ruopenray-ui/web/config-actions.js';
+import { createServerModeActions } from '../cmd/ruopenray-ui/web/server-mode-actions.js';
+import { randomPanelPassword } from '../cmd/ruopenray-ui/web/storage.js';
+import { createImportActions } from '../cmd/ruopenray-ui/web/import-actions.js';
+import { createXrayDraftActions } from '../cmd/ruopenray-ui/web/xray-draft-actions.js';
+import { createServerActions } from '../cmd/ruopenray-ui/web/server-actions.js';
+import { createUpdatesActions } from '../cmd/ruopenray-ui/web/updates-actions.js';
+import { createFirewallActions } from '../cmd/ruopenray-ui/web/firewall-actions.js';
+import { loadAppSnapshot } from '../cmd/ruopenray-ui/web/refresh.js';
+
+test('escapeHtml escapes single quotes along with HTML metacharacters', () => {
+  assert.equal(
+    escapeHtml(`"a" 'b' <c> & d`),
+    '&quot;a&quot; &#39;b&#39; &lt;c&gt; &amp; d'
+  );
+});
+
+test('anonymizeConfig masks extended credentials and balancer selector prefixes', () => {
+  const exported = anonymizeConfig({
+    outbounds: [
+      {
+        tag: 'secret-office-vpn-1',
+        protocol: 'vless',
+        settings: {
+          apiKey: 'ak-live-123',
+          presharedKey: 'psk-secret',
+          vnext: [{ address: 'vpn.corp.example', port: 443, users: [{ id: '11111111-2222-3333-4444-555555555555' }] }]
+        },
+        streamSettings: {
+          realitySettings: { shortIds: ['abcdef01'], publicKey: 'pub-secret' }
+        }
+      }
+    ],
+    routing: {
+      balancers: [{ tag: 'bal', selector: ['secret-office'] }],
+      rules: [{ type: 'field', outboundTag: 'secret-office-vpn-1', domain: ['domain:example.com'] }]
+    }
+  });
+  const text = JSON.stringify(exported);
+  assert.doesNotMatch(text, /secret-office|ak-live-123|psk-secret|vpn\.corp\.example|abcdef01|pub-secret/);
+  assert.equal(exported.outbounds[0].tag, 'proxy-1');
+  assert.equal(exported.routing.balancers[0].selector[0], 'proxy-1');
+});
+
+test('serverMode blocks prototype pollution keys and allocates non-colliding AWG peer IPs', () => {
+  const state = {
+    serverModeDraft: {
+      version: 1,
+      enabled: true,
+      xray: [],
+      awg: [
+        {
+          id: 'awg-1',
+          addressCidr: '10.66.66.1/24',
+          peers: [
+            { id: 'p1', allowedIps: '10.66.66.2/32' },
+            { id: 'p2', allowedIps: '10.66.66.4/32' }
+          ]
+        }
+      ]
+    }
+  };
+  const actions = createServerModeActions({ state, request: async () => ({ ok: true }), render() {} });
+  actions.updateServerModeField({
+    dataset: { serverModeField: '__proto__.polluted' },
+    type: 'text',
+    value: 'yes'
+  });
+  assert.equal(({}).polluted, undefined);
+  actions.addServerModeAWGPeer({ dataset: { serverModeAwg: '0' } });
+  const added = state.serverModeDraft.awg[0].peers[2];
+  assert.equal(added.allowedIps, '10.66.66.3/32');
+});
+
+test('randomPanelPassword generates cryptographic passwords from the expected alphabet', () => {
+  const pwd = randomPanelPassword(24);
+  assert.equal(pwd.length, 24);
+  assert.match(pwd, /^[A-HJ-NP-Za-km-z2-9]{24}$/);
+});
+
+test('importToCurrent syncs activeConfigRevision after activating a profile before applyConfig', async () => {
+  let appliedWithRevision = '';
+  const state = {
+    importLink: 'vless://00000000-0000-0000-0000-000000000000@example.com:443',
+    importOutboundTag: 'vpn-new',
+    importPreview: {
+      outbound: { tag: 'vpn-new', protocol: 'vless', settings: {} }
+    },
+    profileName: '',
+    profiles: [{ name: 'default', active: false }],
+    activeConfigRevision: 'stale-rev',
+    config: { outbounds: [{ tag: 'direct', protocol: 'freedom' }], routing: { rules: [] } }
+  };
+  const actions = createImportActions({
+    state,
+    request: async (path) => {
+      if (path === '/api/profiles/activate') return { ok: true, activeRevision: 'fresh-rev-42' };
+      return { ok: true };
+    },
+    render() {},
+    refresh: async () => {},
+    syncConfig: (cfg) => { state.config = cfg; },
+    applyConfig: async () => { appliedWithRevision = state.activeConfigRevision; },
+    isSystemOutbound: (o) => o?.tag === 'direct',
+    cloneOutboundWithTag: (o, tag) => ({ ...o, tag }),
+    routeRules: () => state.config.routing.rules,
+    activeProxyTag: () => '',
+    setRoutingDraft: (rules) => { state.config.routing.rules = rules; },
+    setActiveServerTag: () => {}
+  });
+  await actions.importToCurrent(true);
+  assert.equal(appliedWithRevision, 'fresh-rev-42');
+});
+
+test('disabling FakeDNS strips fakedns from inbound sniffing destOverride', () => {
+  const state = {
+    config: {
+      inbounds: [{ tag: 'transparent_ipv4', protocol: 'dokodemo-door', sniffing: { enabled: true, destOverride: ['http', 'tls', 'fakedns'] } }],
+      outbounds: [],
+      routing: { rules: [] },
+      dns: { fakeDNS: [{ ipPool: '198.18.0.0/15' }], servers: [{ address: 'fakedns' }, 'https://dns.google/dns-query'] }
+    }
+  };
+  const actions = createXrayDraftActions({
+    state,
+    render() {},
+    syncConfig: (cfg) => { state.config = cfg; },
+    advancedInbounds: () => state.config.inbounds,
+    currentSnifferSettings: () => ({ mode: 'http-tls', routeOnly: true, excluded: '' }),
+    proxyOutbounds: () => [],
+    normalizeSetupRules: () => {},
+    firewallCommands: () => '',
+    githubInstallCommand: () => ''
+  });
+  actions.setDnsModeDraft('normal');
+  assert.equal(state.config.dns.fakeDNS, undefined);
+  assert.deepEqual(state.config.inbounds[0].sniffing.destOverride, ['http', 'tls']);
+});
+
+test('renaming a server preserves label metadata and updates observatory and disabled rules', async () => {
+  let disabledSaved = false;
+  const state = {
+    config: {
+      outbounds: [{ tag: 'old-vpn', protocol: 'vless', settings: {} }],
+      routing: { rules: [{ type: 'field', outboundTag: 'old-vpn' }] },
+      observatory: { subjectSelector: ['old-vpn', 'other'] },
+      burstObservatory: { subjectSelector: ['old-vpn'] }
+    },
+    disabledRouteRules: [{ id: 'd1', rule: { type: 'field', outboundTag: 'old-vpn' } }],
+    serverMeta: { 'old-vpn': { label: 'My Fast Node', country: 'DE' } },
+    serverEditIndex: 0,
+    serverEditJson: JSON.stringify({ tag: 'new-vpn', protocol: 'vless', settings: {} }),
+    serverEditCountry: ''
+  };
+  const actions = createServerActions({
+    state,
+    request: async () => ({ ok: true }),
+    render() {},
+    refresh: async () => {},
+    syncConfig: (cfg) => { state.config = cfg; },
+    keepOperationVisible: async () => {},
+    configOutbounds: () => state.config.outbounds,
+    proxyOutbounds: () => state.config.outbounds,
+    proxyRuleStrategyStats: () => ({ primary: 0, pinned: 0 }),
+    setActiveProxyDraft: () => ({}),
+    setActiveServerTag: () => {},
+    saveDisabledRouteRules: () => { disabledSaved = true; },
+    applyConfig: async () => {}
+  });
+  await actions.saveServerEdit();
+  assert.deepEqual(state.serverMeta['new-vpn'], { label: 'My Fast Node' });
+  assert.equal(state.serverMeta['old-vpn'], undefined);
+  assert.deepEqual(state.config.observatory.subjectSelector, ['new-vpn', 'other']);
+  assert.deepEqual(state.config.burstObservatory.subjectSelector, ['new-vpn']);
+  assert.equal(state.disabledRouteRules[0].rule.outboundTag, 'new-vpn');
+  assert.equal(disabledSaved, true);
+});
+
+test('loadGeoCatalog with forceReload reloads open catalog instead of closing it', async () => {
+  const calls = [];
+  const state = { geoCatalog: { kind: 'geosite', file: 'geosite.dat', categories: [] }, geoCatalogLoading: false };
+  const actions = createUpdatesActions({
+    state,
+    request: async (path) => {
+      calls.push(path);
+      return { ok: true, kind: 'geosite', file: 'geosite.dat', categories: [{ code: 'ru', count: 10 }] };
+    },
+    render() {},
+    refresh: async () => {},
+    geoSelectedPresetIds: () => []
+  });
+  await actions.loadGeoCatalog('geosite', 'geosite.dat', { forceReload: true });
+  assert.equal(calls.length, 1);
+  assert.equal(state.geoCatalog.categories.length, 1);
+});
+
+test('confirmFirewallPreflight completes applySteps and runs final refresh', async () => {
+  let refreshed = false;
+  const state = {
+    firewallPreflightPrompt: { attempts: 1, busyAction: 'apply' },
+    applySteps: [
+      { id: 'apply-firewall', label: 'Apply firewall', status: 'pending' },
+      { id: 'refresh', label: 'Refresh', status: 'pending' }
+    ]
+  };
+  const actions = createFirewallActions({
+    state,
+    request: async () => ({ ok: true, status: { ready: true } }),
+    render() {},
+    refresh: async () => { refreshed = true; },
+    delay: async () => {},
+    firewallPayload: () => ({}),
+    firewallCommands: () => '',
+    firewallSafetyCheck: () => ({ hasDanger: false }),
+    firewallReadyStatus: (s) => Boolean(s?.ready)
+  });
+  await actions.confirmFirewallPreflight();
+  assert.equal(refreshed, true);
+  assert.deepEqual(state.applySteps.map((step) => step.status), ['done', 'done']);
+});
+
+test('loadAppSnapshot can skip external GitHub release checks when includeReleases is false', async () => {
+  const calls = [];
+  const snapshot = await loadAppSnapshot({
+    request: async (path) => { calls.push(path); return { ok: true }; },
+    text: async (path) => { calls.push(path); return ''; },
+    logsUrl: () => '/api/logs?lines=50',
+    appChannel: 'stable',
+    includeReleases: false
+  });
+  assert.equal(calls.some((p) => p.includes('/api/core/releases') || p.includes('/api/app/releases')), false);
+  assert.equal(snapshot.releases, null);
+  assert.equal(snapshot.appRelease, null);
+});

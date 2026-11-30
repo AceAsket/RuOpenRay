@@ -39,7 +39,12 @@ func boundedDownload(address string, limit int64) ([]byte, error) {
 }
 
 func boundedDownloadWithTimeout(address string, limit int64, timeout time.Duration) ([]byte, error) {
-	resp, err := (&http.Client{Timeout: timeout}).Get(address)
+	if err := validateExternalURL(address, false); err != nil {
+		return nil, err
+	}
+	client, cleanup := newSafeExternalHTTPClient(timeout, false, nil)
+	defer cleanup()
+	resp, err := client.Get(address)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось скачать файл")
 	}
@@ -57,23 +62,73 @@ func boundedDownloadWithTimeout(address string, limit int64, timeout time.Durati
 	return body, nil
 }
 
-func verifyCoreDigest(body, digest []byte) error {
+func downloadToTempFileWithSHA(address string, limit int64, timeout time.Duration) (string, string, error) {
+	if err := validateExternalURL(address, false); err != nil {
+		return "", "", err
+	}
+	client, cleanup := newSafeExternalHTTPClient(timeout, false, nil)
+	defer cleanup()
+	resp, err := client.Get(address)
+	if err != nil {
+		return "", "", fmt.Errorf("не удалось скачать файл")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("download HTTP %d", resp.StatusCode)
+	}
+	f, err := os.CreateTemp("", "ruopenray-core-*.zip")
+	if err != nil {
+		return "", "", err
+	}
+	name := f.Name()
+	ok := false
+	defer func() {
+		_ = f.Close()
+		if !ok {
+			_ = os.Remove(name)
+		}
+	}()
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, limit+1))
+	if copyErr != nil {
+		return "", "", copyErr
+	}
+	if written > limit {
+		return "", "", fmt.Errorf("файл превышает допустимый размер")
+	}
+	if err := f.Close(); err != nil {
+		return "", "", err
+	}
+	ok = true
+	return name, hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func verifyCoreDigestHex(actualHex string, digest []byte) error {
 	match := regexp.MustCompile(`(?im)^SHA(?:2)?-256\s*=\s*([a-f0-9]{64})\s*$`).FindSubmatch(digest)
 	if len(match) != 2 {
 		return fmt.Errorf("в официальном .dgst отсутствует SHA-256")
 	}
-	sum := sha256.Sum256(body)
-	if !strings.EqualFold(hex.EncodeToString(sum[:]), string(match[1])) {
+	if !strings.EqualFold(actualHex, string(match[1])) {
 		return fmt.Errorf("SHA-256 архива Xray не совпадает")
 	}
 	return nil
 }
 
+func verifyCoreDigest(body, digest []byte) error {
+	sum := sha256.Sum256(body)
+	return verifyCoreDigestHex(hex.EncodeToString(sum[:]), digest)
+}
+
 // Stage on the destination filesystem, flush and close before any rename.
 func stageExecutable(target string, body []byte) (string, error) {
+	staged, _, _, err := stageExecutableFromReader(target, bytes.NewReader(body), int64(len(body)))
+	return staged, err
+}
+
+func stageExecutableFromReader(target string, src io.Reader, maxBytes int64) (string, int64, string, error) {
 	f, err := os.CreateTemp(filepath.Dir(target), ".xray-update-*")
 	if err != nil {
-		return "", err
+		return "", 0, "", err
 	}
 	name := f.Name()
 	ok := false
@@ -84,22 +139,41 @@ func stageExecutable(target string, body []byte) (string, error) {
 		}
 	}()
 	if err = f.Chmod(0700); err != nil {
-		return "", err
+		return "", 0, "", err
 	}
-	if _, err = f.Write(body); err != nil {
-		return "", err
+	hasher := sha256.New()
+	reader := src
+	if maxBytes > 0 {
+		reader = io.LimitReader(src, maxBytes+1)
+	}
+	written, err := io.Copy(io.MultiWriter(f, hasher), reader)
+	if err != nil {
+		return "", 0, "", err
+	}
+	if maxBytes > 0 && written > maxBytes {
+		return "", 0, "", fmt.Errorf("файл превышает допустимый размер")
 	}
 	if err = f.Sync(); err != nil {
-		return "", err
+		return "", 0, "", err
 	}
 	if err = f.Close(); err != nil {
-		return "", err
+		return "", 0, "", err
 	}
 	if err = syncDirectory(filepath.Dir(target)); err != nil {
-		return "", err
+		return "", 0, "", err
 	}
 	ok = true
-	return name, nil
+	return name, written, hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func stageExecutableCopy(src, target string) (string, string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", "", err
+	}
+	defer in.Close()
+	staged, _, sum, err := stageExecutableFromReader(target, in, 0)
+	return staged, sum, err
 }
 
 // Preparation and the mandatory rollback copy precede replacement/restart.
@@ -108,16 +182,15 @@ func replaceCoreTransaction(target, staged string, keep bool, prepare func() err
 	if err := prepare(); err != nil {
 		return "", err
 	}
-	old, err := os.ReadFile(target)
-	if err != nil {
-		return "", err
-	}
-	backup, err := stageExecutable(target, old)
+	backup, _, err := stageExecutableCopy(target, target)
 	if err != nil {
 		return "", fmt.Errorf("резервная копия: %w", err)
 	}
 	if err = os.Chmod(staged, 0755); err == nil {
 		err = os.Rename(staged, target)
+		if err == nil {
+			_ = syncDirectory(filepath.Dir(target))
+		}
 	}
 	if err != nil {
 		_ = os.Remove(backup)
@@ -128,6 +201,9 @@ func replaceCoreTransaction(target, staged string, keep bool, prepare func() err
 		copyErr := os.Chmod(backup, 0755)
 		if copyErr == nil {
 			copyErr = os.Rename(backup, target)
+			if copyErr == nil {
+				_ = syncDirectory(filepath.Dir(target))
+			}
 		}
 		if copyErr != nil {
 			return backup, fmt.Errorf("%v; восстановление бинарника не удалось: %w; копия: %s", err, copyErr, backup)
@@ -152,56 +228,61 @@ func (s *serverState) installCoreRelease(version string, keepBackup bool) map[st
 		return fail(fmt.Errorf("обновление ядра доступно только на Linux"))
 	}
 	const target = "/usr/bin/xray"
-	if err := requireInstalledCore(target, "/etc/init.d/xray"); err != nil {
+	serviceName := firstNonEmpty(strings.TrimSpace(s.cfg.ServiceName), "xray")
+	if err := requireInstalledCore(target, "/etc/init.d/"+serviceName); err != nil {
 		return fail(err)
 	}
 	status := s.xrayServiceStatus()
 	running := status["running"] == true
-	if running && (status["managed"] != true || s.cfg.ServiceName != "xray") {
+	if running && (status["managed"] != true || serviceName != "xray") {
 		return fail(fmt.Errorf("Xray запущен вне управляемого сервиса; автоматическая замена отменена"))
 	}
 	assetURL, assetName, err := findReleaseAsset(version)
 	if err != nil {
 		return fail(err)
 	}
-	body, err := boundedDownload(s.mirrorURL(assetURL), 128<<20)
+	zipPath, zipSHA, err := downloadToTempFileWithSHA(s.mirrorURL(assetURL), 128<<20, 90*time.Second)
 	if err != nil {
 		return fail(err)
 	}
+	defer os.Remove(zipPath)
 	// Fetch the checksum directly from the official release, independently of mirrors.
 	digest, err := boundedDownload(assetURL+".dgst", 16<<10)
 	if err != nil {
 		return fail(err)
 	}
-	if err = verifyCoreDigest(body, digest); err != nil {
+	if err = verifyCoreDigestHex(zipSHA, digest); err != nil {
 		return fail(err)
 	}
-	reader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return fail(err)
 	}
-	var binary []byte
-	for _, file := range reader.File {
+	var staged string
+	var stagedSize int64
+	for _, file := range zr.File {
 		if file.Name != "xray" {
 			continue
 		}
-		rc, err := file.Open()
-		if err != nil {
-			return fail(err)
+		rc, openErr := file.Open()
+		if openErr != nil {
+			_ = zr.Close()
+			return fail(openErr)
 		}
-		binary, err = io.ReadAll(io.LimitReader(rc, (256<<20)+1))
+		staged, stagedSize, _, err = stageExecutableFromReader(target, rc, 256<<20)
 		_ = rc.Close()
-		if err != nil {
-			return fail(err)
-		}
 		break
 	}
-	if len(binary) == 0 || len(binary) > 256<<20 {
-		return fail(fmt.Errorf("недопустимый бинарник в архиве Xray"))
-	}
-	staged, err := stageExecutable(target, binary)
+	_ = zr.Close()
+	_ = os.Remove(zipPath)
 	if err != nil {
 		return fail(err)
+	}
+	if staged == "" || stagedSize == 0 {
+		if staged != "" {
+			_ = os.Remove(staged)
+		}
+		return fail(fmt.Errorf("недопустимый бинарник в архиве Xray"))
 	}
 	defer os.Remove(staged)
 	config, err := os.ReadFile(s.cfg.ActiveConfig)

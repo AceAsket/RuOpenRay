@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -25,6 +23,7 @@ const defaultRoutePresetSourceURL = "https://raw.githubusercontent.com/AceAsket/
 const defaultRoutePresetSourceName = "RuOpenRay scenarios"
 
 var routePresetSourceIDPattern = regexp.MustCompile(`[^a-z0-9_-]+`)
+var routePresetIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$`)
 var routePresetColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$|^[a-zA-Z][a-zA-Z0-9_-]{0,24}$`)
 
 func (s *serverState) routePresetsPath() string {
@@ -56,7 +55,7 @@ func sanitizeRoutePresets(raw map[string]any) map[string]any {
 	totalRules := 0
 	for id, value := range raw {
 		cleanID := strings.TrimSpace(id)
-		if cleanID == "" || len(presets) >= routePresetsLimit {
+		if cleanID == "" || !routePresetIDPattern.MatchString(cleanID) || cleanID == "__proto__" || cleanID == "constructor" || cleanID == "prototype" || len(presets) >= routePresetsLimit {
 			continue
 		}
 		item, ok := value.(map[string]any)
@@ -598,10 +597,13 @@ func (s *serverState) writeRoutePresetSources(sources []map[string]any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(s.routePresetSourcesPath(), body, 0o600); err != nil {
+	if err := writeFileAtomic(s.routePresetSourcesPath(), body, 0o600); err != nil {
 		return err
 	}
-	s.installRoutePresetSourcesCron(sources)
+	cron := s.installRoutePresetSourcesCron(sources)
+	if cron["ok"] != true {
+		return fmt.Errorf("%s", firstNonEmpty(fmt.Sprint(cron["stderr"]), "не удалось обновить cron"))
+	}
 	return nil
 }
 
@@ -611,7 +613,10 @@ func (s *serverState) installRoutePresetSourcesCron(sources []map[string]any) ma
 	}
 	const marker = "# RuOpenRay route preset sources update"
 	rootCrontab := "/etc/crontabs/root"
-	body, _ := os.ReadFile(rootCrontab)
+	body, err := os.ReadFile(rootCrontab)
+	if err != nil && !os.IsNotExist(err) {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
 	var lines []string
 	for _, line := range strings.Split(string(body), "\n") {
 		if strings.Contains(line, marker) || strings.TrimSpace(line) == "" {
@@ -638,11 +643,14 @@ func (s *serverState) installRoutePresetSourcesCron(sources []map[string]any) ma
 	if strings.TrimSpace(content) != "" {
 		content += "\n"
 	}
-	if err := os.WriteFile(rootCrontab, []byte(content), 0o600); err != nil {
+	if err := writeFileAtomic(rootCrontab, []byte(content), 0o600); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
-	if err := exec.Command("/etc/init.d/cron", "restart").Run(); err != nil {
-		return map[string]any{"ok": true, "stdout": "cron updated, but restart failed: " + err.Error()}
+	if fileExists("/etc/init.d/cron") {
+		restart := runTimeout(10*time.Second, "/etc/init.d/cron", "restart")
+		if restart["ok"] != true {
+			return map[string]any{"ok": false, "stderr": "cron updated, but restart failed: " + fmt.Sprint(restart["stderr"])}
+		}
 	}
 	return map[string]any{"ok": true, "stdout": "route preset source schedule updated"}
 }
@@ -652,8 +660,13 @@ func (s *serverState) fetchRoutePresetCatalog(rawURL string) (map[string]any, st
 	if normalized == "" {
 		return nil, "", "", nil, fmt.Errorf("URL источника пустой")
 	}
-	client := http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Get(normalized)
+	downloadURL := s.mirrorURL(normalized)
+	if err := validateExternalURL(downloadURL, false); err != nil {
+		return nil, "", "", nil, err
+	}
+	client, cleanup := newSafeExternalHTTPClient(20*time.Second, false, nil)
+	defer cleanup()
+	resp, err := client.Get(downloadURL)
 	if err != nil {
 		return nil, "", "", nil, err
 	}

@@ -73,6 +73,7 @@ import { createInitialState } from './state.js';
 import { createXrayDraftActions } from './xray-draft-actions.js';
 import { createXrayConfigModel } from './xray-config-model.js';
 import {
+  cleanupSensitiveBrowserStorage,
   clearAuthToken,
   domainMonitorFilterStorageKey,
   installPasswordStorageKey,
@@ -81,6 +82,8 @@ import {
   shellQuote,
   xrayStatsResetAtStorageKey
 } from './storage.js';
+
+cleanupSensitiveBrowserStorage();
 
 const app = document.querySelector('#app');
 const state = createInitialState();
@@ -98,7 +101,20 @@ function setUiTheme(theme) {
 applyUiTheme();
 
 function clearAuth() {
+  cancelServerDraftSave();
   state.token = '';
+  state.password = '';
+  state.settingsCurrentPassword = '';
+  state.settingsNewPassword = '';
+  state.settingsConfirmPassword = '';
+  state.config = null;
+  state.jsonDraft = '';
+  state.appliedConfigText = '';
+  state.amneziaConfigText = '';
+  state.serverModeDraft = null;
+  state.serverModeAWGClientKeys = {};
+  state.logs = '';
+  state.profiles = [];
   state.setupSnapshot = null;
   state.setupSnapshotRevision = '';
   state.setupSnapshotLoaded = false;
@@ -108,6 +124,8 @@ function clearAuth() {
   state.serverCheckHistoryEdited = false;
   clearAuthToken({ preserveRemember: true });
   state.message = 'Сессия устарела. Войдите заново.';
+  configureLogTimer?.();
+  configureStatusTimer?.();
   render();
 }
 
@@ -134,6 +152,9 @@ async function persistServerMeta(items = state.serverMeta) {
     method: 'POST',
     body: JSON.stringify({ items: items || {} })
   });
+  if (result?.ok === false) {
+    throw new Error(result.error || 'Не удалось сохранить метаданные серверов');
+  }
   if (result?.items && typeof result.items === 'object') state.serverMeta = result.items;
   return result;
 }
@@ -161,25 +182,31 @@ function scheduleServerDraftSave(config) {
         body: JSON.stringify({ config, expectedRevision: state.serverDraftRevision || '' })
       });
       if (result.ok !== true) throw new Error(result.error || 'Черновик не сохранён');
-      state.serverDraftRevision = result.revision || '';
       if (seq !== serverDraftSaveSeq) return;
+      state.serverDraftRevision = result.revision || '';
       state.serverDraftExists = Boolean(result.exists);
       state.serverDraftSavedAt = result.updatedAt || '';
       state.serverDraftError = result.error || '';
     } catch (error) {
-      if (/409|другой вкладке|Черновик изменился/.test(error.message || '')) state.serverDraftConflict = true;
-      if (seq === serverDraftSaveSeq) state.serverDraftError = error.message || 'Не удалось сохранить черновик на роутере';
+      if (error?.status === 409 || error?.payload?.conflict === true || /409|другой вкладке|Черновик изменился/.test(error.message || '')) {
+        state.serverDraftConflict = true;
+      }
+      if (seq === serverDraftSaveSeq) {
+        state.serverDraftError = error.message || 'Не удалось сохранить черновик на роутере';
+        render();
+      }
     } finally {
       if (seq === serverDraftSaveSeq) state.serverDraftSaving = false;
     }
   }); }, 650);
 }
 
-function cancelServerDraftSave() {
+async function cancelServerDraftSave() {
   clearTimeout(serverDraftSaveTimer);
   serverDraftSaveTimer = null;
   serverDraftSaveSeq += 1;
   state.serverDraftSaving = false;
+  await serverDraftSaveQueue.catch(() => {});
 }
 
 let routeNamesSaveQueue = Promise.resolve();
@@ -273,11 +300,15 @@ function cloneOutboundWithTag(outbound, tag) {
   return next;
 }
 
+let disabledRoutesSaveQueue = Promise.resolve();
 function saveDisabledRouteRules() {
   if (!state.token) return;
-  request('/api/routing/disabled', {
+  const body = JSON.stringify({ rules: state.disabledRouteRules });
+  disabledRoutesSaveQueue = disabledRoutesSaveQueue.then(() => request('/api/routing/disabled', {
     method: 'POST',
-    body: JSON.stringify({ rules: state.disabledRouteRules })
+    body
+  })).then((result) => {
+    if (result?.ok === false) throw new Error(result.error || 'Не удалось сохранить отключенные правила на роутере');
   }).catch((error) => {
     state.message = error.message || 'Не удалось сохранить отключенные правила на роутере';
     render();
@@ -645,6 +676,7 @@ const firewallActions = createFirewallActions({
   state,
   request,
   render,
+  refresh: (...args) => runtimeController.refresh(...args),
   delay,
   firewallPayload,
   firewallCommands,
@@ -844,7 +876,8 @@ const setupActions = createSetupActions({
   setupFallbackModeFromConfig,
   prepareSetupDraft,
   applyFirewallWithRetry,
-  firewallReadyStatus
+  firewallReadyStatus,
+  cancelServerDraftSave
 });
 const {
   openInstallWizard,
@@ -864,7 +897,8 @@ const settingsActions = createSettingsActions({
   configureLogTimer,
   configureStatusTimer,
   syncLoggingSettings,
-  syncServiceSettings
+  syncServiceSettings,
+  cancelServerDraftSave
 });
 const {
   login,
@@ -1063,7 +1097,7 @@ async function applyConfigAndFirewall() {
 
 async function discardPendingChanges() {
   if (state.configApplying || state.firewallSaving || state.busyAction === 'apply') return;
-  cancelServerDraftSave();
+  await cancelServerDraftSave();
   state.serverDraftSaving = false;
   state.serverDraftError = '';
   await request('/api/config/draft', { method: 'DELETE', body: JSON.stringify({ expectedRevision: state.serverDraftRevision || '' }) });
@@ -1078,8 +1112,7 @@ async function discardPendingChanges() {
 
 async function reloadServerDraft() {
   if (!confirm('Загрузить актуальный черновик с роутера? Локальные несохранённые изменения будут заменены.')) return;
-  cancelServerDraftSave();
-  await serverDraftSaveQueue.catch(() => {});
+  await cancelServerDraftSave();
   const draft = await request('/api/config/draft');
   const activeConfig = draft.activeConfig || await request('/api/config');
   syncConfig(draft.exists ? draft.config : activeConfig, { activeConfig, fromServer: true, forceDraft: true, serverDraft: draft });
@@ -1137,6 +1170,7 @@ serverActions = createServerActions({
   proxyRuleStrategyStats,
   setActiveProxyDraft,
   setActiveServerTag,
+  saveDisabledRouteRules,
   applyConfig
 });
 const {
@@ -2702,7 +2736,7 @@ function bind() {
       exportSubscriptionSelected: (button) => {
         const tag = button.dataset.subscriptionExport || '';
         const indexes = [...document.querySelectorAll(`[data-subscription-candidate-pick="${CSS.escape(tag)}"]:checked`)].map((item) => Number(item.value));
-        exportSubscriptionCandidates(tag, indexes);
+        return exportSubscriptionCandidates(tag, indexes);
       },
       exportSubscriptionAll: (button) => exportSubscriptionCandidates(button.dataset.subscriptionExport || '', [], { all: true }),
       deleteSubscription: (button) => deleteSubscriptionPool(button.dataset.subscriptionDelete || ''),
@@ -2890,18 +2924,21 @@ function bind() {
       if (input.checked && id) selected.add(id);
       if (!input.checked) selected.delete(id);
       state.amneziaSelectedProfileIds = [...selected];
+      state.amneziaPoolEdited = true;
       render();
     });
   });
   document.querySelectorAll('[data-amnezia-strategy]').forEach((select) => {
     select.addEventListener('change', () => {
       state.amneziaPoolStrategy = select.value || 'single';
+      state.amneziaPoolEdited = true;
       render();
     });
   });
   document.querySelectorAll('[data-amnezia-mode]').forEach((select) => {
     select.addEventListener('change', () => {
       state.amneziaIntegrationMode = select.value || 'standby';
+      state.amneziaPoolEdited = true;
       render();
     });
   });
@@ -2928,9 +2965,22 @@ function bind() {
 
 }
 
+const nonEditingControlSelector = '[type="search"], #geoCatalogSearch, #routeSearch, #routePresetSearch, #leaseSearch, #domainMonitorQuery, #domainMonitorFilter, #domainMonitorSort, #domainMonitorMode, #domainMonitorDeviceFilter, #logKind, #logLevel, #logQuery, #logLines, #logSort, #logIntervalSec, #logLive, #logFollow, #firewallMapQuery, #firewallMapFamily, #firewallMapScenario, #firewallMapHook, #firewallMapRuleLimit, [data-subscription-candidate-search]';
 for (const eventName of ['input', 'change']) {
   app.addEventListener(eventName, (event) => {
-    if (state.token && event.target?.matches?.('input, select, textarea')) state.interfaceFormEdited = true;
+    const target = event.target;
+    if (state.token && target?.matches?.('input, select, textarea') && !target.matches(nonEditingControlSelector)) {
+      state.interfaceFormEdited = true;
+    }
+  });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeunload', (event) => {
+    if (!state.token || state.appReloadRequired) return;
+    if (!configHasUnappliedChanges() && !firewallHasUnappliedChanges()) return;
+    event.preventDefault();
+    event.returnValue = '';
   });
 }
 

@@ -12,14 +12,20 @@
   [switch]$SkipTransparent,
   [switch]$SkipFirewallModes,
   [switch]$SkipDns,
-  [switch]$KeepTemp
+  [switch]$KeepTemp,
+  [switch]$InsecureSsh
 )
 
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $tempDir = Join-Path $repoRoot '.tmp-xray-tests'
-$sshBaseArgs = @('-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-o', 'LogLevel=ERROR', "root@$Router")
+$sshHostKeyArgs = if ($InsecureSsh) {
+  @('-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL')
+} else {
+  @('-o', 'StrictHostKeyChecking=accept-new')
+}
+$sshBaseArgs = $sshHostKeyArgs + @('-o', 'LogLevel=ERROR', "root@$Router")
 $apiBase = "http://${Router}:${PanelPort}/api"
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $results = New-Object System.Collections.Generic.List[object]
@@ -49,7 +55,8 @@ function Invoke-Router {
 
 function Copy-ToRouter {
   param([string]$Path)
-  & scp.exe -O -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR $Path "root@${Router}:/tmp/"
+  $scpArgs = @('-O') + $sshHostKeyArgs + @('-o', 'LogLevel=ERROR', $Path, "root@${Router}:/tmp/")
+  & scp.exe @scpArgs
 }
 
 function Write-TestConfig {
@@ -94,7 +101,7 @@ function Start-RemoteXray {
   param([string]$Name)
   Invoke-Router "kill `$(cat /tmp/ruopenray-$Name.pid 2>/dev/null) 2>/dev/null || true; rm -f /tmp/ruopenray-$Name.out /tmp/ruopenray-$Name-access.log /tmp/ruopenray-$Name-error.log /tmp/ruopenray-$Name.pid" | Out-Null
   $remote = "sh -c 'echo `$`$ >/tmp/ruopenray-$Name.pid; export XRAY_LOCATION_ASSET=/usr/share/xray; export V2RAY_LOCATION_ASSET=/usr/share/xray; exec xray run -config /tmp/ruopenray-test-$Name.json >/tmp/ruopenray-$Name.out 2>&1'"
-  $args = @('-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=NUL', '-o', 'LogLevel=ERROR', "root@$Router", $remote)
+  $args = $sshHostKeyArgs + @('-o', 'LogLevel=ERROR', "root@$Router", $remote)
   $process = Start-Process -FilePath 'ssh.exe' -ArgumentList $args -WindowStyle Hidden -PassThru
   Start-Sleep -Seconds 2
   return $process
@@ -116,8 +123,9 @@ function Invoke-CurlHead {
   )
   function ConvertTo-ProcessArgument {
     param([string]$Value)
+    if ($Value -eq '') { return '""' }
     if ($Value -notmatch '[\s"]') { return $Value }
-    '"' + ($Value -replace '\\', '\\' -replace '"', '\"') + '"'
+    '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
   }
   $connectTimeout = [Math]::Min(12, [Math]::Max(3, $TimeoutSeconds - 3))
   $allArgs = @('-sS') + $CurlArgs + @('--connect-timeout', "$connectTimeout", '--max-time', "$TimeoutSeconds", '-w', "HTTP_CODE=%{http_code}`n")
@@ -128,12 +136,14 @@ function Invoke-CurlHead {
   $psi.RedirectStandardError = $true
   $psi.UseShellExecute = $false
   $process = [System.Diagnostics.Process]::Start($psi)
+  $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+  $stderrTask = $process.StandardError.ReadToEndAsync()
   if (-not $process.WaitForExit(($TimeoutSeconds + 3) * 1000)) {
-    try { $process.Kill($true) } catch {}
+    try { $process.Kill() } catch {}
     return [pscustomobject]@{ exit = 124; http = '000'; status = ''; output = 'curl timed out' }
   }
-  $stdout = $process.StandardOutput.ReadToEnd()
-  $stderr = $process.StandardError.ReadToEnd()
+  $stdout = $stdoutTask.GetAwaiter().GetResult()
+  $stderr = $stderrTask.GetAwaiter().GetResult()
   $output = (($stdout + "`n" + $stderr) -split "`r?`n") | Where-Object { $_ -ne '' }
   $exit = $process.ExitCode
   $http = (($output | Select-String -Pattern 'HTTP_CODE=' | Select-Object -Last 1).Line -replace 'HTTP_CODE=', '')
@@ -178,10 +188,26 @@ function Get-RawOutboundStats {
   (Invoke-Router "xray api statsquery --server=127.0.0.1:10085 -timeout 3 -pattern outbound || true") -join "`n"
 }
 
-function Get-RawStatsForTag {
-  param([string]$Tag)
-  $safeTag = $Tag.Replace("'", "'\''")
-  (Invoke-Router "xray api statsquery --server=127.0.0.1:10085 -timeout 3 -pattern outbound | grep -A2 '$safeTag' || true") -join "`n"
+function Get-OutboundStatValues {
+  param([string]$Tag = '')
+  $raw = Get-RawOutboundStats
+  if (-not $raw) { return @() }
+  $values = @()
+  try {
+    $parsed = $raw | ConvertFrom-Json
+    foreach ($entry in @($parsed.stat)) {
+      if ($Tag -and $entry.name -notlike "outbound>>>$Tag>>>*") { continue }
+      if ($null -ne $entry.value) { $values += [int64]$entry.value }
+    }
+    return $values
+  } catch {
+    if ($Tag) {
+      $escaped = [regex]::Escape($Tag)
+      $pattern = '"name":\s*"outbound>>>' + $escaped + '>>>[^"]*"[^}]*?"value":\s*"?(\d+)"?'
+      return @([regex]::Matches($raw, $pattern) | ForEach-Object { [int64]$_.Groups[1].Value })
+    }
+    return @([regex]::Matches($raw, '"value":\s*"?(\d+)"?') | ForEach-Object { [int64]$_.Groups[1].Value })
+  }
 }
 
 function Test-SocksOutbound {
@@ -232,8 +258,7 @@ function Test-TransparentToTag {
   $http = Invoke-CurlHead -CurlArgs @('-4', '--interface', $LanClientIp, '-I', $HttpUrl)
   $https = Invoke-CurlHead -CurlArgs @('-4', '--interface', $LanClientIp, '-I', $HttpsUrl)
   Start-Sleep -Seconds 1
-  $raw = Get-RawStatsForTag $Tag
-  $values = [regex]::Matches($raw, '"value":\s*(\d+)') | ForEach-Object { [int64]$_.Groups[1].Value }
+  $values = @(Get-OutboundStatValues -Tag $Tag)
   $grew = ($values | Where-Object { $_ -gt 0 } | Measure-Object).Count -gt 0
   $ok = $http.exit -eq 0 -and $http.http -match '^(200|204)$' -and $https.exit -eq 0 -and $https.http -match '^(200|204)$' -and $grew
   Add-Result -Name "transparent:$Tag" -Mode 'tproxy' -Ok $ok -Detail "http=$($http.http), https=$($https.http), stats=$($values -join ',')"
@@ -299,8 +324,7 @@ function Test-FirewallMode {
   $http = Invoke-CurlHead -CurlArgs @('-4', '--interface', $LanClientIp, '-I', $HttpUrl)
   $https = Invoke-CurlHead -CurlArgs @('-4', '--interface', $LanClientIp, '-I', $HttpsUrl)
   Start-Sleep -Seconds 1
-  $raw = Get-RawOutboundStats
-  $values = [regex]::Matches($raw, '"value":\s*(\d+)') | ForEach-Object { [int64]$_.Groups[1].Value }
+  $values = @(Get-OutboundStatValues)
   $grew = ($values | Where-Object { $_ -gt 0 } | Measure-Object).Count -gt 0
   $ok = $http.exit -eq 0 -and $http.http -match '^(200|204)$' -and $https.exit -eq 0 -and $https.http -match '^(200|204)$' -and $grew
   Add-Result -Name $Name -Mode 'firewall-mode' -Ok $ok -Detail "router=$RouterMode, bypass=$BypassMode, http=$($http.http), https=$($https.http), stats=$($values -join ',')"
@@ -344,8 +368,8 @@ function Test-CurrentRouterState {
   Add-Result -Name 'lan-dns' -Mode 'dns' -Ok $lanDnsOk -Detail "mode=$($lanDns.mode), servers=$(@($lanDns.servers) -join ',')"
 
   $before = Invoke-Api -Path '/firewall/status'
-  if ($before.routerMode -eq 'tproxy' -and $before.bypassMode -eq 'redirect') {
-    Add-Result -Name 'transparent-counter' -Mode 'traffic-skip' -Ok $true -Detail 'skipped: REDIRECT intercepts only proxy nftset addresses, arbitrary URL may bypass by design'
+  if ($before.bypassMode -eq 'redirect') {
+    Add-Result -Name 'transparent-counter' -Mode 'traffic-skip' -Ok $true -Detail 'skipped: bypassMode=redirect intercepts only proxy nftset addresses, arbitrary URL may bypass by design'
   } else {
     $curl = Invoke-CurlHead -CurlArgs @('-4', '--interface', $LanClientIp, '-I', $HttpsUrl) -TimeoutSeconds $CurlTimeoutSeconds
     Start-Sleep -Seconds 1
@@ -364,10 +388,13 @@ function Test-CurrentRouterState {
   Add-Result -Name 'xray-stats-api' -Mode 'traffic' -Ok $statsOk -Detail "outbounds=$(@($stats.outbounds).Count), proxy=$($proxy.downlink)↓/$($proxy.uplink)↑, direct=$($direct.downlink)↓/$($direct.uplink)↑"
 }
 
+$originalFirewall = $null
+$firewallModified = $false
 try {
   $login = Invoke-RestMethod -Method Post -Uri "$apiBase/login" -ContentType 'application/json' -Body (@{ password = $PanelPassword } | ConvertTo-Json)
   $script:Headers = @{ Authorization = "Bearer $($login.token)" }
   $config = Invoke-Api -Path '/config'
+  $originalFirewall = Invoke-Api -Path '/firewall/status'
   $proxyOutbounds = @($config.outbounds | Where-Object { @('freedom', 'blackhole', 'dns') -notcontains $_.protocol })
   if (-not $proxyOutbounds.Count) {
     throw 'No proxy outbounds in the current router config.'
@@ -401,10 +428,10 @@ try {
     }
 
     if (-not $SkipFirewallModes) {
+      $firewallModified = $true
       Test-FirewallMode -Name 'firewall:tproxy-off' -RouterMode 'tproxy' -BypassMode 'off'
       Test-FirewallMode -Name 'firewall:tproxy-bypass' -RouterMode 'tproxy' -BypassMode 'bypass'
       Test-FirewallMode -Name 'firewall:redirect-off' -RouterMode 'redirect' -BypassMode 'off'
-      Apply-FirewallMode -RouterMode 'tproxy' -BypassMode 'off' | Out-Null
     }
 
     if (-not $SkipDns) {
@@ -417,10 +444,37 @@ try {
   } catch {
     Write-Warning "Could not restore original config: $_"
   }
+  if ($firewallModified -and $originalFirewall) {
+    try {
+      if ($originalFirewall.active -or $originalFirewall.persistent) {
+        $restorePayload = @{
+          routerMode = $(if ($originalFirewall.routerMode) { $originalFirewall.routerMode } else { 'tproxy' })
+          bypassMode = $(if ($originalFirewall.bypassMode) { $originalFirewall.bypassMode } else { 'off' })
+          deviceMode = $(if ($originalFirewall.deviceMode) { $originalFirewall.deviceMode } else { 'all' })
+          devices = @($originalFirewall.devices)
+          portMode = $(if ($originalFirewall.portMode) { $originalFirewall.portMode } else { 'custom' })
+          ports = @($originalFirewall.ports)
+          blockQuic = [bool]$originalFirewall.blockQuic
+          dnsIntercept = [bool]$originalFirewall.dnsIntercept
+          transparentPort = $(if ($originalFirewall.transparentPort) { [int]$originalFirewall.transparentPort } else { 52345 })
+          lanInterface = $(if ($originalFirewall.lanInterface) { $originalFirewall.lanInterface } else { 'br-lan' })
+          compatConfirmed = $true
+        }
+        Invoke-Api -Path '/firewall/apply' -Method 'POST' -Body $restorePayload | Out-Null
+      } else {
+        Invoke-Api -Path '/firewall/disable' -Method 'POST' | Out-Null
+      }
+    } catch {
+      Write-Warning "Could not restore original firewall state: $_"
+    }
+  }
   if (-not $KeepTemp) {
     try {
       Invoke-Router "rm -f /tmp/ruopenray-test-*.json /tmp/ruopenray-*-access.log /tmp/ruopenray-*-error.log /tmp/ruopenray-*.out /tmp/ruopenray-*.pid" | Out-Null
     } catch {}
+    if (Test-Path -LiteralPath $tempDir) {
+      Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 

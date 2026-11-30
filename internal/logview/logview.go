@@ -38,12 +38,17 @@ func TailFile(path string, maxLines int) (string, error) {
 		maxLines = 320
 	}
 	const chunkSize int64 = 32 * 1024
+	const maxTailBytes int64 = 2 * 1024 * 1024
 	chunks := [][]byte{}
 	newlines := 0
-	for offset := size; offset > 0 && newlines <= maxLines; {
+	var totalRead int64
+	for offset := size; offset > 0 && newlines <= maxLines && totalRead < maxTailBytes; {
 		readSize := chunkSize
 		if offset < readSize {
 			readSize = offset
+		}
+		if maxTailBytes-totalRead < readSize {
+			readSize = maxTailBytes - totalRead
 		}
 		offset -= readSize
 		buf := make([]byte, readSize)
@@ -52,6 +57,7 @@ func TailFile(path string, maxLines int) (string, error) {
 			return "", err
 		}
 		buf = buf[:n]
+		totalRead += int64(n)
 		for _, b := range buf {
 			if b == '\n' {
 				newlines++

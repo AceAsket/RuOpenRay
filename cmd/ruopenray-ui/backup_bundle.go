@@ -440,6 +440,7 @@ func (s *serverState) fullBackupAction(payload map[string]any, restore bool) map
 	if err := applyBackupContent(content); err != nil {
 		return map[string]any{"ok": false, "error": err.Error(), "rollbackBackup": rollback}
 	}
+	s.reloadAuthStateAfterRestore()
 	result["restored"], result["rollbackBackup"] = true, rollback
 	result["message"] = "Файлы восстановлены. Запустите AdGuard Home и Xray; для применения UCI перезагрузите роутер в окно обслуживания."
 	return result

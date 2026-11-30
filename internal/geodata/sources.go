@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+var safeDatFileNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.dat$`)
+
 func CleanSourceID(value string) string {
 	clean := strings.ToLower(strings.TrimSpace(value))
 	clean = regexp.MustCompile(`[^a-z0-9_-]+`).ReplaceAllString(clean, "-")
@@ -22,36 +24,62 @@ func CleanSourceID(value string) string {
 }
 
 func CleanTarget(value string) string {
-	name := strings.ReplaceAll(strings.TrimSpace(value), "\\", "/")
+	raw := strings.TrimSpace(value)
+	if raw == "" || raw == "<nil>" {
+		return ""
+	}
+	name := strings.ReplaceAll(raw, "\\", "/")
 	name = filepath.Base(name)
-	if name == "." || name == "/" || name == "" {
+	if name == "." || name == "/" || name == "" || name == "<nil>" {
 		return ""
 	}
 	if !strings.HasSuffix(strings.ToLower(name), ".dat") {
 		name += ".dat"
 	}
-	return name
-}
-
-func CleanFileName(value string) string {
-	name := strings.ReplaceAll(strings.TrimSpace(value), "\\", "/")
-	name = filepath.Base(name)
-	if name == "." || name == "/" || name == "" || !strings.HasSuffix(strings.ToLower(name), ".dat") {
+	if !safeDatFileNamePattern.MatchString(name) || strings.Contains(name, "..") {
 		return ""
 	}
 	return name
 }
 
+func CleanFileName(value string) string {
+	raw := strings.TrimSpace(value)
+	if raw == "" || raw == "<nil>" {
+		return ""
+	}
+	name := strings.ReplaceAll(raw, "\\", "/")
+	name = filepath.Base(name)
+	if name == "." || name == "/" || name == "" || !strings.HasSuffix(strings.ToLower(name), ".dat") {
+		return ""
+	}
+	if !safeDatFileNamePattern.MatchString(name) || strings.Contains(name, "..") {
+		return ""
+	}
+	return name
+}
+
+func cleanField(raw map[string]any, key string) string {
+	value, ok := raw[key]
+	if !ok || value == nil {
+		return ""
+	}
+	clean := strings.TrimSpace(fmt.Sprint(value))
+	if clean == "<nil>" {
+		return ""
+	}
+	return clean
+}
+
 func NormalizeSource(raw map[string]any, index int) map[string]any {
-	name := strings.TrimSpace(fmt.Sprint(raw["name"]))
-	if name == "" || name == "<nil>" {
+	name := cleanField(raw, "name")
+	if name == "" {
 		name = fmt.Sprintf("Custom source %d", index+1)
 	}
-	kind := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw["kind"])))
+	kind := strings.ToLower(cleanField(raw, "kind"))
 	if kind != "extra" && kind != "separate" {
 		kind = "base"
 	}
-	id := CleanSourceID(firstNonEmpty(fmt.Sprint(raw["id"]), name))
+	id := CleanSourceID(firstNonEmpty(cleanField(raw, "id"), name))
 	source := map[string]any{
 		"id":             id,
 		"name":           name,
@@ -60,16 +88,16 @@ func NormalizeSource(raw map[string]any, index int) map[string]any {
 		"estimatedBytes": 24 * 1024 * 1024,
 	}
 	if kind == "extra" {
-		source["target"] = CleanTarget(fmt.Sprint(raw["target"]))
-		source["url"] = strings.TrimSpace(fmt.Sprint(raw["url"]))
+		source["target"] = CleanTarget(cleanField(raw, "target"))
+		source["url"] = cleanField(raw, "url")
 		source["estimatedBytes"] = 512 * 1024
 		return source
 	}
 	if kind == "separate" {
-		source["target"] = CleanTarget(fmt.Sprint(raw["target"]))
+		source["target"] = CleanTarget(cleanField(raw, "target"))
 	}
-	source["geoipUrl"] = strings.TrimSpace(fmt.Sprint(raw["geoipUrl"]))
-	source["geositeUrl"] = strings.TrimSpace(fmt.Sprint(raw["geositeUrl"]))
+	source["geoipUrl"] = cleanField(raw, "geoipUrl")
+	source["geositeUrl"] = cleanField(raw, "geositeUrl")
 	return source
 }
 

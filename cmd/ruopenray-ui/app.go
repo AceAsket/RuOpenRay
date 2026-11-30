@@ -1,17 +1,29 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	rsystem "github.com/AceAsket/RuOpenRay/internal/system"
 )
+
+func cliCommandIsReadOnly(arg string) bool {
+	switch strings.ToLower(strings.TrimSpace(arg)) {
+	case "help", "-h", "--help", "version", "-v", "--version", "status", "diagnostics", "diag":
+		return true
+	}
+	return false
+}
 
 func main() {
 	// The independent updater must not depend on a working config or API lock.
@@ -34,7 +46,7 @@ func main() {
 		}
 		unlock()
 	}
-	if len(os.Args) > 1 && os.Args[1] != "serve" {
+	if len(os.Args) > 1 && os.Args[1] != "serve" && !cliCommandIsReadOnly(os.Args[1]) {
 		unlock, err := state.beginMutation()
 		if err != nil {
 			log.Fatal(err)
@@ -114,5 +126,17 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}
-	log.Fatal(server.ListenAndServe())
+	stopCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	go func() {
+		<-stopCtx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Printf("Ошибка плавной остановки HTTP-сервера: %v", err)
+		}
+	}()
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
 }

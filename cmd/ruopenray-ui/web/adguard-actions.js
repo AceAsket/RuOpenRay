@@ -33,7 +33,7 @@ export function createAdguardActions({ state, request, render, syncLanDnsStatus,
       state.adguardFilterError = error.message;
       throw error;
     } finally {
-      await adguardRefresh();
+      await adguardRefresh().catch(() => { render(); });
     }
   }
   return {

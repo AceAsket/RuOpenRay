@@ -61,7 +61,7 @@ curl -fL -o /tmp/ruopenray-install.sh \
 sh /tmp/ruopenray-install.sh
 ```
 
-При первой установке без `RUOPENRAY_PASSWORD` установщик сгенерирует пароль и покажет его в конце. При повторном запуске сохраняется существующий пароль. Чтобы сразу задать свой:
+При первой установке без `RUOPENRAY_PASSWORD` установщик сгенерирует пароль и покажет его один раз в конце. При повторном запуске сохраняется существующий пароль из UCI (повторно в вывод он не печатается). Чтобы сразу задать свой:
 
 ```sh
 wget -O /tmp/ruopenray-install.sh \
@@ -145,8 +145,8 @@ RUOPENRAY_INSTALL_XRAY=1 sh /tmp/ruopenray-install.sh
 | MIPS, softfloat | [Linux mips](https://github.com/AceAsket/RuOpenRay/releases/download/v0.6.2/ruopenray-ui-linux-mips-softfloat) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.6.2/ruopenray-ui-linux-mips-softfloat.sha256) |
 | MIPS little-endian, softfloat | [Linux mipsle](https://github.com/AceAsket/RuOpenRay/releases/download/v0.6.2/ruopenray-ui-linux-mipsle-softfloat) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.6.2/ruopenray-ui-linux-mipsle-softfloat.sha256) |
 
-**APK для OpenWrt 25.12.4 x86/64** доступен в списке файлов релиза.
-Сборка пакета описана в [разделе SDK](#пакет-openwrt-sdk).
+**APK для OpenWrt 25.12.4 x86/64** собирается отдельным workflow `OpenWrt SDK` и скриптом `scripts/build-openwrt-sdk.sh`.
+Подробности описаны в [разделе SDK](#пакет-openwrt-sdk).
 
 ## Возможности
 
@@ -575,15 +575,13 @@ POST /api/login
 
 ## Локальный запуск
 
-Node-стенд с моками API для разработки интерфейса (Node.js 18+):
+Для полной локальной разработки с настоящим HTTP API и встроенным фронтендом используйте Go-сервис:
 
 ```sh
-npm run dev
+go run ./cmd/ruopenray-ui
 ```
 
-Пароль демо-стенда по умолчанию — `admin`; его можно задать через `RUOPENRAY_PASSWORD`.
-
-Go-сервис:
+Или соберите и запустите бинарник:
 
 ```sh
 go build -o ruopenray-ui ./cmd/ruopenray-ui
@@ -593,6 +591,12 @@ go build -o ruopenray-ui ./cmd/ruopenray-ui
 При первом запуске Go-сервиса без заданного пароля он генерируется и сохраняется
 в `<data_dir>/initial-password` с правами `0600`. Для стандартного локального запуска
 это `data/initial-password`. Можно заранее задать `RUOPENRAY_PASSWORD`.
+
+Для быстрой правки верстки интерфейса без Go-тулчейна доступен упрощённый Node-стенд с частичными моками API (Node.js 18+, пароль по умолчанию `admin` или `RUOPENRAY_PASSWORD`):
+
+```sh
+npm run dev
+```
 
 Локальный адрес:
 

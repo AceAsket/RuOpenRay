@@ -195,8 +195,10 @@ func (s *serverState) validateAdGuardTransportCandidate(candidate map[string]any
 	if cfg.URL == "" {
 		return nil
 	}
-	if relay := readAdGuardRelay(); relay != nil && adGuardRelaySocksEndpoint(relay) != adGuardSocksEndpoint(candidate) {
-		return errors.New("Для DNS AdGuard через VPN сохраните локальный SOCKS-вход " + adGuardRelaySocksEndpoint(relay) + " без авторизации; конфигурация VPN не изменена")
+	if relay := readAdGuardRelay(); relay != nil {
+		if endpoint := adGuardRelaySocksEndpoint(relay); endpoint != "" && endpoint != adGuardSocksEndpoint(candidate) {
+			return errors.New("Для DNS AdGuard через VPN сохраните локальный SOCKS-вход " + endpoint + " без авторизации; конфигурация VPN не изменена")
+		}
 	}
 	return nil
 }

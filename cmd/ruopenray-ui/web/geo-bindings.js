@@ -47,20 +47,28 @@ export function bindGeoControls({
       render();
     });
   });
+  const runAsync = (fn) => {
+    Promise.resolve()
+      .then(fn)
+      .catch((error) => {
+        state.message = error?.message || String(error);
+        render();
+      });
+  };
   document.querySelectorAll('[data-geo-source-toggle]').forEach((button) => {
     button.addEventListener('click', () => {
       const source = state.geoCustomSources.find((item) => item.id === button.dataset.geoSourceToggle);
-      if (source) toggleGeoSourceEnabled(source.id, source.enabled === false);
+      if (source) runAsync(() => toggleGeoSourceEnabled(source.id, source.enabled === false));
     });
   });
   document.querySelectorAll('[data-geo-preset-edit]').forEach((button) => {
     button.addEventListener('click', () => editGeoPreset(button.dataset.geoPresetEdit));
   });
   document.querySelectorAll('[data-geo-preset-reset]').forEach((button) => {
-    button.addEventListener('click', () => resetGeoPresetOverride(button.dataset.geoPresetReset));
+    button.addEventListener('click', () => runAsync(() => resetGeoPresetOverride(button.dataset.geoPresetReset)));
   });
   document.querySelectorAll('[data-geo-source-delete]').forEach((button) => {
-    button.addEventListener('click', () => removeGeoSource(button.dataset.geoSourceDelete));
+    button.addEventListener('click', () => runAsync(() => removeGeoSource(button.dataset.geoSourceDelete)));
   });
   document.querySelectorAll('[data-geo-source-edit]').forEach((button) => {
     button.addEventListener('click', () => editGeoSource(button.dataset.geoSourceEdit));
@@ -69,16 +77,16 @@ export function bindGeoControls({
     button.addEventListener('click', () => cancelGeoSourceEdit());
   });
   document.querySelectorAll('[data-geo-delete]').forEach((button) => {
-    button.addEventListener('click', () => deleteGeoFile(button.dataset.geoDelete));
+    button.addEventListener('click', () => runAsync(() => deleteGeoFile(button.dataset.geoDelete)));
   });
   document.querySelectorAll('[data-geo-list-toggle]').forEach((button) => {
     button.addEventListener('click', () => {
       const list = state.geoUserLists.find((item) => item.id === button.dataset.geoListToggle);
-      if (list) toggleGeoListEnabled(list.id, list.enabled === false);
+      if (list) runAsync(() => toggleGeoListEnabled(list.id, list.enabled === false));
     });
   });
   document.querySelectorAll('[data-geo-list-delete]').forEach((button) => {
-    button.addEventListener('click', () => removeGeoList(button.dataset.geoListDelete));
+    button.addEventListener('click', () => runAsync(() => removeGeoList(button.dataset.geoListDelete)));
   });
   document.querySelectorAll('[data-geo-list-edit]').forEach((button) => {
     button.addEventListener('click', () => editGeoList(button.dataset.geoListEdit));
@@ -90,10 +98,10 @@ export function bindGeoControls({
     button.addEventListener('click', () => cancelGeoListEdit());
   });
   document.querySelectorAll('[data-geo-catalog]').forEach((button) => {
-    button.addEventListener('click', () => loadGeoCatalog(button.dataset.geoCatalog, button.dataset.geoCatalogFile || ''));
+    button.addEventListener('click', () => runAsync(() => loadGeoCatalog(button.dataset.geoCatalog, button.dataset.geoCatalogFile || '')));
   });
   document.querySelectorAll('[data-geo-catalog-code]').forEach((button) => {
-    button.addEventListener('click', () => openGeoCatalogCategory(button.dataset.geoCatalogKind, button.dataset.geoCatalogCode, button.dataset.geoCatalogFull === '1', button.dataset.geoCatalogFile || ''));
+    button.addEventListener('click', () => runAsync(() => openGeoCatalogCategory(button.dataset.geoCatalogKind, button.dataset.geoCatalogCode, button.dataset.geoCatalogFull === '1', button.dataset.geoCatalogFile || '')));
   });
 
   document.querySelector('#geoipUrl')?.addEventListener('input', (event) => {
@@ -135,8 +143,17 @@ export function bindGeoControls({
     state.geoListItems = event.target.value;
   });
   document.querySelector('#geoCatalogSearch')?.addEventListener('input', (event) => {
+    const start = event.target.selectionStart;
+    const end = event.target.selectionEnd;
     state.geoCatalogSearch = event.target.value;
     render();
+    const next = document.querySelector('#geoCatalogSearch');
+    if (next) {
+      next.focus?.({ preventScroll: true });
+      if (typeof start === 'number' && typeof end === 'number') {
+        next.setSelectionRange?.(start, end);
+      }
+    }
   });
   document.querySelector('#geoUploadTarget')?.addEventListener('change', (event) => {
     state.geoUploadTarget = event.target.value;

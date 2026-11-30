@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/AceAsket/RuOpenRay/internal/geodata"
 )
@@ -53,7 +53,7 @@ func (s *serverState) saveGeoSchedule(payload map[string]any) map[string]any {
 		"enabled": boolPayload(payload, "enabled", false), "interval": firstNonEmpty(fmt.Sprint(payload["interval"]), "weekly"),
 		"weekday": fmt.Sprint(weekday), "time": fmt.Sprintf("%02d:%02d", hour, minute), "presets": presets,
 		"preset": presets[0], "customSourceIds": stringList(payload["customSourceIds"]), "backup": boolPayload(payload, "backup", false),
-		"geoipUrl": strings.TrimSpace(fmt.Sprint(payload["geoipUrl"])), "geositeUrl": strings.TrimSpace(fmt.Sprint(payload["geositeUrl"])),
+		"geoipUrl": trimmedPayloadString(payload, "geoipUrl"), "geositeUrl": trimmedPayloadString(payload, "geositeUrl"),
 	}
 	body, _ := json.MarshalIndent(schedule, "", "  ")
 	if err := writeFileAtomic(s.geoSchedulePath(), body, 0o600); err != nil {
@@ -69,7 +69,10 @@ func (s *serverState) installGeoCron(schedule map[string]any) map[string]any {
 	}
 	const marker = "# RuOpenRay geo update"
 	rootCrontab := "/etc/crontabs/root"
-	body, _ := os.ReadFile(rootCrontab)
+	body, err := os.ReadFile(rootCrontab)
+	if err != nil && !os.IsNotExist(err) {
+		return map[string]any{"ok": false, "stderr": "Не удалось прочитать crontab: " + err.Error()}
+	}
 	var lines []string
 	for _, line := range strings.Split(string(body), "\n") {
 		if strings.Contains(line, marker) || strings.TrimSpace(line) == "" {
@@ -95,12 +98,15 @@ func (s *serverState) installGeoCron(schedule map[string]any) map[string]any {
 	if strings.TrimSpace(content) != "" {
 		content += "\n"
 	}
-	if err := os.WriteFile(rootCrontab, []byte(content), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(rootCrontab), 0o755); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
-	restart := exec.Command("/etc/init.d/cron", "restart").Run()
-	if restart != nil {
-		return map[string]any{"ok": false, "stderr": "Расписание записано. Не удалось перезапустить cron: " + restart.Error()}
+	if err := writeFileAtomic(rootCrontab, []byte(content), 0o600); err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
+	restart := runTimeout(10*time.Second, "/etc/init.d/cron", "restart")
+	if restart["ok"] != true {
+		return map[string]any{"ok": false, "stderr": "Расписание записано. Не удалось перезапустить cron: " + fmt.Sprint(restart["stderr"])}
 	}
 	return map[string]any{"ok": true, "stdout": "Расписание geo обновлено"}
 }

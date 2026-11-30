@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+)
+
+func runOutputTimeout(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+var (
+	clockTicksOnce  sync.Once
+	clockTicksValue float64 = 100
 )
 
 type Sampler struct {
@@ -62,14 +74,37 @@ func (s *Sampler) sampleCPU(total, idle uint64, now time.Time) any {
 }
 
 func ClockTicksPerSecond() float64 {
-	output, err := exec.Command("getconf", "CLK_TCK").Output()
-	if err == nil {
-		value, parseErr := strconv.ParseFloat(strings.TrimSpace(string(output)), 64)
-		if parseErr == nil && value > 0 {
-			return value
+	clockTicksOnce.Do(func() {
+		output, err := runOutputTimeout(2*time.Second, "getconf", "CLK_TCK")
+		if err == nil {
+			value, parseErr := strconv.ParseFloat(strings.TrimSpace(string(output)), 64)
+			if parseErr == nil && value > 0 {
+				clockTicksValue = value
+			}
+		}
+	})
+	return clockTicksValue
+}
+
+func isEphemeralXrayProcess(pid string) bool {
+	body, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
+	if err != nil {
+		return false
+	}
+	text := string(body)
+	args := strings.Split(strings.TrimRight(text, "\x00"), "\x00")
+	if len(args) >= 2 {
+		switch args[1] {
+		case "api", "version", "help", "x25519", "uuid":
+			return true
 		}
 	}
-	return 100
+	for _, arg := range args {
+		if strings.Contains(arg, "/checks/outbound-") || strings.Contains(arg, "/checks/tls-") || strings.Contains(arg, "-test") {
+			return true
+		}
+	}
+	return false
 }
 
 func ProcessUptimeSeconds(serviceName string) (float64, string) {
@@ -90,7 +125,11 @@ func ProcessUptimeSeconds(serviceName string) (float64, string) {
 		return 0, ""
 	}
 	for _, pid := range pids {
-		if !names[ProcComm(pid)] {
+		comm := ProcComm(pid)
+		if !names[comm] {
+			continue
+		}
+		if comm == "xray" && isEphemeralXrayProcess(pid) {
 			continue
 		}
 		start := ProcessStartTicks(pid)
@@ -149,7 +188,7 @@ func SetTCPFastOpen(enabled bool) map[string]any {
 }
 
 func DefaultRouteInterface() string {
-	output, err := exec.Command("ip", "route", "show", "default").Output()
+	output, err := runOutputTimeout(2*time.Second, "ip", "route", "show", "default")
 	if err != nil {
 		return ""
 	}
@@ -250,18 +289,22 @@ func DiskInfo(path string) map[string]any {
 	if _, err := os.Stat(target); err != nil {
 		target = filepath.Dir(target)
 	}
-	output, err := exec.Command("df", "-Pk", target).Output()
+	output, err := runOutputTimeout(3*time.Second, "df", "-Pk", target)
 	if err != nil {
 		return map[string]any{"ok": false, "path": path, "error": err.Error()}
 	}
-	fields := strings.Fields(string(output))
-	if len(fields) < 12 {
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	if len(lines) < 2 {
 		return map[string]any{"ok": false, "path": path, "error": "не удалось разобрать df"}
 	}
-	total := int64Value(fields[len(fields)-5]) * 1024
-	used := int64Value(fields[len(fields)-4]) * 1024
-	free := int64Value(fields[len(fields)-3]) * 1024
-	return map[string]any{"ok": true, "path": path, "total": total, "used": used, "free": free, "usedPercent": fields[len(fields)-2]}
+	fields := strings.Fields(lines[len(lines)-1])
+	if len(fields) < 6 {
+		return map[string]any{"ok": false, "path": path, "error": "не удалось разобрать df"}
+	}
+	total := int64Value(fields[1]) * 1024
+	used := int64Value(fields[2]) * 1024
+	free := int64Value(fields[3]) * 1024
+	return map[string]any{"ok": true, "path": path, "total": total, "used": used, "free": free, "usedPercent": fields[4]}
 }
 
 func intValue(value any, fallback int) int {

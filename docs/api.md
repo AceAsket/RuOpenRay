@@ -63,7 +63,7 @@ remember — до 30 дней. Смена пароля делает прежни
 
 Большинство ручек требуют входа в панель. Есть два способа:
 
-1. Cookie `openray_session`, которую получает браузер после входа.
+1. Cookie `openray_session`, которую получает браузер после входа. Для изменяющих запросов (`POST`/`PUT`/`PATCH`/`DELETE`) с cookie-авторизацией дополнительно проверяются `Origin`/`Sec-Fetch-Site` (защита от cross-site CSRF) и заголовок `Content-Type: application/json` (кроме multipart-загрузок).
 2. Bearer token из ответа `/api/login`.
 
 Пример входа:
@@ -106,6 +106,7 @@ API пока разделен на два уровня.
 - `GET /api/version`
 - `GET /api/openapi.json`
 - `POST /api/login`
+- `POST /api/logout`
 - `GET /api/auth/check`
 - `GET /api/status`
 - `GET /api/diagnostics`
@@ -139,8 +140,10 @@ API пока разделен на два уровня.
 - `/api/core/update`
 - `/api/geo/update`
 - `/api/backup/restore`
+- `/api/domain-monitor` (`POST`)
+- `/api/server-mode/*` (`POST`), `/api/amnezia/*` (`POST`), `/api/compat/*` (`POST`), `/api/settings/*` (`POST`)
 
-Для сторонних интеграций лучше начинать с read-only ручек: `status`, `diagnostics`, `firewall/status`, `dns/diagnostics`, `domain-monitor`, `outbounds/check`.
+Для сторонних интеграций лучше начинать с read-only и диагностических ручек: `status`, `diagnostics`, `firewall/status`, `dns/diagnostics`, `GET /api/domain-monitor`, `outbounds/check`.
 
 ## Примеры
 
@@ -164,7 +167,7 @@ curl -s http://192.168.1.1:9090/api/status \
 ```sh
 curl -L http://192.168.1.1:9090/api/diagnostics/package \
   -H "Authorization: Bearer $TOKEN" \
-  -o ruopenray-diagnostics.zip
+  -o ruopenray-diagnostics.tar.gz
 ```
 
 Архив рассчитан на передачу в поддержку: чувствительные поля конфигурации обезличиваются.

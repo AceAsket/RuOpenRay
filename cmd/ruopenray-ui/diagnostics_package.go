@@ -120,13 +120,13 @@ func (s *serverState) diagnosticsStatusPayloads() []diagnosticsNamedPayload {
 		{name: "status/system.json", payload: s.systemMetrics()},
 		{name: "status/storage.json", payload: s.storageReport()},
 		{name: "status/logging.json", payload: s.loggingSettings()},
-		{name: "status/log-maintenance.json", payload: s.maintainLogFiles(false)},
+		{name: "status/log-maintenance.json", payload: map[string]any{"ok": true, "readOnly": true, "stats": s.logFilesStats()}},
 		{name: "status/firewall.json", payload: s.firewallStatus()},
 		{name: "status/lan-dns.json", payload: s.lanDNSUpstreamStatus(nil)},
-		{name: "status/adguard-home.json", payload: s.adGuardHomeStatus("", s.xrayDNSUpstreamTarget())},
-		{name: "status/b4.json", payload: s.b4Status()},
-		{name: "status/b4-api.json", payload: s.b4APIStatus()},
-		{name: "status/amneziawg.json", payload: s.amneziaStatus()},
+		{name: "status/adguard-home.json", payload: redactDiagnosticAny(s.adGuardHomeStatus("", s.xrayDNSUpstreamTarget()), nil, "", "")},
+		{name: "status/b4.json", payload: redactDiagnosticAny(s.b4Status(), nil, "", "")},
+		{name: "status/b4-api.json", payload: redactDiagnosticAny(s.b4APIStatus(), nil, "", "")},
+		{name: "status/amneziawg.json", payload: redactDiagnosticAny(s.amneziaStatus(), nil, "", "")},
 		{name: "status/server-mode.json", payload: redactDiagnosticAny(s.serverModeReport(), nil, "", "")},
 		{name: "status/geo.json", payload: s.geoStatus()},
 		{name: "status/subscriptions.json", payload: redactDiagnosticAny(s.subscriptionReport(), nil, "", "")},
@@ -341,7 +341,7 @@ func diagnosticsSensitiveKey(key string, parentKey string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
 	parent := strings.ToLower(parentKey)
 	switch normalized {
-	case "password", "pass", "secret", "token", "privatekey", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "address", "server", "servername", "sni", "host", "dest", "publickey", "email":
+	case "password", "pass", "secret", "token", "privatekey", "presharedkey", "apikey", "authorization", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "address", "server", "servername", "sni", "host", "dest", "publickey", "email", "url", "subscriptionurl":
 		return true
 	}
 	return parent == "headers" && normalized == "host"
@@ -349,11 +349,10 @@ func diagnosticsSensitiveKey(key string, parentKey string) bool {
 
 var supportRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(://)[^/@\s:]+:[^/@\s]+@`),
-	regexp.MustCompile(`(?i)(password[=:'"\s]+)[^'"\s]+`),
-	regexp.MustCompile(`(?i)(passwd[=:'"\s]+)[^'"\s]+`),
-	regexp.MustCompile(`(?i)(privateKey[=:'"\s]+)[^'"\s]+`),
-	regexp.MustCompile(`(?i)(shortId[=:'"\s]+)[^'"\s]+`),
-	regexp.MustCompile(`(?i)(token[=:'"\s]+)[^'"\s]+`),
+	regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)\S+`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|preshared_?key|api_?key|short_?id|token)\s*=\s*')[^']*'`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|preshared_?key|api_?key|short_?id|token)\s*=\s*")[^"]*"`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|preshared_?key|api_?key|short_?id|token)[=:\s]+)[^'"\s]+`),
 }
 
 func redactSupportText(value string) string {

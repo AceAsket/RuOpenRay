@@ -17,7 +17,8 @@ export function createSetupActions({
   setupFallbackModeFromConfig,
   prepareSetupDraft,
   applyFirewallWithRetry,
-  firewallReadyStatus
+  firewallReadyStatus,
+  cancelServerDraftSave
 }) {
   let installPlanFlight = null;
 
@@ -160,6 +161,7 @@ export function createSetupActions({
       snapshot.recoveryPending = true;
       await persistSetupSnapshot(snapshot);
       ensureCurrent();
+      if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
       const apply = await request('/api/config/apply', { method: 'POST', body: JSON.stringify({ config, expectedConfigRevision, expectedDraftRevision }) });
       if (state.token !== token) throw new Error('Сессия изменилась. Запустите мастер заново.');
       pushStep(Boolean(apply.ok), 'Запуск подключения', apply.restart?.stdout || apply.test?.stdout || '');

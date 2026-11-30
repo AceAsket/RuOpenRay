@@ -207,7 +207,7 @@ function diagnosticsDomainView() {
         ${logRows.length ? logRows.map((item) => `<article class="diagnostic-row">
           <div>
             <strong>${escapeHtml(item.host)}</strong>
-            <span>${item.devices.size || 'нет'} устройств · ${[...item.protocols].join('/') || 'protocol ?'} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
+            <span>${item.devices.size || 'нет'} устройств · ${escapeHtml([...item.protocols].join('/') || 'protocol ?')} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
           </div>
           <em>${item.hits} событий</em>
           <button class="btn secondary" data-domain-to-route="${escapeHtml(item.host)}">В правило</button>
@@ -515,7 +515,7 @@ function domainMonitorRowsHtml(monitored, fallbackRows, rows) {
       <div class="domain-monitor-count domain-monitor-device-count">
         <strong>${Number(item.hits || 0).toLocaleString('ru-RU')}</strong>
         <small>событий · ${deviceRows.length.toLocaleString('ru-RU')} доменов</small>
-        <small>${[...protocols].join('/') || 'protocol ?'}</small>
+        <small>${escapeHtml([...protocols].join('/') || 'protocol ?')}</small>
       </div>
       <button class="btn secondary compact" data-domain-device-events="${escapeHtml(deviceKey)}">${selected?.ip === deviceKey ? 'Фильтр включен' : 'События'}</button>
       ${expanded ? `<div class="domain-monitor-device-details">${domainMonitorDeviceRowsHtml(deviceRows)}</div>` : ''}
@@ -532,7 +532,7 @@ function domainMonitorRowsHtml(monitored, fallbackRows, rows) {
   const domainHtml = monitored.length ? monitored.slice(0, 80).map((item) => domainMonitorItemHtml(item)).join('') : fallbackRows.length && state.domainMonitorFilter === 'all' ? fallbackRows.map((item) => `<article class="diagnostic-row">
     <div>
       <strong>${escapeHtml(item.host)}</strong>
-      <span>${item.devices.size || 'нет'} устройств · ${[...item.protocols].join('/') || 'protocol ?'} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
+      <span>${item.devices.size || 'нет'} устройств · ${escapeHtml([...item.protocols].join('/') || 'protocol ?')} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
     </div>
     <em>${item.hits} событий</em>
     <button class="btn secondary" data-domain-to-route="${escapeHtml(item.host)}">В правило</button>

@@ -4,6 +4,7 @@ export function createFirewallActions({
   state,
   request,
   render,
+  refresh = null,
   delay,
   firewallPayload,
   firewallCommands,
@@ -259,14 +260,44 @@ export function createFirewallActions({
   async function confirmFirewallPreflight() {
     const prompt = state.firewallPreflightPrompt || {};
     state.firewallPreflightPrompt = null;
+    const hasApplySteps = Array.isArray(state.applySteps) && state.applySteps.some((step) => step.id === 'apply-firewall');
+    const updateApplyStep = (id, status, label = '') => {
+      if (!hasApplySteps) return;
+      state.applySteps = state.applySteps.map((step) => (step.id === id ? { ...step, status, label: label || step.label } : step));
+    };
+    if (hasApplySteps) updateApplyStep('apply-firewall', 'running');
     render();
-    return applyFirewall({
+    const result = await applyFirewall({
       attempts: prompt.attempts || 3,
       successMessage: prompt.successMessage || '',
       busyAction: prompt.busyAction || 'applyFirewall',
       busyLabel: prompt.busyLabel || '',
       compatConfirmed: true
     });
+    if (!hasApplySteps) return result;
+    const ready = Boolean(result?.ok && firewallReadyStatus(result.status || state.firewallStatus));
+    if (!ready) {
+      updateApplyStep('apply-firewall', 'error', 'Применение firewall: ошибка');
+      render();
+      return result;
+    }
+    updateApplyStep('apply-firewall', 'done', 'Firewall применен');
+    if (typeof refresh === 'function') {
+      updateApplyStep('refresh', 'running', 'Обновляю состояние панели');
+      render();
+      try {
+        await refresh({ renderAfter: false });
+        updateApplyStep('refresh', 'done', 'Состояние обновлено');
+      } catch (error) {
+        updateApplyStep('refresh', 'error', 'Обновление состояния: ошибка');
+        throw error;
+      } finally {
+        render();
+      }
+    } else {
+      render();
+    }
+    return result;
   }
 
   return {
@@ -302,7 +333,7 @@ function downloadText(filename, content) {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function dateStamp() {

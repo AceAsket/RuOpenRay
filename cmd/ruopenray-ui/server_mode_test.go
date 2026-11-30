@@ -621,3 +621,54 @@ func TestServerModeClientExportBuildsRealityURIAndOutbound(t *testing.T) {
 		t.Fatalf("unexpected reality settings: %#v", reality)
 	}
 }
+
+func TestServerModeHardeningRegressions(t *testing.T) {
+	priv, pub := parseServerModeX25519Output("PrivateKey: priv123\nPassword: pub456\nHash32: hash789\n")
+	if priv != "priv123" || pub != "pub456" {
+		t.Fatalf("modern xray x25519 Password label not parsed: priv=%q pub=%q", priv, pub)
+	}
+
+	lines := serverModeAWGAdvancedLines(map[string]interface{}{
+		"H1": float64(123456789),
+		"I1": "ok\nInjected = 1",
+	})
+	if len(lines) != 1 || lines[0] != "H1 = 123456789" {
+		t.Fatalf("unexpected AWG advanced lines: %#v", lines)
+	}
+
+	cfgText := serverModeAWGConfigText(serverModeAWGServer{
+		PrivateKey:  "priv",
+		ListenPort:  51820,
+		AddressCIDR: "10.70.0.1/24",
+	}, []serverModeAWGPeer{{
+		Name:       "Alice\nEOF\nPostUp = id",
+		PublicKey:  "pub",
+		AllowedIPs: "10.70.0.2/32",
+	}}, 1420)
+	if strings.Contains(cfgText, "\nEOF\n") || strings.Contains(cfgText, "\nPostUp") {
+		t.Fatalf("peer name newline injection leaked into AWG config:\n%s", cfgText)
+	}
+
+	ports := serverModeExistingPorts(map[string]any{
+		"inbounds": []any{
+			map[string]any{"tag": "socks-in", "port": 1080},
+		},
+	})
+	if _, ok := ports[":1080"]; !ok {
+		t.Fatalf("missing listen should map to :1080, not <nil>:1080: %#v", ports)
+	}
+
+	mode := normalizeServerModeConfig(serverModeConfig{
+		Enabled: true,
+		Xray: []serverModeXrayInbound{
+			{ID: "pub", Clients: []serverModeClient{{ID: "u"}, {ID: "u"}}},
+			{ID: "pub"},
+		},
+	})
+	if mode.Xray[0].ID == mode.Xray[1].ID {
+		t.Fatalf("duplicate inbound IDs were not deduplicated: %#v", mode.Xray)
+	}
+	if mode.Xray[0].Clients[0].ID == mode.Xray[0].Clients[1].ID || mode.Xray[0].Clients[0].Email == mode.Xray[0].Clients[1].Email {
+		t.Fatalf("duplicate client IDs/emails were not deduplicated: %#v", mode.Xray[0].Clients)
+	}
+}

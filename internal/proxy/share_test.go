@@ -217,3 +217,38 @@ func TestTrojanPasswordAndTLSVerification(t *testing.T) {
 		}
 	}
 }
+
+func TestParseShadowsocksShareLinks(t *testing.T) {
+	sip002User := base64.RawURLEncoding.EncodeToString([]byte("aes-256-gcm:my-secret-pass"))
+	out1, err := ParseShareLink("ss://" + sip002User + "@ss.example.com:8388#NL_ss")
+	if err != nil {
+		t.Fatalf("SIP002 parse failed: %v", err)
+	}
+	srv1 := asArray(getNested(out1, "settings", "servers"))[0].(map[string]any)
+	if srv1["address"] != "ss.example.com" || srv1["port"] != 8388 || srv1["method"] != "aes-256-gcm" || srv1["password"] != "my-secret-pass" {
+		t.Fatalf("unexpected SIP002 server: %#v", srv1)
+	}
+
+	out2, err := ParseShareLink("ss://chacha20-ietf-poly1305:plain-pass@ss2.example.com:443#Plain")
+	if err != nil {
+		t.Fatalf("plain SS parse failed: %v", err)
+	}
+	srv2 := asArray(getNested(out2, "settings", "servers"))[0].(map[string]any)
+	if srv2["method"] != "chacha20-ietf-poly1305" || srv2["password"] != "plain-pass" {
+		t.Fatalf("unexpected plain SS server: %#v", srv2)
+	}
+
+	legacyBody := base64.StdEncoding.EncodeToString([]byte("2022-blake3-aes-128-gcm:legacy-pass@ss3.example.com:9443"))
+	out3, err := ParseShareLink("ss://" + legacyBody + "#Legacy")
+	if err != nil {
+		t.Fatalf("legacy SS parse failed: %v", err)
+	}
+	srv3 := asArray(getNested(out3, "settings", "servers"))[0].(map[string]any)
+	if srv3["address"] != "ss3.example.com" || srv3["port"] != 9443 || srv3["method"] != "2022-blake3-aes-128-gcm" || srv3["password"] != "legacy-pass" {
+		t.Fatalf("unexpected legacy SS server: %#v", srv3)
+	}
+
+	if _, err := ParseShareLink("ss:" + "//not-valid-at-all"); err == nil {
+		t.Fatalf("expected invalid ss link to return error")
+	}
+}

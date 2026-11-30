@@ -128,6 +128,9 @@ export function createServerModeActions({ state, request, render }) {
       method: 'POST',
       body: JSON.stringify({ inboundId: id, name: 'Личный клиент', egressTag: 'direct' })
     });
+    if (!client?.ok || !client.client) {
+      throw new Error(client?.error || 'Не удалось создать клиента для Xray-входа');
+    }
     draft.enabled = true;
     draft.xray.push({
       id,
@@ -164,6 +167,9 @@ export function createServerModeActions({ state, request, render }) {
       method: 'POST',
       body: JSON.stringify({ inboundId: inbound.id || `xray-${index + 1}`, name: 'Новый клиент', egressTag: 'direct' })
     });
+    if (!result?.ok || !result.client) {
+      throw new Error(result?.error || 'Не удалось создать клиента');
+    }
     inbound.clients = Array.isArray(inbound.clients) ? inbound.clients : [];
     inbound.clients.push(result.client);
     state.serverModeAccessModes = {};
@@ -197,6 +203,24 @@ export function createServerModeActions({ state, request, render }) {
     render();
   }
 
+  function nextAvailableAWGPeerIP(server) {
+    const cidr = String(server?.addressCidr || '10.70.0.1/24').trim();
+    const match = cidr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+    const prefix = match ? `${match[1]}.${match[2]}.${match[3]}` : '10.70.0';
+    const serverHost = match ? Number(match[4]) : 1;
+    const used = new Set([serverHost]);
+    for (const peer of Array.isArray(server?.peers) ? server.peers : []) {
+      for (const part of String(peer?.allowedIps || '').split(',')) {
+        const ipMatch = part.trim().match(/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})(?:\/32)?$/);
+        if (ipMatch && ipMatch[1] === prefix) used.add(Number(ipMatch[2]));
+      }
+    }
+    for (let host = 2; host <= 254; host += 1) {
+      if (!used.has(host)) return `${prefix}.${host}/32`;
+    }
+    return `${prefix}.${Math.min(254, (server?.peers?.length || 0) + 2)}/32`;
+  }
+
   function addServerModeAWGPeer(button) {
     const index = Number(button?.dataset?.serverModeAwg || 0);
     const draft = ensureDraft();
@@ -207,7 +231,7 @@ export function createServerModeActions({ state, request, render }) {
       id: `peer-${Date.now().toString(36)}`,
       name: 'Новый peer',
       publicKey: '',
-      allowedIps: `10.70.0.${server.peers.length + 2}/32`,
+      allowedIps: nextAvailableAWGPeerIP(server),
       presharedKey: '',
       clientAllowedIps: '0.0.0.0/0',
       clientDns: '1.1.1.1',
@@ -314,7 +338,7 @@ export function createServerModeActions({ state, request, render }) {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     state.message = 'client.conf скачан';
     render();
   }
@@ -378,7 +402,7 @@ export function createServerModeActions({ state, request, render }) {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     state.message = 'JSON клиента скачан';
     render();
   }
@@ -523,19 +547,24 @@ export function createServerModeActions({ state, request, render }) {
     render();
   }
 
+  const forbiddenPathKeys = new Set(['__proto__', 'constructor', 'prototype']);
+
   function updateServerModeField(input) {
     const draft = ensureDraft();
     const path = String(input?.dataset?.serverModeField || '').split('.').filter(Boolean);
-    if (!path.length) return;
+    if (!path.length || path.some((part) => forbiddenPathKeys.has(part))) return;
     let target = draft;
     for (let i = 0; i < path.length - 1; i += 1) {
       const part = path[i];
-      target = Array.isArray(target) ? target[Number(part)] : target?.[part];
-      if (!target) return;
+      target = Array.isArray(target) ? target[Number(part)] : (Object.prototype.hasOwnProperty.call(target, part) ? target[part] : undefined);
+      if (!target || typeof target !== 'object') return;
     }
     const key = path[path.length - 1];
     let value = input.type === 'checkbox' ? input.checked : input.value;
-    if (input.dataset.serverModeNumber === '1') value = Number(value || 0);
+    if (input.dataset.serverModeNumber === '1') {
+      const parsed = Number(value);
+      value = Number.isFinite(parsed) ? parsed : 0;
+    }
     if (input.dataset.serverModeList === '1') {
       value = String(value || '').split(',').map((item) => item.trim()).filter(Boolean);
     }
@@ -547,11 +576,11 @@ export function createServerModeActions({ state, request, render }) {
     const draft = ensureDraft();
     const base = String(select?.dataset?.serverModeAccessBase || '');
     const path = base.split('.').filter(Boolean);
-    if (!path.length) return;
+    if (!path.length || path.some((part) => forbiddenPathKeys.has(part))) return;
     let target = draft;
     for (const part of path) {
-      target = Array.isArray(target) ? target[Number(part)] : target?.[part];
-      if (!target) return;
+      target = Array.isArray(target) ? target[Number(part)] : (Object.prototype.hasOwnProperty.call(target, part) ? target[part] : undefined);
+      if (!target || typeof target !== 'object') return;
     }
     const preset = String(select?.value || 'internet');
     applyServerModeAccessPreset(target, preset);

@@ -561,7 +561,7 @@ func dpiProbeVerdict(dns map[string]any, dnsCompare map[string]any, directTCP ma
 	proxyTCPOK := boolPayload(proxyTCP, "ok", false)
 	proxyHTTPOK := boolPayload(proxyHTTP, "ok", false)
 	proxyReadOK := boolPayload(proxyRead, "ok", false)
-	proxySelected := strings.TrimSpace(fmt.Sprint(proxyTCP["tag"])) != "" || strings.TrimSpace(fmt.Sprint(proxyHTTP["tag"])) != ""
+	proxySelected := trimmedPayloadString(proxyTCP, "tag") != "" || trimmedPayloadString(proxyHTTP, "tag") != ""
 	directHTTPStatus := number(directHTTP["status"], 0)
 	if directHTTPStatus == 0 {
 		directHTTPStatus = httpStatusFromError(fmt.Sprint(directHTTP["error"]))

@@ -14,6 +14,7 @@ export function createServerActions({
   proxyRuleStrategyStats,
   setActiveProxyDraft,
   setActiveServerTag,
+  saveDisabledRouteRules = null,
   applyConfig
 }) {
   let subscriptionFallbackAbort = null;
@@ -74,6 +75,7 @@ export function createServerActions({
       method: 'POST',
       body: JSON.stringify({ items: items || {} })
     });
+    if (result?.ok === false) throw new Error(result.error || 'Не удалось сохранить метаданные серверов');
     if (result?.items && typeof result.items === 'object') state.serverMeta = result.items;
     return result;
   }
@@ -184,6 +186,15 @@ export function createServerActions({
       });
     }
     config.routing = routing;
+    for (const observerKey of ['observatory', 'burstObservatory']) {
+      const observer = config[observerKey];
+      if (observer && typeof observer === 'object' && Array.isArray(observer.subjectSelector)) {
+        config[observerKey] = {
+          ...observer,
+          subjectSelector: observer.subjectSelector.map((selector) => selector === oldTag ? newTag : selector)
+        };
+      }
+    }
     return config;
   }
 
@@ -235,13 +246,25 @@ export function createServerActions({
     if (!Array.isArray(next.outbounds)) next.outbounds = [];
     next.outbounds[index] = outbound;
     replaceRouteTargetReferences(next, oldTag, newTag);
+    let disabledUpdated = false;
+    if (oldTag && oldTag !== newTag && Array.isArray(state.disabledRouteRules)) {
+      state.disabledRouteRules = state.disabledRouteRules.map((item) => {
+        if (!item?.rule || item.rule.outboundTag !== oldTag) return item;
+        disabledUpdated = true;
+        return { ...item, rule: { ...item.rule, outboundTag: newTag } };
+      });
+    }
     const nextMeta = { ...(state.serverMeta || {}) };
+    const preservedMeta = { ...(oldTag ? nextMeta[oldTag] : null), ...(nextMeta[newTag] || {}) };
     if (oldTag && oldTag !== newTag) delete nextMeta[oldTag];
     const country = String(state.serverEditCountry || '').trim().toUpperCase();
-    if (country) nextMeta[newTag] = { ...(nextMeta[newTag] || {}), country };
+    if (country) preservedMeta.country = country;
+    else delete preservedMeta.country;
+    if (preservedMeta.country || preservedMeta.label) nextMeta[newTag] = preservedMeta;
     else delete nextMeta[newTag];
     state.serverMeta = nextMeta;
     syncConfig(next);
+    if (disabledUpdated && typeof saveDisabledRouteRules === 'function') saveDisabledRouteRules();
     if (state.activeServerTag === oldTag && oldTag !== newTag && typeof setActiveServerTag === 'function') setActiveServerTag(newTag);
     await persistServerMeta(nextMeta);
     state.message = oldTag === newTag

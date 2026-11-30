@@ -48,7 +48,7 @@ export function createCompatActions({ state, request, render, refresh, syncConfi
       state.message = result?.ok
         ? b4ActionMessage(action, result.status)
         : (result?.message || result?.stderr || 'Не удалось выполнить действие B4');
-      if (typeof refresh === 'function') refresh({ silent: true }).catch(() => {});
+      if (typeof refresh === 'function') refresh({ background: true, renderAfter: false }).catch(() => {});
       return result;
     } finally {
       if (state.busyAction === busyAction) state.busyAction = '';

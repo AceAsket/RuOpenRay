@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/url"
@@ -48,7 +47,7 @@ func TestIsolatedProbesRejectMissingCustomDialerBeforeLaunchingXray(t *testing.T
 	if result := s.httpOutboundReadProbe(selected, "https://example.invalid", 1000, 1024); result["ok"] != false || !strings.Contains(stringsTrim(result["error"]), "зависимый выход") {
 		t.Fatalf("read probe silently ignored custom dialer: %v", result)
 	}
-	if result := s.withOutboundHTTPProbeClient(selected, 1000, func(*http.Client, *bytes.Buffer) map[string]any {
+	if result := s.withOutboundHTTPProbeClient(selected, 1000, func(*http.Client, *probeLogBuffer) map[string]any {
 		t.Fatal("probe task ran without the configured custom dialer")
 		return nil
 	}); result["ok"] != false || !strings.Contains(stringsTrim(result["error"]), "зависимый выход") {

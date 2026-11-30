@@ -63,6 +63,23 @@ func TestDiagnosticsPackageContainsRedactedConfig(t *testing.T) {
 	}
 }
 
+func TestRedactSupportTextAndSensitiveKeys(t *testing.T) {
+	sample := "ruopenray-ui.main.password='my secret with spaces'\nAuthorization: Bearer topsecret123\npreshared_key = abcdef123456\n"
+	redacted := redactSupportText(sample)
+	for _, secret := range []string{"my secret with spaces", "topsecret123", "abcdef123456"} {
+		if strings.Contains(redacted, secret) {
+			t.Fatalf("support redactor leaked %q in %q", secret, redacted)
+		}
+	}
+	obj := redactDiagnosticAny(map[string]any{
+		"url":          "https://sub.example.com/secret-token-path",
+		"presharedKey": "psk-secret",
+	}, nil, "", "").(map[string]any)
+	if obj["url"] != "[masked]" || obj["presharedKey"] != "[masked]" {
+		t.Fatalf("sensitive fields were not masked: %#v", obj)
+	}
+}
+
 func readDiagnosticsArchive(t *testing.T, body []byte) map[string]string {
 	t.Helper()
 	gz, err := gzip.NewReader(bytes.NewReader(body))

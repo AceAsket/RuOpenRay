@@ -47,12 +47,14 @@ func (s *serverState) geoUserLists() []geoUserList {
 }
 
 func (s *serverState) saveGeoUserLists(payload map[string]any) map[string]any {
+	values, ok := payload["lists"].([]any)
+	if !ok {
+		return map[string]any{"ok": false, "stderr": "lists должен быть массивом", "lists": s.geoUserLists()}
+	}
 	var raw []geoUserList
-	if values, ok := payload["lists"].([]any); ok {
-		for _, value := range values {
-			if item, ok := value.(map[string]any); ok {
-				raw = append(raw, geoUserListFromMap(item))
-			}
+	for _, value := range values {
+		if item, ok := value.(map[string]any); ok {
+			raw = append(raw, geoUserListFromMap(item))
 		}
 	}
 	lists := make([]geoUserList, 0, len(raw))
@@ -83,12 +85,12 @@ func (s *serverState) saveGeoUserLists(payload map[string]any) map[string]any {
 
 func geoUserListFromMap(item map[string]any) geoUserList {
 	list := geoUserList{
-		ID:        strings.TrimSpace(fmt.Sprint(item["id"])),
-		Name:      strings.TrimSpace(fmt.Sprint(item["name"])),
-		Kind:      strings.TrimSpace(fmt.Sprint(item["kind"])),
-		Target:    strings.TrimSpace(fmt.Sprint(item["target"])),
+		ID:        trimmedPayloadString(item, "id"),
+		Name:      trimmedPayloadString(item, "name"),
+		Kind:      trimmedPayloadString(item, "kind"),
+		Target:    trimmedPayloadString(item, "target"),
 		Enabled:   item["enabled"] != false,
-		UpdatedAt: strings.TrimSpace(fmt.Sprint(item["updatedAt"])),
+		UpdatedAt: trimmedPayloadString(item, "updatedAt"),
 	}
 	switch values := item["items"].(type) {
 	case []any:
