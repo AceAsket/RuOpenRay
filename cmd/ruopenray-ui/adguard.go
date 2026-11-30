@@ -44,6 +44,11 @@ func (s *serverState) loadAdGuardSettings() (adGuardSettings, error) {
 		return cfg, err
 	}
 	err = json.Unmarshal(body, &cfg)
+	if err == nil && cfg.Password != "" {
+		if plain, decErr := s.decryptSecret(cfg.Password); decErr == nil {
+			cfg.Password = plain
+		}
+	}
 	return cfg, err
 }
 
@@ -51,7 +56,13 @@ func (s *serverState) saveAdGuardSettings(cfg adGuardSettings) error {
 	if err := os.MkdirAll(s.cfg.DataDir, 0700); err != nil {
 		return err
 	}
-	body, err := json.MarshalIndent(cfg, "", "  ")
+	stored := cfg
+	if stored.Password != "" {
+		if enc, err := s.encryptSecret(stored.Password); err == nil {
+			stored.Password = enc
+		}
+	}
+	body, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
 		return err
 	}

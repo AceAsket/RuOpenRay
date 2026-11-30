@@ -444,6 +444,8 @@ func (s *serverState) firewallStatus() map[string]any {
 		"amneziaPolicyNftset": routeNftsetStatusFromSnapshot("amnezia4", nftsets),
 		"needsPolicyFix":      routerMode == "tproxy" && (!ipRuleActive || !ipRouteActive || !hotplugExists),
 	}
+	globalV6, defaultRouteV6 := detectHostIPv6()
+	status["ipv6"] = buildIPv6LeakStatus(globalV6, defaultRouteV6, nftActive["ok"] == true, statusBody)
 	for key, value := range meta {
 		status[key] = value
 	}

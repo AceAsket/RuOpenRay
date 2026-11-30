@@ -45,6 +45,18 @@ export function createSettingsActions({
     state.readOnlyTokenStatus = null;
     state.readOnlyTokenPlain = '';
     state.tlsSettings = null;
+    state.activeSessions = [];
+    state.auditLog = [];
+    state.failoverSettings = null;
+    state.failoverRuntime = null;
+    state.failoverDraft = null;
+    state.notifySettings = null;
+    state.notifyDraft = null;
+    state.notifyTestResult = null;
+    state.portableBundleText = '';
+    state.portableBundleFileName = '';
+    state.portablePreview = null;
+    state.portableRestoreResult = null;
     state.config = null;
     state.jsonDraft = '';
     state.appliedConfigText = '';
@@ -201,12 +213,17 @@ export function createSettingsActions({
         state.loggingSettingsEdits = 0;
         syncLoggingSettings(result.settings);
       }
+      if (typeof result.activeRevision === 'string' && result.activeRevision) {
+        state.activeConfigRevision = result.activeRevision;
+        state.activeConfigConflict = false;
+      }
       state.message = result.stdout || result.restart?.stdout || (
         restart
           ? 'Логирование сохранено и применено через перезапуск Xray'
-          : 'Логирование сохранено в config.json и применится после перезапуска Xray'
+          : 'Логирование сохранено в конфигурацию Xray и применится после перезапуска Xray'
       );
       await refreshLogs(true, true).catch(() => {});
+      if (typeof refresh === 'function') await refresh({ background: true }).catch(() => {});
     } finally {
       state.loggingSaving = false;
       render();
@@ -441,6 +458,255 @@ export function createSettingsActions({
     render();
   }
 
+  async function refreshActiveSessions() {
+    if (!state.token) return;
+    state.activeSessionsLoading = true;
+    render();
+    try {
+      const result = await request('/api/auth/sessions');
+      if (result?.ok) state.activeSessions = Array.isArray(result.sessions) ? result.sessions : [];
+    } catch {}
+    state.activeSessionsLoading = false;
+    render();
+  }
+
+  async function revokeOtherSessions() {
+    if (state.activeSessionsSaving) return;
+    state.activeSessionsSaving = true;
+    render();
+    try {
+      const result = await request('/api/auth/sessions/revoke-all', {
+        method: 'POST',
+        body: JSON.stringify({ keepCurrent: true })
+      });
+      if (result?.ok) {
+        state.activeSessions = Array.isArray(result.sessions) ? result.sessions : [];
+        state.message = `Завершено других сессий: ${result.revoked ?? 0}`;
+      } else {
+        state.message = result?.error || 'Не удалось завершить сессии';
+      }
+    } finally {
+      state.activeSessionsSaving = false;
+    }
+    render();
+  }
+
+  async function revokeAllSessions() {
+    if (state.activeSessionsSaving) return;
+    state.activeSessionsSaving = true;
+    render();
+    try {
+      const result = await request('/api/auth/sessions/revoke-all', {
+        method: 'POST',
+        body: JSON.stringify({ keepCurrent: false })
+      });
+      if (result?.ok) {
+        if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
+        state.token = '';
+        state.rememberPassword = false;
+        clearSensitiveSessionState();
+        clearAuthToken();
+        configureLogTimer();
+        configureStatusTimer();
+        state.message = 'Все сессии завершены. Войдите заново.';
+      } else {
+        state.message = result?.error || 'Не удалось завершить все сессии';
+      }
+    } finally {
+      state.activeSessionsSaving = false;
+    }
+    render();
+  }
+
+  async function refreshAuditLog() {
+    if (!state.token) return;
+    state.auditLogLoading = true;
+    render();
+    try {
+      const result = await request('/api/audit-log?limit=50');
+      if (result?.ok) state.auditLog = Array.isArray(result.entries) ? result.entries : [];
+    } catch {}
+    state.auditLogLoading = false;
+    render();
+  }
+
+  async function refreshFailoverSettings() {
+    if (!state.token) return;
+    try {
+      const result = await request('/api/settings/failover');
+      if (result?.ok) {
+        state.failoverSettings = result.settings || null;
+        state.failoverRuntime = result.runtime || null;
+        state.failoverDraft = null;
+        render();
+      }
+    } catch {}
+  }
+
+  async function saveFailoverSettings() {
+    if (state.failoverSaving) return;
+    const merged = { ...(state.failoverSettings || {}), ...(state.failoverDraft || {}) };
+    state.failoverSaving = true;
+    render();
+    try {
+      const result = await request('/api/settings/failover', {
+        method: 'POST',
+        body: JSON.stringify({
+          enabled: Boolean(merged.enabled),
+          intervalSec: Number(merged.intervalSec) || 60,
+          failThreshold: Number(merged.failThreshold) || 3,
+          cooldownSec: Number(merged.cooldownSec) || 300,
+          targetTag: String(merged.targetTag || '').trim(),
+          notifyLowDiskPct: Number(merged.notifyLowDiskPct ?? 10)
+        })
+      });
+      if (!result?.ok) {
+        state.message = result?.error || 'Не удалось сохранить настройки Failover';
+      } else {
+        state.failoverSettings = result.settings || merged;
+        state.failoverRuntime = result.runtime || state.failoverRuntime;
+        state.failoverDraft = null;
+        state.message = 'Настройки Failover Watchdog сохранены';
+      }
+    } finally {
+      state.failoverSaving = false;
+    }
+    render();
+  }
+
+  async function refreshNotifySettings() {
+    if (!state.token) return;
+    try {
+      const result = await request('/api/settings/notifications');
+      if (result?.ok) {
+        state.notifySettings = result.settings || null;
+        state.notifyDraft = null;
+        render();
+      }
+    } catch {}
+  }
+
+  async function saveNotifySettings() {
+    if (state.notifySaving) return;
+    const base = state.notifySettings || {};
+    const draft = state.notifyDraft || {};
+    const merged = { ...base, ...draft, events: { ...(base.events || {}), ...(draft.events || {}) } };
+    state.notifySaving = true;
+    state.notifyTestResult = null;
+    render();
+    try {
+      const payload = {
+        enabled: Boolean(merged.enabled),
+        provider: merged.provider || 'telegram',
+        telegramChatId: String(merged.telegramChatId || '').trim(),
+        ntfyUrl: String(merged.ntfyUrl || 'https://ntfy.sh').trim(),
+        ntfyTopic: String(merged.ntfyTopic || '').trim(),
+        webhookUrl: String(merged.webhookUrl || '').trim(),
+        events: merged.events
+      };
+      if (draft.telegramBotToken) payload.telegramBotToken = String(draft.telegramBotToken).trim();
+      if (draft.webhookToken) payload.webhookToken = String(draft.webhookToken).trim();
+      const result = await request('/api/settings/notifications', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      if (!result?.ok) {
+        state.message = result?.error || 'Не удалось сохранить настройки уведомлений';
+      } else {
+        state.notifySettings = result.settings || state.notifySettings;
+        state.notifyDraft = null;
+        state.message = 'Настройки уведомлений сохранены';
+      }
+    } finally {
+      state.notifySaving = false;
+    }
+    render();
+  }
+
+  async function testNotification() {
+    if (state.notifyTesting) return;
+    state.notifyTesting = true;
+    state.notifyTestResult = null;
+    render();
+    try {
+      const result = await request('/api/settings/notifications/test', {
+        method: 'POST',
+        body: '{}'
+      });
+      state.notifyTestResult = result;
+      state.message = result?.ok ? 'Тестовое уведомление отправлено' : (result?.error || 'Ошибка отправки уведомления');
+    } finally {
+      state.notifyTesting = false;
+    }
+    render();
+  }
+
+  async function previewPortableBundle() {
+    if (state.portablePreviewing || !state.portableBundleText) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(state.portableBundleText);
+    } catch {
+      state.message = 'Выбранный файл не является корректным JSON';
+      render();
+      return;
+    }
+    state.portablePreviewing = true;
+    state.portableRestoreResult = null;
+    render();
+    try {
+      const result = await request('/api/backup/portable/preview', {
+        method: 'POST',
+        body: JSON.stringify({ bundle: parsed })
+      });
+      if (!result?.ok) {
+        state.portablePreview = null;
+        state.message = result?.error || 'Пакет не прошёл проверку';
+      } else {
+        state.portablePreview = result;
+        state.portableComponents = (result.components || []).filter((item) => item.present).map((item) => item.key);
+        state.message = 'Пакет проверен: проверьте список компонентов перед восстановлением';
+      }
+    } finally {
+      state.portablePreviewing = false;
+    }
+    render();
+  }
+
+  async function restorePortableBundle() {
+    if (state.portableRestoring || !state.portableBundleText) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(state.portableBundleText);
+    } catch {
+      state.message = 'Некорректный JSON-пакет';
+      render();
+      return;
+    }
+    state.portableRestoring = true;
+    render();
+    try {
+      const result = await request('/api/backup/portable/restore', {
+        method: 'POST',
+        body: JSON.stringify({
+          bundle: parsed,
+          components: state.portableComponents,
+          restart: true
+        })
+      });
+      state.portableRestoreResult = result;
+      if (result?.ok) {
+        state.message = 'Портативный бэкап восстановлен';
+        await refresh({ background: true }).catch(() => {});
+      } else {
+        state.message = result?.error || 'Восстановление завершилось с ошибкой';
+      }
+    } finally {
+      state.portableRestoring = false;
+    }
+    render();
+  }
+
   async function service(action) {
     const result = await request('/api/service', { method: 'POST', body: JSON.stringify({ action }) });
     const actionLabels = { start: 'запущен', stop: 'остановлен', restart: 'перезапущен' };
@@ -460,6 +726,17 @@ export function createSettingsActions({
     copyReadOnlyToken,
     refreshTLSSettings,
     toggleTLSEnabled,
+    refreshActiveSessions,
+    revokeOtherSessions,
+    revokeAllSessions,
+    refreshAuditLog,
+    refreshFailoverSettings,
+    saveFailoverSettings,
+    refreshNotifySettings,
+    saveNotifySettings,
+    testNotification,
+    previewPortableBundle,
+    restorePortableBundle,
     saveLoggingSettings,
     clearLoggingFiles,
     refreshDhcpLeases,

@@ -92,4 +92,75 @@ export function bindSettingsControls({
       if (select) render();
     });
   }
+  const failoverFields = {
+    failoverEnabled: ['enabled', true],
+    failoverIntervalSec: ['intervalSec', false],
+    failoverFailThreshold: ['failThreshold', false],
+    failoverCooldownSec: ['cooldownSec', false],
+    failoverTargetTag: ['targetTag', false],
+    failoverNotifyLowDiskPct: ['notifyLowDiskPct', false]
+  };
+  for (const [id, [key, checkbox]] of Object.entries(failoverFields)) {
+    document.querySelector(`#${id}`)?.addEventListener(checkbox ? 'change' : 'input', (event) => {
+      state.failoverDraft = { ...(state.failoverDraft || {}), [key]: checkbox ? event.target.checked : event.target.value };
+      if (checkbox) render();
+    });
+  }
+  const notifyFields = {
+    notifyEnabled: ['enabled', true, true],
+    notifyProvider: ['provider', false, true],
+    notifyTelegramChatId: ['telegramChatId', false, false],
+    notifyTelegramBotToken: ['telegramBotToken', false, false],
+    notifyNtfyUrl: ['ntfyUrl', false, false],
+    notifyNtfyTopic: ['ntfyTopic', false, false],
+    notifyWebhookUrl: ['webhookUrl', false, false],
+    notifyWebhookToken: ['webhookToken', false, false]
+  };
+  for (const [id, [key, checkbox, rerender]] of Object.entries(notifyFields)) {
+    document.querySelector(`#${id}`)?.addEventListener(checkbox || id === 'notifyProvider' ? 'change' : 'input', (event) => {
+      state.notifyDraft = { ...(state.notifyDraft || {}), [key]: checkbox ? event.target.checked : event.target.value };
+      if (rerender) render();
+    });
+  }
+  const notifyEventFields = {
+    notifyEventFailover: 'failover',
+    notifyEventDegraded: 'degraded',
+    notifyEventLowDisk: 'lowDisk',
+    notifyEventSubscriptionError: 'subscriptionError'
+  };
+  for (const [id, key] of Object.entries(notifyEventFields)) {
+    document.querySelector(`#${id}`)?.addEventListener('change', (event) => {
+      const prevEvents = state.notifyDraft?.events || {};
+      state.notifyDraft = { ...(state.notifyDraft || {}), events: { ...prevEvents, [key]: event.target.checked } };
+      render();
+    });
+  }
+  document.querySelector('#portableIncludeSecrets')?.addEventListener('change', (event) => {
+    state.portableIncludeSecrets = event.target.checked;
+    render();
+  });
+  document.querySelector('#portableBundleFile')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    state.portableBundleFileName = file.name || 'bundle.json';
+    state.portablePreview = null;
+    state.portableRestoreResult = null;
+    try {
+      state.portableBundleText = await file.text();
+    } catch {
+      state.portableBundleText = '';
+      state.message = 'Не удалось прочитать выбранный файл';
+    }
+    render();
+  });
+  document.querySelectorAll('[data-portable-component]').forEach((checkbox) => {
+    checkbox.addEventListener('change', (event) => {
+      const key = checkbox.dataset.portableComponent;
+      const current = new Set(Array.isArray(state.portableComponents) ? state.portableComponents : []);
+      if (event.target.checked) current.add(key);
+      else current.delete(key);
+      state.portableComponents = [...current];
+      render();
+    });
+  });
 }

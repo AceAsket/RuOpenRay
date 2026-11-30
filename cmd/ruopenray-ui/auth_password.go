@@ -145,6 +145,26 @@ func (s *serverState) verifyPanelPassword(candidate string) bool {
 	return verifyPasswordHash(s.panelPassword(), candidate)
 }
 
+func (s *serverState) isDefaultPassword() bool {
+	stored := s.panelPassword()
+	if stored == "" {
+		return false
+	}
+	s.sessionsMu.RLock()
+	if s.defaultPassChecked == stored {
+		res := s.defaultPassIsDefault
+		s.sessionsMu.RUnlock()
+		return res
+	}
+	s.sessionsMu.RUnlock()
+	isDef := verifyPasswordHash(stored, "admin")
+	s.sessionsMu.Lock()
+	s.defaultPassChecked = stored
+	s.defaultPassIsDefault = isDef
+	s.sessionsMu.Unlock()
+	return isDef
+}
+
 // migratePlaintextPasswordToHash upgrades a plaintext UCI password to PBKDF2-SHA256
 // in auth.json and UCI so plaintext credentials do not remain on disk or in UCI backups.
 // Explicit environment overrides (RUOPENRAY_PASSWORD) are left untouched in memory.

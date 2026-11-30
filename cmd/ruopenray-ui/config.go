@@ -27,79 +27,114 @@ type appConfig struct {
 }
 
 type serverState struct {
-	cfg                appConfig
-	sessionsMu         sync.RWMutex
-	draftMu            sync.Mutex
-	setupSnapshotMu    sync.Mutex
-	geoStaging         bool
-	sessions           map[string]bool
-	sessionUntil       map[string]time.Time
-	rememberKey        string
-	revokedMemory      map[string]time.Time
-	revokedCache       map[string]time.Time
-	revokedCacheLoaded bool
-	revokedCacheMod    time.Time
-	loginMu            sync.Mutex
-	loginAttempts      map[string]loginAttempt
-	started            time.Time
-	systemSampler      *rsystem.Sampler
-	metricsMu          sync.Mutex
-	prevXrayStats      map[string]uint64
-	prevXrayStatsAt    time.Time
-	coreVersionCache   map[string]any
-	coreVersionAt      time.Time
-	serviceCache       map[string]any
-	serviceAt          time.Time
-	xrayStatsCache     map[string]any
-	xrayStatsAt        time.Time
-	b4StatusCache      integrationStatusCache
-	amneziaStatusCache integrationStatusCache
-	logCacheKey        string
-	logCacheText       string
-	logCacheAt         time.Time
-	fallbackMu         sync.Mutex
-	adguardMu          sync.Mutex
-	backupMu           sync.Mutex
-	tlsProbeMu         sync.Mutex
-	backupPaths        map[string]string
-	b4Mu               sync.Mutex
-	b4ControlMu        sync.Mutex
-	b4Token            string
-	b4LoginAfter       time.Time
-	b4LoginKey         string
-	fallbackProgress   map[string]any
-	applyProgressMu    sync.Mutex
-	applyProgress      map[string]*configApplyOperation
-	applyProgressOrder uint64
-	firewallMapMu      sync.Mutex
-	firewallMapCache   *firewallMapSnapshot
-	firewallMapAt      time.Time
+	cfg                  appConfig
+	sessionsMu           sync.RWMutex
+	draftMu              sync.Mutex
+	setupSnapshotMu      sync.Mutex
+	geoStaging           bool
+	sessions             map[string]bool
+	sessionUntil         map[string]time.Time
+	sessionMeta          map[string]sessionMeta
+	rememberKey          string
+	defaultPassChecked   string
+	defaultPassIsDefault bool
+	revokedMemory        map[string]time.Time
+	revokedCache         map[string]time.Time
+	revokedCacheLoaded   bool
+	revokedCacheMod      time.Time
+	loginMu              sync.Mutex
+	loginAttempts        map[string]loginAttempt
+	started              time.Time
+	systemSampler        *rsystem.Sampler
+	metricsMu            sync.Mutex
+	prevXrayStats        map[string]uint64
+	prevXrayStatsAt      time.Time
+	coreVersionCache     map[string]any
+	coreVersionAt        time.Time
+	serviceCache         map[string]any
+	serviceAt            time.Time
+	xrayStatsCache       map[string]any
+	xrayStatsAt          time.Time
+	ipv6Cache            map[string]any
+	ipv6CacheAt          time.Time
+	b4StatusCache        integrationStatusCache
+	amneziaStatusCache   integrationStatusCache
+	logCacheKey          string
+	logCacheText         string
+	logCacheAt           time.Time
+	fallbackMu           sync.Mutex
+	adguardMu            sync.Mutex
+	backupMu             sync.Mutex
+	tlsProbeMu           sync.Mutex
+	backupPaths          map[string]string
+	b4Mu                 sync.Mutex
+	b4ControlMu          sync.Mutex
+	b4Token              string
+	b4LoginAfter         time.Time
+	b4LoginKey           string
+	fallbackProgress     map[string]any
+	applyProgressMu      sync.Mutex
+	applyProgress        map[string]*configApplyOperation
+	applyProgressOrder   uint64
+	firewallMapMu        sync.Mutex
+	firewallMapCache     *firewallMapSnapshot
+	firewallMapAt        time.Time
 
-	subscriptionChecksMu sync.Mutex
-	outboundChecksMu     sync.Mutex
-	readOnlyMu           sync.RWMutex
-	readOnlyLoaded       bool
-	readOnlyMod          time.Time
-	readOnlyRecord       *readOnlyTokenRecord
-	sseMu                sync.Mutex
-	sseClients           int
+	subscriptionChecksMu     sync.Mutex
+	outboundChecksMu         sync.Mutex
+	readOnlyMu               sync.RWMutex
+	readOnlyLoaded           bool
+	readOnlyMod              time.Time
+	readOnlyRecord           *readOnlyTokenRecord
+	sseMu                    sync.Mutex
+	sseClients               int
+	auditMu                  sync.Mutex
+	auditMemory              []auditEntry
+	failoverMu               sync.Mutex
+	failoverConsecutiveFails int
+	failoverSwitchesTotal    uint64
+	failoverLastSwitchAt     time.Time
+	failoverLastError        string
+	failoverLastCheckAt      time.Time
+	failoverLastOK           bool
+	notifyMu                 sync.Mutex
+	notifyLastSent           map[string]time.Time
+}
+
+type sessionMeta struct {
+	ID        string `json:"id"`
+	RemoteIP  string `json:"remoteIp"`
+	UserAgent string `json:"userAgent"`
+	CreatedAt string `json:"createdAt"`
+	LastSeen  string `json:"lastSeen"`
+	Remember  bool   `json:"remember"`
 }
 
 func (s *serverState) addSession(token string) {
+	s.addSessionMeta(token, "", "", false)
+}
+
+func (s *serverState) addSessionMeta(token, remoteIP, userAgent string, remember bool) {
 	s.sessionsMu.Lock()
 	defer s.sessionsMu.Unlock()
 	if s.sessions == nil {
 		s.sessions = map[string]bool{}
 	}
-	s.sessions[token] = true
+	if !remember {
+		s.sessions[token] = true
+	}
 	if s.sessionUntil == nil {
 		s.sessionUntil = map[string]time.Time{}
+	}
+	if s.sessionMeta == nil {
+		s.sessionMeta = map[string]sessionMeta{}
 	}
 	now := time.Now()
 	for key, until := range s.sessionUntil {
 		if now.After(until) {
 			delete(s.sessionUntil, key)
 			delete(s.sessions, key)
+			delete(s.sessionMeta, key)
 		}
 	}
 	for len(s.sessions) > 1024 {
@@ -109,10 +144,122 @@ func (s *serverState) addSession(token string) {
 			}
 			delete(s.sessions, key)
 			delete(s.sessionUntil, key)
+			delete(s.sessionMeta, key)
 			break
 		}
 	}
-	s.sessionUntil[token] = now.Add(12 * time.Hour)
+	if remember {
+		s.sessionUntil[token] = now.Add(rememberSessionTTL)
+	} else {
+		s.sessionUntil[token] = now.Add(12 * time.Hour)
+	}
+	ua := strings.TrimSpace(userAgent)
+	if len(ua) > 96 {
+		ua = ua[:96]
+	}
+	id := draftRevision([]byte(token))
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	nowStr := now.UTC().Format(time.RFC3339)
+	s.sessionMeta[token] = sessionMeta{
+		ID:        id,
+		RemoteIP:  remoteIP,
+		UserAgent: ua,
+		CreatedAt: nowStr,
+		LastSeen:  nowStr,
+		Remember:  remember,
+	}
+}
+
+func (s *serverState) touchSession(token, remoteIP, userAgent string) {
+	if token == "" {
+		return
+	}
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if s.sessionMeta == nil {
+		s.sessionMeta = map[string]sessionMeta{}
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	meta, ok := s.sessionMeta[token]
+	if !ok {
+		id := draftRevision([]byte(token))
+		if len(id) > 12 {
+			id = id[:12]
+		}
+		ua := strings.TrimSpace(userAgent)
+		if len(ua) > 96 {
+			ua = ua[:96]
+		}
+		meta = sessionMeta{
+			ID:        id,
+			RemoteIP:  remoteIP,
+			UserAgent: ua,
+			CreatedAt: nowStr,
+			Remember:  strings.HasPrefix(token, "remember."),
+		}
+	}
+	meta.LastSeen = nowStr
+	if remoteIP != "" {
+		meta.RemoteIP = remoteIP
+	}
+	s.sessionMeta[token] = meta
+}
+
+func (s *serverState) listActiveSessions(currentToken string) []map[string]any {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	now := time.Now()
+	out := make([]map[string]any, 0, len(s.sessionMeta))
+	for tok, meta := range s.sessionMeta {
+		if until, limited := s.sessionUntil[tok]; limited && now.After(until) {
+			delete(s.sessionUntil, tok)
+			delete(s.sessions, tok)
+			delete(s.sessionMeta, tok)
+			continue
+		}
+		if !meta.Remember && !s.sessions[tok] {
+			delete(s.sessionMeta, tok)
+			continue
+		}
+		out = append(out, map[string]any{
+			"id":        meta.ID,
+			"remoteIp":  meta.RemoteIP,
+			"userAgent": meta.UserAgent,
+			"createdAt": meta.CreatedAt,
+			"lastSeen":  meta.LastSeen,
+			"remember":  meta.Remember,
+			"current":   tok == currentToken,
+		})
+	}
+	return out
+}
+
+func (s *serverState) revokeAllSessions(currentToken string, keepCurrent bool) int {
+	s.sessionsMu.Lock()
+	tokens := make([]string, 0, len(s.sessions)+len(s.sessionMeta))
+	seen := map[string]bool{}
+	for tok := range s.sessions {
+		seen[tok] = true
+		tokens = append(tokens, tok)
+	}
+	for tok := range s.sessionMeta {
+		if !seen[tok] {
+			tokens = append(tokens, tok)
+		}
+	}
+	s.sessionsMu.Unlock()
+	revoked := 0
+	for _, tok := range tokens {
+		if keepCurrent && tok == currentToken {
+			continue
+		}
+		if s.revokeSession(tok) == nil {
+			revoked++
+		}
+	}
+	return revoked
 }
 
 func (s *serverState) hasSession(token string) bool {
@@ -127,6 +274,7 @@ func (s *serverState) clearSessions() {
 	defer s.sessionsMu.Unlock()
 	s.sessions = map[string]bool{}
 	s.sessionUntil = map[string]time.Time{}
+	s.sessionMeta = map[string]sessionMeta{}
 }
 
 func (s *serverState) sessionCount() int {

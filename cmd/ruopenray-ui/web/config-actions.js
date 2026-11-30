@@ -78,7 +78,10 @@ export function createConfigActions({
       const operationId = typeof options.onProgress === 'function' ? createApplyOperationId() : '';
       let result;
       try {
-        const pending = request('/api/config/apply', { method: 'POST', body: JSON.stringify({ config: parsed, expectedConfigRevision: state.activeConfigRevision, expectedDraftRevision, ...(operationId ? { operationId } : {}) }) });
+        const applyBody = { config: parsed, expectedDraftRevision };
+        if (state.activeConfigRevision) applyBody.expectedConfigRevision = state.activeConfigRevision;
+        if (operationId) applyBody.operationId = operationId;
+        const pending = request('/api/config/apply', { method: 'POST', body: JSON.stringify(applyBody) });
         if (operationId) {
           progress = watchConfigApplyProgress({ operationId, request, onProgress: options.onProgress,
             isCurrent: () => generation === applyGeneration && String(state.token || '') === sessionToken
@@ -111,6 +114,10 @@ export function createConfigActions({
       state.jsonDraft = state.appliedConfigText;
       state.serverDraftExists = Boolean(result.draft?.exists);
       state.serverDraftRevision = result.draft?.revision || '';
+      if (typeof result.draft?.activeRevision === 'string' && result.draft.activeRevision) {
+        state.activeConfigRevision = result.draft.activeRevision;
+        state.activeConfigConflict = false;
+      }
       state.serverDraftSavedAt = '';
       state.serverDraftError = '';
       state.configAnalysis = result.analysis || null;
@@ -297,6 +304,16 @@ function configApplyFailure(error) {
       title: hotRouting ? 'Ошибка горячего применения правил' : 'Ошибка перезапуска Xray',
       body: [String(reason), recovery, 'Черновик сохранён.'].filter(Boolean).join('\n'),
       technical: JSON.stringify(payload.restart, null, 2)
+    } };
+  }
+  if (error?.status === 409 && payload?.conflict === true) {
+    const message = String(payload?.error || 'Активная конфигурация изменилась. Загрузите изменения перед применением; ваш черновик сохранён.');
+    return { message, details: {
+      forMessage: message,
+      summary: 'Технические подробности',
+      title: 'Конфликт версий конфигурации',
+      body: 'Конфигурация на роутере изменилась после последней загрузки. Ваш черновик сохранён — нажмите «Загрузить актуальный черновик», чтобы синхронизироваться с роутером перед применением.',
+      technical: JSON.stringify(payload, null, 2)
     } };
   }
   const hasResponse = typeof error?.status === 'number' || payload !== undefined;

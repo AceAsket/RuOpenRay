@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,15 @@ func (s *serverState) subscriptionStorePath() string {
 }
 
 func (s *serverState) readSubscriptionStore() rsubscription.Store {
-	return rsubscription.LoadStore(s.subscriptionStorePath())
+	store := rsubscription.LoadStore(s.subscriptionStorePath())
+	for i := range store.Pools {
+		if strings.HasPrefix(store.Pools[i].URL, secretBoxPrefix) {
+			if plain, err := s.decryptSecret(store.Pools[i].URL); err == nil {
+				store.Pools[i].URL = plain
+			}
+		}
+	}
+	return store
 }
 
 func (s *serverState) writeSubscriptionStore(store rsubscription.Store) error {
@@ -37,7 +46,19 @@ func (s *serverState) writeSubscriptionStoreRaw(store rsubscription.Store) error
 	if err := os.MkdirAll(s.cfg.DataDir, 0700); err != nil {
 		return err
 	}
-	body, err := json.MarshalIndent(store, "", "  ")
+	stored := store
+	if len(store.Pools) > 0 {
+		stored.Pools = make([]rsubscription.Pool, len(store.Pools))
+		copy(stored.Pools, store.Pools)
+		for i := range stored.Pools {
+			if u, err := url.Parse(stored.Pools[i].URL); err == nil && u.User != nil {
+				if enc, err := s.encryptSecret(stored.Pools[i].URL); err == nil {
+					stored.Pools[i].URL = enc
+				}
+			}
+		}
+	}
+	body, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -28,6 +28,24 @@ GET /api/version
 
 Для снижения нагрузки на роутер при наблюдении в реальном времени доступны SSE-потоки `GET /api/events/logs` и `GET /api/events/domain-monitor` (`text/event-stream`).
 
+## Production-возможности (v0.7.0)
+
+- **Управление сессиями и Audit Log:**
+  - `GET /api/auth/sessions` — список активных сессий (`remoteIp`, `userAgent`, `lastSeen`, `current`, `remember`; сырые токены не возвращаются).
+  - `POST /api/auth/sessions/revoke-all` (`{"keepCurrent": true|false}`) — завершить все остальные сессии или выйти везде.
+  - `GET /api/audit-log?limit=100` — кольцевой журнал административных действий (логины, смена пароля, применение конфигурации/firewall, бэкапы, failover-переключения).
+  - В `GET /api/status` (`app.defaultPassword`) и `GET /api/auth/check` (`defaultPassword`) возвращается признак использования стандартного пароля `admin`.
+- **Шифрование секретов на диске:** пароли интеграций (`adguard.json`, `b4-api.json`), токены уведомлений (`notifications.json`) и Basic Auth в URL подписок (`subscriptions.json`) шифруются AES-256-GCM (`enc:v1:...`) с прозрачной обратной совместимостью со старыми plaintext-файлами.
+- **Портативный JSON-бэкап и миграция:**
+  - `GET /api/backup/portable?includeSecrets=0|1` — выгрузка единого переносимого JSON-пакета (`ruopenray-portable-v1`); по умолчанию секреты скрываются.
+  - `POST /api/backup/portable/preview` — валидация формата, `xray -test` и diff без записи на диск.
+  - `POST /api/backup/portable/restore` — выборочное восстановление с pre-restore бэкапом и сохранением локальных секретов, если они были скрыты при экспорте.
+- **Failover Watchdog и уведомления:**
+  - `GET/POST /api/settings/failover` — опциональный автоконтроль активного узла подписки (`intervalSec`, `failThreshold`, `cooldownSec`, `targetTag`, `notifyLowDiskPct`).
+  - `GET/POST /api/settings/notifications`, `POST /api/settings/notifications/test` — алерты в Telegram, ntfy или Generic Webhook с дедупликацией 10 мин.
+  - Новые метрики в `GET /api/metrics`: `ruopenray_failover_switches_total`, `ruopenray_watchdog_consecutive_failures`, `ruopenray_ipv6_leak_risk`, `ruopenray_default_password`.
+- **Контроль утечек IPv6:** `GET /api/status` (`ipv6`) и `GET /api/firewall/status` (`ipv6`) определяют глобальный IPv6 при активном IPv4 TPROXY; в `POST /api/firewall/apply` поддерживается опция `"ipv6Policy": "block-lan-ipv6"` для блокировки транзитного LAN IPv6.
+
 API 0.2 добавляет `POST /api/logout`: токен отзывается на сервере, remember-сессия
 остаётся отозванной после перезапуска. Обычная сессия действует до 12 часов,
 remember — до 30 дней. Смена пароля делает прежние remember-токены недействительными.

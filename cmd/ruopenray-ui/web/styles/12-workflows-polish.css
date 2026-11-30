@@ -841,3 +841,97 @@ body[data-theme] .server-edit-dialog :is(.server-edit-layout, .server-edit-form,
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+body[data-theme] .default-password-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+body[data-theme] .default-password-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+body[data-theme] .session-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+body[data-theme] .session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+body[data-theme] .session-row.current {
+  border-color: var(--status-good-border);
+}
+
+body[data-theme] .session-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+body[data-theme] .session-row small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+body[data-theme] .audit-log-table-wrap {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  margin-top: 8px;
+}
+
+body[data-theme] .audit-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+body[data-theme] .audit-log-table th,
+body[data-theme] .audit-log-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: top;
+}
+
+body[data-theme] .audit-log-table th {
+  position: sticky;
+  top: 0;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+body[data-theme] .portable-diff-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+body[data-theme] .portable-diff-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}

@@ -588,7 +588,7 @@ func (s *serverState) saveLoggingSettings(payload map[string]any) map[string]any
 		stdout = "Логирование сохранено в конфигурацию Xray. Работающий Xray применит его после перезапуска."
 		restart = map[string]any{"ok": true, "stdout": "Xray не перезапускался"}
 	}
-	return map[string]any{"ok": restart["ok"], "test": test, "backup": backup, "restart": restart, "maintenance": maintenance, "settings": s.loggingSettings(), "stdout": stdout}
+	return map[string]any{"ok": restart["ok"], "test": test, "backup": backup, "restart": restart, "maintenance": maintenance, "settings": s.loggingSettings(), "activeRevision": s.activeConfigRevision(), "stdout": stdout}
 }
 
 func (s *serverState) configuredLogPaths() []string {

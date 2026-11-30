@@ -28,6 +28,9 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 			selected = append(selected, presetID)
 		}
 	}
+	if err := s.checkGeoStorageHeadroom(minGeoUpdateFreeBytes); err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
 	if err := os.MkdirAll(s.cfg.GeoDir, 0o755); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}

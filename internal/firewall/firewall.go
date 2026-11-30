@@ -298,6 +298,10 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	amneziaPolicyMark := NftMark(PayloadString(payload, "amneziaPolicyMark", ""))
 	directDomains := sanitizeMetaDomainList(payload["directDomains"])
 	proxyDomains := sanitizeMetaDomainList(payload["proxyDomains"])
+	ipv6Policy := PayloadString(payload, "ipv6Policy", "warn")
+	if ipv6Policy != "block-lan-ipv6" {
+		ipv6Policy = "warn"
+	}
 	routerBypassIPs := CIDRList(payload["routerBypassIps"])
 	dnatReplyBypass := DnatReplyBypassList(payload["dnatReplyBypass"])
 	localBypass := mergeCIDRLists(
@@ -397,6 +401,14 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		}
 	}
 	chainLines = append(chainLines, "  }")
+	if ipv6Policy == "block-lan-ipv6" {
+		chainLines = append(chainLines,
+			"  chain forward {",
+			"    type filter hook forward priority filter - 5; policy accept;",
+			fmt.Sprintf("    iifname %q ip6 daddr != { ::1/128, fc00::/7, fe80::/10 } drop comment \"RuOpenRay IPv6 Leak Guard\"", lanInterface),
+			"  }",
+		)
+	}
 	meta := map[string]any{
 		"routerMode":           routerMode,
 		"bypassMode":           bypassMode,
@@ -423,10 +435,11 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		"dnatReplyBypass":      DnatReplyBypassMeta(dnatReplyBypass),
 		"directDomains":        directDomains,
 		"proxyDomains":         proxyDomains,
+		"ipv6Policy":           ipv6Policy,
 		"path":                 DefaultNftPath,
 	}
 	metaLine := fmt.Sprintf(
-		"# ruopenray-meta routerMode=%s bypassMode=%s deviceMode=%s devices=%s portMode=%s ports=%s blockQuic=%t dnsIntercept=%t transparentPort=%d lanInterface=%s killSwitch=%t killSwitchDeviceMode=%s killSwitchDevices=%s killSwitchDomainMode=%s killSwitchIps=%s killSwitchDomains=%s directIps=%s proxyIps=%s amneziaPolicyIps=%s amneziaPolicyDomains=%s amneziaPolicyMark=%s routerBypassIps=%s dnatReplyBypass=%s directDomains=%s proxyDomains=%s",
+		"# ruopenray-meta routerMode=%s bypassMode=%s deviceMode=%s devices=%s portMode=%s ports=%s blockQuic=%t dnsIntercept=%t transparentPort=%d lanInterface=%s killSwitch=%t killSwitchDeviceMode=%s killSwitchDevices=%s killSwitchDomainMode=%s killSwitchIps=%s killSwitchDomains=%s directIps=%s proxyIps=%s amneziaPolicyIps=%s amneziaPolicyDomains=%s amneziaPolicyMark=%s routerBypassIps=%s dnatReplyBypass=%s directDomains=%s proxyDomains=%s ipv6Policy=%s",
 		routerMode,
 		bypassMode,
 		deviceMode,
@@ -452,6 +465,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		strings.Join(DnatReplyBypassMeta(dnatReplyBypass), ","),
 		strings.Join(directDomains, ","),
 		strings.Join(proxyDomains, ","),
+		ipv6Policy,
 	)
 	lines := []string{metaLine, "table inet ruopenray {"}
 	lines = append(lines, setLines...)

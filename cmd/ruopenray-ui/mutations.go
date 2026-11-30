@@ -25,7 +25,8 @@ func apiMutatesState(path string) bool {
 		"/dns/check",
 		"/outbounds/check",
 		"/sni/scan",
-		"/backup/full/check",
+		"/backup/full/check", "/backup/portable/preview",
+		"/settings/notifications/test",
 		"/amnezia/preflight", "/amnezia/prepare", "/amnezia/profile/load":
 		return false
 	}

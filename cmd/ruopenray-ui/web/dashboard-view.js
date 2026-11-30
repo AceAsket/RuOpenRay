@@ -67,7 +67,17 @@ function dashboard() {
   const firewall = state.firewallStatus;
   const interceptActive = firewall?.active === true && (firewall.routerMode === 'redirect' || (firewall.ipRule === true && firewall.ipRoute === true));
   const interceptLabel = !firewall ? 'Проверяется' : interceptActive ? 'Включён' : firewall.active ? 'Требует проверки' : 'Выключен';
+  const defaultPasswordBanner = s.app?.defaultPassword === true ? `
+    <section class="panel settings-warning danger default-password-banner" role="alert">
+      <div class="default-password-banner-copy">
+        <strong>Используется стандартный пароль панели (admin)</strong>
+        <span>Для безопасной эксплуатации в локальной сети задайте уникальный пароль (минимум 8 символов).</span>
+      </div>
+      <button class="btn warning" data-tab-jump="settings" data-settings-view-jump="security">Сменить пароль</button>
+    </section>
+  ` : '';
   return `
+    ${defaultPasswordBanner}
     <section class="panel connection-overview" aria-label="Обзор подключения">
       <div class="panel-title"><div><h2>Обзор подключения</h2><span>Локальная сеть и VPN</span></div><button class="btn secondary" data-tab-jump="diagnostics">Проверить соединение</button></div>
       <div class="connection-topology">
@@ -144,6 +154,14 @@ function dashboardWarningItems() {
   if (b4.active && !b4.managedDirectOnly) items.push(`B4 активен: ${b4CompatDetail(b4)}. Не накладывайте его routing/DNS redirect на тот же перехват без явной схемы.`);
   else if (b4.service?.enabled && !b4.externalConfigSafe) items.push('B4 включен в автозапуск: конфигурация внешнего перехвата не подтверждена. Проверьте настройки B4 до совместного запуска с RuOpenRay.');
   else if (b4.api?.authRequired && !b4.api?.authenticated) items.push('B4 API найден, но защищенные методы требуют входа. Подключите API B4 в «Интеграциях».');
+  const ipv6 = state.status?.ipv6 || {};
+  if (ipv6.leakRisk === true) {
+    items.push(ipv6.summary || 'Обнаружен глобальный IPv6 при активном IPv4 TPROXY — часть трафика устройств может обходить Xray по IPv6.');
+  }
+  const failover = state.status?.failover || {};
+  if (failover.enabled === true && Number(failover.consecutiveFails || 0) > 0) {
+    items.push(`Failover watchdog: ${failover.consecutiveFails} неудачных проверок активного туннеля подряд.`);
+  }
   return items;
 }
 
