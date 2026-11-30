@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -130,6 +131,7 @@ func main() {
 		Addr:              addr,
 		Handler:           mux,
 		TLSConfig:         tlsCfg,
+		TLSNextProto:      map[string]func(*http.Server, *tls.Conn, http.Handler){},
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      120 * time.Second,
@@ -146,12 +148,14 @@ func main() {
 			log.Printf("Ошибка плавной остановки HTTP-сервера: %v", err)
 		}
 	}()
-	var serveErr error
-	if tlsCfg != nil {
-		serveErr = server.ListenAndServeTLS("", "")
-	} else {
-		serveErr = server.ListenAndServe()
+	ln, listenErr := net.Listen("tcp", addr)
+	if listenErr != nil {
+		log.Fatal(listenErr)
 	}
+	if tlsCfg != nil {
+		ln = tls.NewListener(ln, tlsCfg)
+	}
+	serveErr := server.Serve(ln)
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		log.Fatal(serveErr)
 	}

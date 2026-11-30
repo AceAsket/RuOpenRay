@@ -63,6 +63,9 @@ export function createSetupActions({
     if (!['direct', 'proxy'].includes(state.setupFallbackMode)) {
       state.setupFallbackMode = typeof setupFallbackModeFromConfig === 'function' ? setupFallbackModeFromConfig() : 'direct';
     }
+    if (!state.setupLanDnsEdited && (state.lanDnsStatus?.adguardLanActive || ['upstream', 'manual'].includes(state.lanDnsStatus?.mode))) {
+      state.setupLanDnsMode = 'keep';
+    }
     state.setupStepNotice = null;
     state.message = '';
     try {
@@ -177,7 +180,8 @@ export function createSetupActions({
       if (dns.mode !== 'keep') {
         const readiness = await waitForLanDnsReadiness({ mode: dns.mode, ensureCurrent });
         if (dns.mode === 'xray' && !readiness?.readiness?.ready) {
-          pushStep(false, 'LAN DNS / dnsmasq', 'DNS inbound Xray еще не слушает 127.0.0.1:10535. Повторите после перезапуска Xray.');
+          const dnsPort = state.dnsInboundPort || state.lanDnsStatus?.suggestedXrayPort || 10535;
+          pushStep(false, 'LAN DNS / dnsmasq', `DNS inbound Xray еще не слушает 127.0.0.1:${dnsPort}. Повторите после перезапуска Xray.`);
           throw new Error('DNS inbound Xray еще не готов');
         }
         snapshot.dnsMutationAttempted = true;

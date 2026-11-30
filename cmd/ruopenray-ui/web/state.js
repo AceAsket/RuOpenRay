@@ -81,6 +81,7 @@ export function createInitialState() {
   setupRollbacking: false,
   setupRollbackResult: null,
   setupLanDnsMode: 'xray',
+  setupLanDnsEdited: false,
   setupLanDnsUpstream: '',
   setupRestartDnsmasq: true,
   setupFallbackMode: '',

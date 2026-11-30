@@ -53,12 +53,18 @@ func (s *serverState) installPlan() map[string]any {
 		"recommendedGeo":  "Nidelon",
 		"recommendedMode": "Экономный режим: без резервных копий, компактный geosite/geoip, удаление лишних dat",
 	}
+	geoStatusWord := func(ok bool) string {
+		if ok {
+			return "найден"
+		}
+		return "нет"
+	}
 	steps := []map[string]any{
 		{"id": "manager", "title": "Пакетный менеджер", "ok": manager == "apk" || manager == "opkg", "detail": manager},
 		{"id": "arch", "title": "Архитектура", "ok": true, "detail": fmt.Sprint(systemArchitecture("github-release")["uname"]) + " / " + xrayAssetName()},
 		{"id": "space", "title": "Свободное место", "ok": storage["leanOk"], "detail": fmt.Sprintf("%s свободно · нужно от %s", byteCount(free), byteCount(leanRequired))},
 		{"id": "xray", "title": "Xray-core", "ok": coreVersion["ok"] == true, "detail": firstLine(fmt.Sprint(coreVersion["stdout"]), "не найден")},
-		{"id": "geo", "title": "Geo-файлы", "ok": geoip["exists"] == true && geosite["exists"] == true, "detail": fmt.Sprintf("geoip.dat: %v · geosite.dat: %v", geoip["exists"], geosite["exists"])},
+		{"id": "geo", "title": "Geo-файлы", "ok": geoip["exists"] == true && geosite["exists"] == true, "detail": fmt.Sprintf("geoip.dat: %s · geosite.dat: %s", geoStatusWord(geoip["exists"] == true), geoStatusWord(geosite["exists"] == true))},
 		{"id": "tproxy", "title": "TPROXY-модули", "ok": tproxyModules["ok"], "detail": tproxyModules["detail"]},
 		{"id": "nand", "title": "Экономия места", "ok": storage["leanOk"], "detail": fmt.Sprintf("экономный режим: %s, полный geo: %s", byteCount(leanRequired), byteCount(fullRequired))},
 		{"id": "service", "title": "Сервис", "ok": true, "detail": "/etc/init.d/" + s.cfg.ServiceName},

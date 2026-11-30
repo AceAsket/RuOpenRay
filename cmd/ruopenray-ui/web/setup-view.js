@@ -226,8 +226,20 @@ function setupStepPrimaryLabel(step, isLast) {
   return 'Продолжить';
 }
 
-function setupStepSecondaryAction(step) {
-  return '';
+function ruPlural(value, one, few, many) {
+  const n = Math.abs(Number(value) || 0) % 100;
+  const m = n % 10;
+  if (n > 10 && n < 20) return many;
+  if (m === 1) return one;
+  if (m >= 2 && m <= 4) return few;
+  return many;
+}
+
+function setupLanDnsLabel() {
+  if (state.setupLanDnsMode === 'xray') return 'через Xray';
+  if (state.setupLanDnsMode === 'upstream') return state.setupLanDnsUpstream ? `внешний (${state.setupLanDnsUpstream})` : 'внешний DNS';
+  if (state.lanDnsStatus?.adguardLanActive) return 'AdGuard Home (без изменений)';
+  return 'без изменений';
 }
 
 function setupStepNotice() {
@@ -242,11 +254,18 @@ function setupStepNotice() {
 function setupWizardStepBody(readiness, diskFree, snapshot, result, rollback) {
   const step = state.setupStep || 'connection';
   const proxyCount = proxyOutboundsSafe().length;
-  const fwMode = state.firewallRouterMode || state.firewallStatus?.routerMode || 'off';
+  const fwMode = ['tproxy', 'redirect'].includes(state.firewallRouterMode)
+    ? state.firewallRouterMode
+    : ['tproxy', 'redirect'].includes(state.firewallStatus?.routerMode)
+      ? state.firewallStatus.routerMode
+      : 'tproxy';
+  const dnsLabel = setupLanDnsLabel();
   if (step === 'connection') {
     const xrayReady = Boolean(state.status?.core?.available);
     const geoReady = Boolean(state.geoStatus?.geoip?.exists && state.geoStatus?.geosite?.exists);
     const subscriptionCount = Array.isArray(state.subscriptionPools) ? state.subscriptionPools.length : 0;
+    const exitsText = `${proxyCount} ${ruPlural(proxyCount, 'доступный выход', 'доступных выхода', 'доступных выходов')}`;
+    const subsText = subscriptionCount ? ` · ${subscriptionCount} ${ruPlural(subscriptionCount, 'подписка', 'подписки', 'подписок')}` : '';
     return `<section class="setup-step-panel setup-simple-step">
       <div class="setup-simple-hero">
         <span class="setup-kicker">Шаг 1</span>
@@ -262,7 +281,7 @@ function setupWizardStepBody(readiness, diskFree, snapshot, result, rollback) {
         <div>
           <span>${proxyCount ? 'Подключение найдено' : 'Подключения пока нет'}</span>
           <strong>${proxyCount ? escapeHtml(activeProxyName()) : 'Сервер или подписка'}</strong>
-          <small>${proxyCount ? `${proxyCount} доступных выходов${subscriptionCount ? ` · ${subscriptionCount} подписок` : ''}` : 'Добавьте данные, которые выдал провайдер VPN или прокси.'}</small>
+          <small>${proxyCount ? `${exitsText}${subsText}` : 'Добавьте данные, которые выдал провайдер VPN или прокси.'}</small>
         </div>
       </div>
       <div class="setup-big-actions">
@@ -321,179 +340,10 @@ function setupWizardStepBody(readiness, diskFree, snapshot, result, rollback) {
       <details class="setup-technical-details">
         <summary>Дополнительные параметры</summary>
         <div class="setup-advanced-summary">
-          <span>DNS через Xray</span><span>${escapeHtml(String(fwMode).toUpperCase())} для LAN</span><span>Локальная сеть доступна напрямую</span>
+          <span>DNS: ${escapeHtml(dnsLabel)}</span><span>${escapeHtml(String(fwMode).toUpperCase())} для LAN</span><span>Локальная сеть доступна напрямую</span>
           <button class="btn secondary compact" type="button" data-tab-jump="routing" data-routing-view-jump="intercept">Выбрать устройства</button>
         </div>
       </details>
-    </section>`;
-  }
-  if (step === 'environment') {
-    return `<section class="setup-step-panel">
-      <h3>Проверка роутера</h3>
-      <p>Сначала мастер проверяет, готов ли роутер: Xray, geo-файлы, свободное место, прокси-сервер, входящий поток перехвата, firewall и LAN DNS. Красные пункты лучше исправить до применения.</p>
-      <div class="setup-readiness">
-        ${readiness.items.map((item) => `<article class="${item.ok ? 'ok' : item.warn ? 'warn' : 'bad'}">
-          <span>${item.ok ? '✓' : item.warn ? '!' : '×'}</span>
-          <div>
-            <strong>${escapeHtml(item.title)}</strong>
-            <small>${escapeHtml(item.detail)}</small>
-          </div>
-        </article>`).join('')}
-      </div>
-      <div class="setup-choice-grid compact">
-        <article><span>Свободно</span><strong>${escapeHtml(byteSize(diskFree))}</strong><small>Если места мало, используйте компактные geo и обновляйте без резервной копии.</small></article>
-        <article><span>Прокси</span><strong>${proxyCount}</strong><small>Нужен хотя бы один сервер или подписка.</small></article>
-        <article><span>Firewall</span><strong>${escapeHtml(String(fwMode).toUpperCase())}</strong><small>Фактический режим сверяется перед финальным применением.</small></article>
-      </div>
-    </section>`;
-  }
-  if (step === 'configure') {
-    const defaultRoute = readiness.items.find((item) => item.key === 'defaultRoute');
-    const transparent = readiness.items.find((item) => item.key === 'transparent');
-    const ruleCount = Number((state.config?.routing?.rules || []).length || 0);
-    return `<section class="setup-step-panel">
-      <div class="setup-section-head">
-        <div>
-          <h3>Настройка трафика</h3>
-          <p>Соберите рабочую схему на одном экране: DNS, прокси, маршрутизация и перехват LAN. Подробные редакторы открываются отдельно и возвращают вас в этот шаг.</p>
-        </div>
-        <span class="status-chip ${proxyCount && defaultRoute?.ok && transparent?.ok ? 'ok' : 'warn'}">${proxyCount && defaultRoute?.ok && transparent?.ok ? 'основа готова' : 'нужно настроить'}</span>
-      </div>
-      <div class="setup-config-grid">
-        <article class="setup-config-card">
-          <div class="setup-config-card-head">
-            <div><span>01</span><strong>DNS для LAN</strong></div>
-            <small>${escapeHtml(state.setupLanDnsMode === 'xray' ? 'через Xray' : state.setupLanDnsMode === 'upstream' ? 'внешний DNS' : 'без изменений')}</small>
-          </div>
-          <p>Куда dnsmasq будет отправлять запросы устройств локальной сети.</p>
-          ${setupLanDnsBlock()}
-        </article>
-        <article class="setup-config-card">
-          <div class="setup-config-card-head">
-            <div><span>02</span><strong>Сервер и правила</strong></div>
-            <small>${proxyCount ? `${proxyCount} прокси` : 'нет прокси'}</small>
-          </div>
-          <p>Активный выход: <strong>${escapeHtml(activeProxyName())}</strong>. Правил маршрутизации: <strong>${ruleCount}</strong>.</p>
-          <div class="setup-inline-actions">
-            <button class="btn" type="button" data-tab-jump="servers">Серверы</button>
-            <button class="btn secondary" type="button" data-tab-jump="routing" data-routing-view-jump="rules">Правила</button>
-            <button class="btn secondary" type="button" data-import-dialog="server">Добавить сервер</button>
-          </div>
-        </article>
-        <article class="setup-config-card ${defaultRoute?.ok ? 'ok' : 'warn'}">
-          <div class="setup-config-card-head">
-            <div><span>03</span><strong>Остальной трафик</strong></div>
-            <small>${defaultRoute?.ok ? 'правило найдено' : 'нужно правило'}</small>
-          </div>
-          <p>${escapeHtml(defaultRoute?.detail || 'Мастер добавит финальное правило для LAN-трафика, который не совпал с правилами выше.')}</p>
-          <div class="setup-inline-actions">
-            <button class="btn" type="button" data-action="setupPrepareDraft">Подготовить черновик</button>
-            <button class="btn secondary" type="button" data-tab-jump="routing" data-routing-view-jump="rules">Проверить порядок</button>
-          </div>
-        </article>
-        <article class="setup-config-card ${transparent?.ok ? 'ok' : 'warn'}">
-          <div class="setup-config-card-head">
-            <div><span>04</span><strong>Перехват LAN</strong></div>
-            <small>${escapeHtml(String(fwMode).toUpperCase())}</small>
-          </div>
-          <p>${escapeHtml(transparent?.detail || 'Мастер подготовит transparent inbound и firewall для выбранных LAN-клиентов.')}</p>
-          <div class="setup-inline-actions">
-            <button class="btn" type="button" data-tab-jump="routing" data-routing-view-jump="intercept">Перехват</button>
-            <button class="btn secondary" type="button" data-tab-jump="routing" data-routing-view-jump="leaks">Защита от утечек</button>
-          </div>
-        </article>
-      </div>
-    </section>`;
-  }
-  if (step === 'mode') {
-    return `<section class="setup-step-panel">
-      <h3>Режим работы</h3>
-      <p>Выберите, как RuOpenRay должен работать после мастера. Сейчас мастер готовит самостоятельный режим: DNS, входящий поток перехвата, правила обхода локальной сети и firewall-перехват.</p>
-      <div class="setup-mode-grid">
-        <article class="active">
-          <strong>LAN через Xray</strong>
-          <span>Устройства из LAN попадают в Xray, а правила решают: через прокси, напрямую или заблокировать.</span>
-        </article>
-        <article>
-          <strong>Выбранные клиенты</strong>
-          <span>Настраивается в разделе перехвата: можно ограничить схему конкретными IP/MAC.</span>
-          <button class="btn secondary" type="button" data-tab-jump="routing" data-routing-view-jump="intercept">Открыть перехват</button>
-        </article>
-        <article>
-          <strong>Защита от утечек</strong>
-          <span>Для доменов/IP, которые нельзя выпускать наружу без Xray.</span>
-          <button class="btn secondary" type="button" data-tab-jump="routing" data-routing-view-jump="leaks">Открыть защиту</button>
-        </article>
-      </div>
-    </section>`;
-  }
-  if (step === 'dns') {
-    return `<section class="setup-step-panel">
-      <h3>DNS для LAN</h3>
-      <p>Можно оставить текущий DNS, направить dnsmasq в Xray DNS или использовать внешний DNS, Pi-hole либо AdGuard Home. Для режима через Xray мастер проверит, что DNS-вход Xray действительно слушает порт.</p>
-      ${setupLanDnsBlock()}
-    </section>`;
-  }
-  if (step === 'server') {
-    return `<section class="setup-step-panel">
-      <h3>Прокси-сервер</h3>
-      <p>Добавьте сервер или подписку, затем проверьте доступность. Мастер не продолжит безопасно, если в конфигурации нет ни одного прокси-направления.</p>
-      <div class="setup-choice-grid compact">
-        <article><span>Прокси</span><strong>${proxyCount}</strong><small>${proxyCount ? 'Можно продолжать.' : 'Добавьте VLESS/VMess/Trojan/SS ссылку или подписку.'}</small></article>
-        <article><span>Активный сервер</span><strong>${escapeHtml(activeProxyName())}</strong><small>Основные правила “через прокси” будут вести сюда, если не выбран балансировщик.</small></article>
-        <article><span>Проверка</span><strong>${escapeHtml(lastServerCheckText())}</strong><small>TCP/HTTP проверку можно запустить в разделе “Серверы”.</small></article>
-      </div>
-      <div class="setup-inline-actions">
-        <button class="btn" type="button" data-tab-jump="servers">Открыть серверы</button>
-        <button class="btn secondary" type="button" data-import-dialog="server">Добавить сервер</button>
-      </div>
-    </section>`;
-  }
-  if (step === 'routing') {
-    return `<section class="setup-step-panel">
-      <h3>Маршрутизация</h3>
-      <p>Добавьте подборки или свои правила до финального применения. Мастер подготовит служебные правила выше пользовательских: локальные сети напрямую, DNS в DNS-выход Xray, домены прокси-серверов напрямую.</p>
-      <div class="setup-choice-grid compact">
-        <article><span>Правила</span><strong>${escapeHtml(String((state.config?.routing?.rules || []).length || 0))}</strong><small>Порядок важен: выше = раньше.</small></article>
-        <article><span>Geo Doctor</span><strong>${escapeHtml(geoDoctorText())}</strong><small>Geo-ссылки проверяются вместе с конфигурацией.</small></article>
-        <article><span>Черновик</span><strong>${state.serverDraftExists ? 'есть' : 'нет'}</strong><small>Перед применением мастер еще раз проверит Xray.</small></article>
-      </div>
-      <div class="setup-inline-actions">
-        <button class="btn" type="button" data-tab-jump="routing" data-routing-view-jump="rules">Открыть правила</button>
-        <button class="btn secondary" type="button" data-action="setupPrepareDraft">Подготовить служебные правила</button>
-      </div>
-    </section>`;
-  }
-  if (step === 'fallback') {
-    const defaultRoute = readiness.items.find((item) => item.key === 'defaultRoute');
-    const target = defaultRoute?.ok ? defaultRoute.detail : 'Финальное правило еще не подготовлено.';
-    return `<section class="setup-step-panel">
-      <h3>Остальной трафик</h3>
-      <p>Это финальное правило для LAN-трафика, который уже попал в <code>transparent_ipv4</code>, но не совпал ни с одним пользовательским правилом выше. Без явного правила Xray использует первый outbound в конфиге, и это сложно заметить при диагностике.</p>
-      <div class="setup-choice-grid compact">
-        <article class="${defaultRoute?.ok ? 'ok' : 'warn'}"><span>Финальное правило</span><strong>${defaultRoute?.ok ? 'найдено' : 'не найдено'}</strong><small>${escapeHtml(target)}</small></article>
-        <article><span>Порядок</span><strong>последним</strong><small>Правила выше сохраняют приоритет: подборки, свои домены, direct/block и служебные исключения сработают раньше.</small></article>
-        <article><span>Назначение</span><strong>${escapeHtml(activeProxyName())}</strong><small>Мастер направит остальной LAN-трафик в первый пользовательский proxy, если отдельный балансировщик не выбран вручную.</small></article>
-      </div>
-      <div class="setup-inline-actions">
-        <button class="btn" type="button" data-action="setupPrepareDraft">Подготовить правило</button>
-        <button class="btn secondary" type="button" data-tab-jump="routing" data-routing-view-jump="rules">Открыть маршруты</button>
-      </div>
-    </section>`;
-  }
-  if (step === 'firewall') {
-    return `<section class="setup-step-panel">
-      <h3>Перехват трафика</h3>
-      <p>Firewall-часть решает, какой LAN-трафик попадет в Xray. Перед применением смотрите preview правил nftables, особенно если ограничиваете клиентов или выбираете все порты.</p>
-      <div class="setup-choice-grid compact">
-        <article><span>Политика</span><strong>${escapeHtml(String(state.firewallBypassMode || 'off').toUpperCase())}</strong><small>Определяет, что отсекать до попадания трафика в Xray.</small></article>
-        <article><span>Режим</span><strong>${escapeHtml(String(fwMode).toUpperCase())}</strong><small>TPROXY работает с TCP/UDP. REDIRECT проще, но только для TCP.</small></article>
-        <article><span>Порты</span><strong>${state.firewallPortMode === 'all' ? 'Все' : escapeHtml(firewallPorts().join(', ') || '80, 443')}</strong><small>${state.firewallBlockQuic ? 'QUIC будет блокироваться.' : 'QUIC не блокируется.'}</small></article>
-      </div>
-      <div class="setup-inline-actions">
-        <button class="btn" type="button" data-tab-jump="routing" data-routing-view-jump="intercept">Открыть перехват</button>
-        <button class="btn secondary" type="button" data-tab-jump="routing" data-routing-view-jump="leaks">Защита от утечек</button>
-      </div>
     </section>`;
   }
   const allTraffic = state.setupFallbackMode === 'proxy';
@@ -501,6 +351,8 @@ function setupWizardStepBody(readiness, diskFree, snapshot, result, rollback) {
   const complete = result?.phase === 'complete' && result.ok;
   const connectionVerified = complete && result.connectionVerified === true;
   const coreReady = Boolean(state.status?.core?.available);
+  const exitsText = `${proxyCount} ${ruPlural(proxyCount, 'доступный выход', 'доступных выхода', 'доступных выходов')}`;
+  const rulesText = `${readiness.proxyRuleCount} ${ruPlural(readiness.proxyRuleCount, 'правило', 'правила', 'правил')}`;
   return `<section class="setup-step-panel setup-simple-step setup-launch-step ${complete ? 'complete' : ''}">
     <div class="setup-simple-hero">
       <span class="setup-kicker">Шаг 3</span>
@@ -510,19 +362,19 @@ function setupWizardStepBody(readiness, diskFree, snapshot, result, rollback) {
     ${complete && !connectionVerified ? '<section class="setup-callout warn"><div><strong>Проверьте соединение</strong><span>Успешное применение настроек не подтверждает доступность VPN. Откройте панель и запустите проверку соединения.</span></div><button class="btn secondary" type="button" data-tab-jump="dashboard">Открыть панель</button></section>' : ''}
     ${coreReady ? '' : '<section class="setup-callout warn"><div><strong>Сначала установите Xray</strong><span>Без ядра Xray мастер не сможет запустить подключение.</span></div><button class="btn warning" type="button" data-action="openInstallWizard">Установить Xray</button></section>'}
     <div class="setup-launch-summary">
-      <article><span>Подключение</span><strong>${proxyCount ? escapeHtml(activeProxyName()) : 'Не выбрано'}</strong><small>${setupTrafficTarget(state)?.kind === 'balancer' ? 'Группа серверов' : 'Сервер'} · ${proxyCount} доступных выходов</small></article>
-      <article><span>Через подключение</span><strong>${allTraffic ? 'Весь интернет' : `${readiness.proxyRuleCount} правил`}</strong><small>${allTraffic ? 'Кроме локальной сети и служебных адресов' : 'Остальной интернет — напрямую'}</small></article>
+      <article><span>Подключение</span><strong>${proxyCount ? escapeHtml(activeProxyName()) : 'Не выбрано'}</strong><small>${setupTrafficTarget(state)?.kind === 'balancer' ? 'Группа серверов' : 'Сервер'} · ${exitsText}</small></article>
+      <article><span>Через подключение</span><strong>${allTraffic ? 'Весь интернет' : rulesText}</strong><small>${allTraffic ? 'Кроме локальной сети и служебных адресов' : 'Остальной интернет — напрямую'}</small></article>
       <article><span>Устройства</span><strong>Локальная сеть</strong><small>Охват можно ограничить позднее</small></article>
     </div>
     <section class="setup-auto-plan">
       <strong>${state.setupApplying ? 'Запускаю и проверяю' : 'Мастер сделает автоматически'}</strong>
-      <div><span>✓ Сохранит точку отката</span><span>✓ Проверит подключение</span><span>✓ Настроит DNS</span><span>✓ Включит маршрутизацию</span></div>
+      <div><span>✓ Сохранит точку отката</span><span>✓ Проверит подключение</span><span>✓ ${state.setupLanDnsMode === 'keep' ? 'Сохранит текущий DNS' : 'Настроит DNS'}</span><span>✓ Включит маршрутизацию</span></div>
     </section>
     ${resultBlock(result, rollback)}
     <details class="setup-technical-details">
       <summary>Резервная копия и технические параметры</summary>
       ${setupSnapshotBlock(snapshot)}
-      <div class="setup-advanced-summary"><span>DNS: ${escapeHtml(state.setupLanDnsMode === 'xray' ? 'через Xray' : state.setupLanDnsMode)}</span><span>Перехват: ${escapeHtml(String(fwMode).toUpperCase())}</span></div>
+      <div class="setup-advanced-summary"><span>DNS: ${escapeHtml(dnsLabel)}</span><span>Перехват: ${escapeHtml(String(fwMode).toUpperCase())}</span></div>
       ${setupLanDnsBlock()}
     </details>
   </section>`;
@@ -592,21 +444,6 @@ function activeProxyName() {
   return tag ? proxyDisplayName(tag, state.serverMeta?.[tag]) : 'не выбран';
 }
 
-function lastServerCheckText() {
-  const checks = state.serverChecks || {};
-  const values = Object.values(checks).filter(Boolean);
-  const best = values.find((item) => Number.isFinite(Number(item.latencyMs)));
-  return best ? `${Math.round(Number(best.latencyMs))} мс` : 'не проверялись';
-}
-
-function geoDoctorText() {
-  const audit = state.geoStatus?.audit;
-  const missing = Number(audit?.summary?.missing || 0);
-  if (missing > 0) return `${missing} проблем`;
-  if (audit?.summary) return 'ок';
-  return 'не запускался';
-}
-
 function setupPage() {
   const readiness = setupReadiness();
   if (!['direct', 'proxy'].includes(state.setupFallbackMode)) {
@@ -663,7 +500,6 @@ function setupPage() {
           ${setupWizardStepBody(readiness, diskFree, snapshot, result, rollback)}
           <div class="setup-actions setup-step-actions">
             <button class="btn secondary" type="button" data-action="setupStepBack" ${activeIndex <= 0 || state.setupApplying || state.setupRollbacking ? 'disabled' : ''}>Назад</button>
-            ${setupStepSecondaryAction(currentStep?.id)}
             <button class="btn warning" type="button" data-action="${primaryAction}" ${primaryDisabled ? 'disabled' : ''}>${setupStepPrimaryLabel(currentStep?.id, isLast)}</button>
           </div>
         </div>
@@ -710,7 +546,7 @@ function installWizardDialog() {
           <article><span>Пакетный менеджер</span><strong>${escapeHtml(plan?.packageManager || 'проверяем')}</strong></article>
           <article><span>Архитектура</span><strong>${escapeHtml(plan?.arch?.uname || plan?.arch?.goarch || 'проверяем')}</strong></article>
           <article><span>Свободно</span><strong>${escapeHtml(plan?.disk?.free ? byteSize(plan.disk.free) : 'проверяем')}</strong></article>
-          <article><span>Geo-файлы</span><strong>${geoReady ? 'готовы' : 'после установки'}</strong></article>
+          <article><span>Geo-файлы</span><strong>${geoReady ? 'готовы' : state.status?.core?.available ? 'не загружены' : 'после установки'}</strong></article>
         </div>
         <section class="install-command-card">
           <div>

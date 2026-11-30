@@ -268,3 +268,50 @@ test('settings security section renders read-only token controls and one-time ge
   assert.match(html, /rro_test_secret_token_value/);
   assert.match(html, /data-action="revokeReadOnlyToken"/);
 });
+
+test('openSetupWizard preserves AdGuard/upstream DNS by default and renders Russian DNS summary and plurals', async () => {
+  const { createSetupActions } = await import('../cmd/ruopenray-ui/web/setup-actions.js');
+  const { createSetupView } = await import('../cmd/ruopenray-ui/web/setup-view.js');
+  const state = {
+    tab: 'dashboard',
+    setupStep: 'launch',
+    setupFallbackMode: 'direct',
+    setupLanDnsMode: 'xray',
+    setupLanDnsEdited: false,
+    firewallRouterMode: 'tproxy',
+    status: { core: { available: true }, service: { running: true } },
+    lanDnsStatus: { mode: 'upstream', adguardLanActive: true, servers: ['127.0.0.1#10536'] },
+    config: {
+      outbounds: [
+        { tag: 'vpn-1', protocol: 'vless' },
+        { tag: 'vpn-2', protocol: 'vless' },
+        { tag: 'direct', protocol: 'freedom' }
+      ],
+      routing: { rules: [] }
+    },
+    installPlan: {}
+  };
+  const actions = createSetupActions({
+    state,
+    request: async () => ({ ok: true }),
+    render() {},
+    restoreSetupSnapshot: async () => null,
+    setupFallbackModeFromConfig: () => 'direct'
+  });
+  await actions.openSetupWizard();
+  assert.equal(state.setupLanDnsMode, 'keep');
+
+  const html = createSetupView({
+    state,
+    escapeHtml,
+    byteSize: String,
+    shellQuote: String,
+    setupReadiness: () => ({ canApply: true, proxyRuleCount: 3, items: [] }),
+    loadSetupSnapshot: () => null
+  }).setupPage();
+  assert.match(html, /DNS: AdGuard Home \(без изменений\)/);
+  assert.doesNotMatch(html, /DNS: keep/);
+  assert.match(html, /Сохранит текущий DNS/);
+  assert.match(html, /3 правила/);
+  assert.match(html, /2 доступных выхода/);
+});

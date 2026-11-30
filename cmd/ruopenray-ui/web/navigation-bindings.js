@@ -153,6 +153,7 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
   document.querySelectorAll('[data-setup-dns-mode]').forEach((button) => {
     button.addEventListener('click', () => {
       state.setupLanDnsMode = button.dataset.setupDnsMode;
+      state.setupLanDnsEdited = true;
       if (state.setupLanDnsMode === 'upstream' && !state.setupLanDnsUpstream) {
         state.setupLanDnsUpstream = state.lanDnsUpstream || state.lanDnsStatus?.servers?.[0] || '';
       }
