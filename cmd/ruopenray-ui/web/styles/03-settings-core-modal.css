@@ -1112,9 +1112,13 @@ select {
   background-repeat: no-repeat;
 }
 
-select::-ms-expand,
+select::-ms-expand {
+  display: none;
+}
+
 select::picker-icon {
   display: none;
+  content: none;
 }
 
 .table {
