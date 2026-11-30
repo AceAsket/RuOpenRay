@@ -21,11 +21,12 @@ var embeddedFiles embed.FS
 var (
 	stylesBundleOnce  sync.Once
 	stylesBundleBytes []byte
+	stylesBundleGzip  []byte
 	cssImportPattern  = regexp.MustCompile(`(?m)^@import\s+url\(['"]\.\/(styles\/[A-Za-z0-9._-]+\.css)['"]\);\s*$`)
 	staticETagCache   sync.Map
 )
 
-func bundledStylesCSS() []byte {
+func bundledStylesCSS() ([]byte, []byte) {
 	stylesBundleOnce.Do(func() {
 		raw, err := embeddedFiles.ReadFile("web/styles.css")
 		if err != nil {
@@ -46,8 +47,15 @@ func bundledStylesCSS() []byte {
 			out.WriteByte('\n')
 		}
 		stylesBundleBytes = out.Bytes()
+		var gzBuf bytes.Buffer
+		if gz, gzErr := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed); gzErr == nil {
+			_, _ = gz.Write(stylesBundleBytes)
+			if gz.Close() == nil {
+				stylesBundleGzip = gzBuf.Bytes()
+			}
+		}
 	})
-	return stylesBundleBytes
+	return stylesBundleBytes, stylesBundleGzip
 }
 
 func staticETag(key string, body []byte) string {
@@ -76,9 +84,10 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body []byte
+	var precompressed []byte
 	var err error
 	if path == "styles.css" {
-		body = bundledStylesCSS()
+		body, precompressed = bundledStylesCSS()
 	}
 	if len(body) == 0 {
 		body, err = embeddedFiles.ReadFile(fullPath)
@@ -93,10 +102,12 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("cache-control", "no-cache")
 	w.Header().Set("x-ruopenray-version", appVersion)
 	if path == "index.html" {
-		versionQuery := "?v=" + strings.NewReplacer(" ", "-", "\"", "", "'", "").Replace(appVersion)
+		safeVersion := strings.NewReplacer(" ", "-", "\"", "", "'", "", "<", "", ">", "", "&", "").Replace(appVersion)
+		versionQuery := "?v=" + safeVersion
 		text := string(body)
 		text = strings.ReplaceAll(text, `href="/styles.css"`, `href="/styles.css`+versionQuery+`"`)
 		text = strings.ReplaceAll(text, `src="/app.js"`, `src="/app.js`+versionQuery+`"`)
+		text = strings.Replace(text, `</head>`, `  <meta name="ruopenray-version" content="`+safeVersion+`" />`+"\n  </head>", 1)
 		body = []byte(text)
 	}
 	etag := staticETag(path+"@"+appVersion, body)
@@ -108,6 +119,10 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if len(body) >= 512 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Add("Vary", "Accept-Encoding")
+		if len(precompressed) > 0 {
+			_, _ = w.Write(precompressed)
+			return
+		}
 		gz, gzErr := gzip.NewWriterLevel(w, gzip.BestSpeed)
 		if gzErr == nil {
 			_, _ = gz.Write(body)

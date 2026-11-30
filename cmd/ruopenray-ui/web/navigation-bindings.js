@@ -1,4 +1,4 @@
-export function bindNavigationControls({ state, render, configureLogTimer, onTabChange, onSetupStepChange, onRoutingViewChange }) {
+export function bindNavigationControls({ state, render, configureLogTimer, onTabChange, onSetupStepChange, onRoutingViewChange, onSettingsViewChange }) {
   function finishNavigation() {
     render();
     if (typeof configureLogTimer === 'function') configureLogTimer();
@@ -113,6 +113,7 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
       state.settingsView = button.dataset.settingsView;
       state.message = '';
       render();
+      onSettingsViewChange?.(state.settingsView);
     });
   });
   document.querySelectorAll('[data-compat-view]').forEach((button) => {
@@ -178,13 +179,68 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
   });
 }
 
+let modalTriggerElement = null;
+let modalFocusTrapInstalled = false;
+
+function focusableInside(container) {
+  if (!container?.querySelectorAll) return [];
+  return [...container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => !el.hidden && el.offsetParent !== null);
+}
+
+function installModalFocusTrap() {
+  if (modalFocusTrapInstalled || typeof document === 'undefined' || !document.addEventListener) return;
+  modalFocusTrapInstalled = true;
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    const modal = document.querySelector?.('[data-modal]');
+    if (!modal) return;
+    const items = focusableInside(modal);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !modal.contains?.(document.activeElement)) {
+        event.preventDefault();
+        last.focus?.();
+      }
+    } else if (document.activeElement === last || !modal.contains?.(document.activeElement)) {
+      event.preventDefault();
+      first.focus?.();
+    }
+  });
+}
+
 export function bindModalControls() {
+  installModalFocusTrap();
+  const modals = [...document.querySelectorAll('[data-modal]')];
+  if (!modals.length) {
+    if (modalTriggerElement && typeof modalTriggerElement.focus === 'function' && modalTriggerElement.isConnected) {
+      const target = modalTriggerElement;
+      modalTriggerElement = null;
+      requestAnimationFrame(() => target.focus());
+    } else {
+      modalTriggerElement = null;
+    }
+    return;
+  }
+  if (!modalTriggerElement && document.activeElement && document.activeElement !== document.body && !document.activeElement.closest?.('[data-modal]')) {
+    modalTriggerElement = document.activeElement;
+  }
   document.querySelectorAll('.modal-backdrop[data-action]').forEach((backdrop) => {
     backdrop.addEventListener('pointerdown', (event) => {
-      backdrop.dataset.pointerStartedInModal = event.target.closest('[data-modal]') ? '1' : '0';
+      backdrop.dataset.pointerStartedInModal = event.target.closest?.('[data-modal]') ? '1' : '0';
     }, true);
   });
-  document.querySelectorAll('[data-modal]').forEach((modal) => {
+  modals.forEach((modal) => {
+    if (!modal.getAttribute?.('role')) modal.setAttribute?.('role', 'dialog');
+    if (!modal.getAttribute?.('aria-modal')) modal.setAttribute?.('aria-modal', 'true');
+    if (!modal.getAttribute?.('tabindex')) modal.setAttribute?.('tabindex', '-1');
     modal.addEventListener('click', (event) => event.stopPropagation());
   });
+  const activeModal = modals[modals.length - 1];
+  if (activeModal && !activeModal.contains?.(document.activeElement)) {
+    const firstFocusable = focusableInside(activeModal)[0] || activeModal;
+    firstFocusable.focus?.();
+  }
 }

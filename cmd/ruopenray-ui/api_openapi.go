@@ -248,6 +248,12 @@ func apiEndpoints() []apiEndpoint {
 		{"post", "/backup/full/check", "Backups", "Verify a full backup", "Checks manifest, SHA-256, allowed paths and Xray configuration. path must be a ZIP inside the configured backup directory; does not restore files.", "GenericObject", "Object"},
 		{"get", "/backup/full/download", "Backups", "Download a private full backup", "Authenticated attachment download. Query path must refer to a regular ZIP inside the configured backup directory. The archive contains secrets.", "", "Zip"},
 		{"post", "/backup/full/restore", "Backups", "Restore a verified full backup offline", "Requires offline:true and stopped Xray/AdGuard processes. Creates a rollback archive before restoring files. Does not start services or reload network; restart services and apply UCI during a maintenance window.", "GenericObject", "Object"},
+		{"get", "/metrics", "Diagnostics", "Get Prometheus metrics", "Prometheus text exposition metrics (supports admin or read-only token).", "", "Text"},
+		{"get", "/health/history", "Diagnostics", "Get outbound health history", "Per-outbound check history, uptime percentages, and recovery/degradation transitions.", "", "Object"},
+		{"get", "/settings/readonly-token", "Auth", "Get read-only token status", "Returns status and prefix of the monitoring read-only token without exposing the secret.", "", "Object"},
+		{"post", "/settings/readonly-token", "Auth", "Generate or revoke read-only token", "Creates or revokes a read-only integration token (action=generate|revoke).", "GenericObject", "Object"},
+		{"get", "/events/logs", "Diagnostics", "Stream live logs (SSE)", "Server-Sent Events stream for Xray logs.", "", "EventStream"},
+		{"get", "/events/domain-monitor", "Diagnostics", "Stream domain monitor (SSE)", "Server-Sent Events stream for live domain monitor updates.", "", "EventStream"},
 	}
 }
 
@@ -436,6 +442,8 @@ func openAPIResponseContent(schemaName string) map[string]any {
 		return map[string]any{"application/octet-stream": map[string]any{"schema": map[string]string{"type": "string", "format": "binary"}}}
 	case "Text":
 		return map[string]any{"text/plain": map[string]any{"schema": map[string]string{"type": "string"}}}
+	case "EventStream":
+		return map[string]any{"text/event-stream": map[string]any{"schema": map[string]string{"type": "string"}}}
 	default:
 		return openAPIJSONRef(schemaName)
 	}

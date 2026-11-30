@@ -21,6 +21,9 @@ type appConfig struct {
 	Host         string
 	Port         string
 	Password     string
+	TLSEnabled   bool
+	TLSCert      string
+	TLSKey       string
 }
 
 type serverState struct {
@@ -74,6 +77,12 @@ type serverState struct {
 
 	subscriptionChecksMu sync.Mutex
 	outboundChecksMu     sync.Mutex
+	readOnlyMu           sync.RWMutex
+	readOnlyLoaded       bool
+	readOnlyMod          time.Time
+	readOnlyRecord       *readOnlyTokenRecord
+	sseMu                sync.Mutex
+	sseClients           int
 }
 
 func (s *serverState) addSession(token string) {
@@ -153,6 +162,9 @@ func loadAppConfig() appConfig {
 		ActiveConfig: getenv([]string{"RUOPENRAY_ACTIVE_CONFIG", "OPENRAY_ACTIVE_CONFIG"}, fallback("active_config", "")),
 		ProfilesDir:  getenv([]string{"RUOPENRAY_PROFILES_DIR", "OPENRAY_PROFILES_DIR"}, ""),
 		BackupDir:    getenv([]string{"RUOPENRAY_BACKUP_DIR", "OPENRAY_BACKUP_DIR"}, fallback("backup_dir", "")),
+		TLSEnabled:   parseBoolEnv(getenv([]string{"RUOPENRAY_TLS_ENABLED"}, fallback("tls_enabled", "0"))),
+		TLSCert:      getenv([]string{"RUOPENRAY_TLS_CERT"}, fallback("tls_cert", "")),
+		TLSKey:       getenv([]string{"RUOPENRAY_TLS_KEY"}, fallback("tls_key", "")),
 	}
 	if cfg.ActiveConfig == "" {
 		cfg.ActiveConfig = filepath.Join(cfg.DataDir, "config.json")
@@ -167,6 +179,15 @@ func loadAppConfig() appConfig {
 		cfg.GeoDir = defaultGeoDir()
 	}
 	return cfg
+}
+
+func parseBoolEnv(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func defaultGeoDir() string {

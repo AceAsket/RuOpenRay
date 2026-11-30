@@ -20,6 +20,12 @@ GET /api/version
 
 ## Авторизация
 
+Пароль панели хранится в виде PBKDF2-SHA256 хеша (в `/etc/ruopenray-ui/auth.json` и UCI; при обновлении со старого plaintext-пароля в UCI выполняется автоматическая миграция). При необходимости панель можно перевести на встроенный HTTPS через UCI (`tls_enabled=1`, опционально `tls_cert`/`tls_key`) или переменные `RUOPENRAY_TLS_ENABLED=1`, `RUOPENRAY_TLS_CERT`, `RUOPENRAY_TLS_KEY` (при отсутствии сертификатов автоматически генерируется локальный ECDSA P-256 сертификат).
+
+Для внешнего мониторинга (Prometheus, Home Assistant) доступен отдельный read-only токен (`GET /api/settings/readonly-token`, `POST /api/settings/readonly-token` с `{"action":"generate"|"revoke"}`). Он разрешает только `GET` к `/api/status`, `/api/metrics`, `/api/health/history`, `/api/domain-monitor`, `/api/firewall/status`, `/api/firewall/map`, `/api/compat/status`, `/api/amnezia/status`, `/api/geo/status` и `/api/storage/report` (на остальные маршруты и любые `POST` возвращается `403`).
+
+Для снижения нагрузки на роутер при наблюдении в реальном времени доступны SSE-потоки `GET /api/events/logs` и `GET /api/events/domain-monitor` (`text/event-stream`).
+
 API 0.2 добавляет `POST /api/logout`: токен отзывается на сервере, remember-сессия
 остаётся отозванной после перезапуска. Обычная сессия действует до 12 часов,
 remember — до 30 дней. Смена пароля делает прежние remember-токены недействительными.

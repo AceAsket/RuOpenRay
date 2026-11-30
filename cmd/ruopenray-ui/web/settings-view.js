@@ -231,10 +231,12 @@ function settingsPanel() {
       </div>
     </section>
   `;
+  const roStatus = state.readOnlyTokenStatus || {};
+  const roEnabled = Boolean(roStatus.enabled);
   const securitySection = `
     <section class="panel settings-section">
       <div class="panel-title">
-        <div><h2>Пароль панели</h2><span>После смены активные сессии будут сброшены, нужно будет войти заново.</span></div>
+        <div><h2>Пароль панели</h2><span>После смены активные сессии будут сброшены, нужно будет войти заново. Пароль хранится в виде PBKDF2-SHA256 хеша.</span></div>
       </div>
       <div class="settings-form">
         <div class="form-row">
@@ -252,6 +254,25 @@ function settingsPanel() {
       </div>
       <div class="toolbar">
         <button class="btn warning" data-action="changePanelPassword" ${state.settingsPasswordSaving ? 'disabled' : ''}>${state.settingsPasswordSaving ? 'Сохраняю...' : 'Сменить пароль'}</button>
+      </div>
+    </section>
+
+    <section class="panel settings-section">
+      <div class="panel-title">
+        <div><h2>Токен мониторинга (read-only)</h2><span>Доступ только на чтение к <code>/api/status</code>, <code>/api/metrics</code> (Prometheus) и <code>/api/health/history</code> без прав администратора.</span></div>
+      </div>
+      <div class="settings-info-grid">
+        <article><span>Статус токена</span><strong>${escapeHtml(roEnabled ? `Активен (${roStatus.prefix || 'rro_...'})` : 'Не создан')}</strong></article>
+        <article><span>Prometheus метрики</span><strong><code>GET /api/metrics</code></strong></article>
+      </div>
+      ${state.readOnlyTokenPlain ? `<div class="form-row">
+        <label>Новый read-only токен (показывается один раз)</label>
+        <input id="readOnlyTokenValue" type="text" readonly value="${escapeHtml(state.readOnlyTokenPlain)}" />
+      </div>` : ''}
+      <div class="toolbar">
+        <button class="btn secondary" data-action="generateReadOnlyToken" ${state.readOnlyTokenSaving ? 'disabled' : ''}>${state.readOnlyTokenSaving ? 'Создаю...' : (roEnabled ? 'Перевыпустить токен' : 'Создать read-only токен')}</button>
+        ${state.readOnlyTokenPlain ? '<button class="btn secondary" data-action="copyReadOnlyToken">Скопировать токен</button>' : ''}
+        ${roEnabled ? `<button class="btn warning" data-action="revokeReadOnlyToken" ${state.readOnlyTokenSaving ? 'disabled' : ''}>Отозвать</button>` : ''}
       </div>
     </section>
   `;

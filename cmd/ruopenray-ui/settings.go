@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,7 +17,7 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 	current := fmt.Sprint(payload["currentPassword"])
 	next := trimmedPayloadString(payload, "newPassword")
 	confirm := trimmedPayloadString(payload, "confirmPassword")
-	if subtle.ConstantTimeCompare([]byte(current), []byte(s.panelPassword())) != 1 {
+	if !s.verifyPanelPassword(current) {
 		return map[string]any{"ok": false, "stderr": "Текущий пароль не подошел"}
 	}
 	if len(next) < 8 {
@@ -31,13 +30,21 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 		return map[string]any{"ok": false, "stderr": "Пароли не совпадают"}
 	}
 
+	hashed, err := hashPanelPassword(next)
+	if err != nil {
+		return map[string]any{"ok": false, "stderr": "Не удалось подготовить хеш пароля"}
+	}
+
 	steps := []map[string]any{}
 	persisted := false
 	if runtime.GOOS != "windows" && commandExists("uci") {
-		set := runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.password="+next)
+		set := runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.password="+hashed)
 		commit := runTimeout(5*time.Second, "uci", "commit", "ruopenray-ui")
 		steps = append(steps, set, commit)
 		persisted = set["ok"] == true && commit["ok"] == true
+		if persisted {
+			_ = os.Chmod("/etc/config/ruopenray-ui", 0o600)
+		}
 	} else if runtime.GOOS == "windows" {
 		persisted = true
 	}
@@ -46,10 +53,11 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 	}
 
 	if s.cfg.DataDir != "" {
+		_ = s.writeStoredPasswordHash(hashed)
 		_ = os.Remove(filepath.Join(s.cfg.DataDir, "initial-password"))
 	}
 	s.sessionsMu.Lock()
-	s.cfg.Password = next
+	s.cfg.Password = hashed
 	s.sessionsMu.Unlock()
 	s.clearSessions()
 	return map[string]any{

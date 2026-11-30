@@ -107,6 +107,8 @@ function clearAuth() {
   state.settingsCurrentPassword = '';
   state.settingsNewPassword = '';
   state.settingsConfirmPassword = '';
+  state.readOnlyTokenStatus = null;
+  state.readOnlyTokenPlain = '';
   state.config = null;
   state.jsonDraft = '';
   state.appliedConfigText = '';
@@ -904,6 +906,10 @@ const {
   login,
   logout,
   changePanelPassword,
+  refreshReadOnlyToken,
+  generateReadOnlyToken,
+  revokeReadOnlyToken,
+  copyReadOnlyToken,
   saveLoggingSettings,
   clearLoggingFiles,
   refreshDhcpLeases,
@@ -2437,8 +2443,11 @@ async function loadCoreReleases({ force = false } = {}) {
 
 function bind() {
   bindNavigationControls({ state, render, configureLogTimer, onSetupStepChange: setupNavigation.selectSetupStep,
-    onRoutingViewChange: (view) => { if (view === 'map') void firewallMapController.load(); }, onTabChange: (tab) => {
+    onRoutingViewChange: (view) => { if (view === 'map') void firewallMapController.load(); },
+    onSettingsViewChange: (view) => { if (view === 'security') void refreshReadOnlyToken(); },
+    onTabChange: (tab) => {
     if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
+    if (tab === 'settings' && state.settingsView === 'security') void refreshReadOnlyToken();
     const pending = tab === 'compat' ? Promise.all([
       refreshCompatibility({ silent: true }),
       ...(state.compatView === 'amnezia' ? [refreshAmnezia({ silent: true })] : [])
@@ -2463,6 +2472,9 @@ function bind() {
       logout,
       refresh,
       changePanelPassword,
+      generateReadOnlyToken,
+      revokeReadOnlyToken,
+      copyReadOnlyToken,
       saveLoggingSettings,
       clearLoggingFiles,
       refreshDhcpLeases,
@@ -3006,9 +3018,20 @@ function enhanceFormAccessibility() {
   });
 }
 
+let pointerReleaseTimer = null;
+document.addEventListener('pointerdown', () => {
+  state._pointerActive = true;
+  clearTimeout(pointerReleaseTimer);
+}, true);
 document.addEventListener('focusout', () => {
   setTimeout(flushPendingBackgroundRender, 80);
 }, true);
-document.addEventListener('pointerup', () => {
-  setTimeout(flushPendingBackgroundRender, 80);
-}, true);
+for (const evt of ['pointerup', 'pointercancel']) {
+  document.addEventListener(evt, () => {
+    clearTimeout(pointerReleaseTimer);
+    pointerReleaseTimer = setTimeout(() => {
+      state._pointerActive = false;
+      flushPendingBackgroundRender();
+    }, 180);
+  }, true);
+}

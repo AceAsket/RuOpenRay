@@ -88,6 +88,11 @@ func (s *serverState) reloadAuthStateAfterRestore() {
 	s.sessions = map[string]bool{}
 	s.sessionUntil = map[string]time.Time{}
 	s.sessionsMu.Unlock()
+	s.readOnlyMu.Lock()
+	s.readOnlyLoaded = false
+	s.readOnlyRecord = nil
+	s.readOnlyMod = time.Time{}
+	s.readOnlyMu.Unlock()
 }
 
 func (s *serverState) revokedSessionsLocked() (map[string]time.Time, error) {

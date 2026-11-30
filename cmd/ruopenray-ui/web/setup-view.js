@@ -125,7 +125,10 @@ function coreReleaseBadge(release) {
 
 function appVersionPill() {
   const app = state.status?.app || {};
-  const version = app.version || 'dev';
+  const metaVersion = typeof document !== 'undefined'
+    ? document.querySelector?.('meta[name="ruopenray-version"]')?.getAttribute?.('content') || ''
+    : '';
+  const version = app.version || metaVersion || 'dev';
   const release = state.appRelease || {};
   const hasUpdate = Boolean(release.update && release.assetUrl);
   const target = release.tag || '';

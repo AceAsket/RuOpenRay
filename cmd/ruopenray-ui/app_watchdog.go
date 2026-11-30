@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -87,7 +88,11 @@ func appWatchdogProbe(p appUpdatePlan, expected string) bool {
 	}
 	req.Header.Set("X-RuOpenRay-Update-Token", p.ProbeToken)
 	// Never follow redirects or use an environment proxy for a local readiness check.
-	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	transport := &http.Transport{Proxy: nil}
+	if strings.HasPrefix(p.ReadyURL, "https://") {
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}
+	}
+	client := &http.Client{Timeout: 2 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	res, err := client.Do(req)
 	if err != nil {
@@ -256,7 +261,7 @@ func (s *serverState) scheduleAppUpdateWithScript(staged, target, expected strin
 	if err != nil {
 		return nil, err
 	}
-	p := appUpdatePlan{Target: target, Backup: backup, ExpectedSHA: expected, PreviousSHA: prevSHA, ProbeToken: randomToken(), ReadyURL: "http://" + net.JoinHostPort(host, s.cfg.Port) + "/api/app/update-ready", ServiceScript: script, KeepBackup: keep, TimeoutSeconds: 45, BootID: strings.TrimSpace(string(bootID))}
+	p := appUpdatePlan{Target: target, Backup: backup, ExpectedSHA: expected, PreviousSHA: prevSHA, ProbeToken: randomToken(), ReadyURL: s.serverScheme() + "://" + net.JoinHostPort(host, s.cfg.Port) + "/api/app/update-ready", ServiceScript: script, KeepBackup: keep, TimeoutSeconds: 45, BootID: strings.TrimSpace(string(bootID))}
 	if len(versions) > 0 {
 		p.TargetVersion = versions[0]
 	}

@@ -16,6 +16,10 @@ import (
 
 func (s *serverState) domainMonitor(w http.ResponseWriter, r *http.Request) {
 	limit := number(firstNonEmpty(r.URL.Query().Get("limit"), "1000"), 1000)
+	writeJSON(w, 200, s.domainMonitorPayload(limit))
+}
+
+func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 	if limit < 100 {
 		limit = 100
 	}
@@ -53,7 +57,7 @@ func (s *serverState) domainMonitor(w http.ResponseWriter, r *http.Request) {
 	})
 	aggregates := domainmon.AggregateDomainEvents(events)
 	stats := domainmon.Stats(events, aggregates)
-	writeJSON(w, 200, map[string]any{
+	return map[string]any{
 		"ok":         true,
 		"source":     source,
 		"sourcePath": sourcePath,
@@ -69,7 +73,7 @@ func (s *serverState) domainMonitor(w http.ResponseWriter, r *http.Request) {
 		"domains":    aggregates,
 		"devices":    domainmon.AggregateDevicesWithKnown(events, knownDevices),
 		"stats":      stats,
-	})
+	}
 }
 
 func (s *serverState) domainMonitorEvents(devices map[string]string, limit int) ([]domainmon.Event, string, string) {

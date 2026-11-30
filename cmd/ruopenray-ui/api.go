@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -116,7 +115,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rawPassword, _ := payload["password"].(string)
-		if subtle.ConstantTimeCompare([]byte(rawPassword), []byte(s.panelPassword())) != 1 {
+		if !s.verifyPanelPassword(rawPassword) {
 			s.loginLimited(r, true, false)
 			writeJSON(w, 401, map[string]any{"ok": false, "error": "Неверный пароль"})
 			return
@@ -146,8 +145,15 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.authed(r) {
-		writeJSON(w, 401, map[string]any{"ok": false, "error": "Требуется авторизация"})
-		return
+		if s.validReadOnlyToken(requestSessionToken(r)) {
+			if r.Method != http.MethodGet || !isReadOnlyAllowedPath(path) {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "Read-only токен не имеет прав на этот маршрут"})
+				return
+			}
+		} else {
+			writeJSON(w, 401, map[string]any{"ok": false, "error": "Требуется авторизация"})
+			return
+		}
 	}
 	if path == "/firewall/map" && r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
@@ -637,6 +643,32 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("cache-control", "no-store")
 		w.Header().Set("x-content-type-options", "nosniff")
 		_, _ = w.Write([]byte(s.readLogs(r.URL.Query())))
+	case path == "/metrics" && r.Method == http.MethodGet:
+		s.writePrometheusMetrics(w)
+	case path == "/health/history" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.healthHistoryPayload())
+	case path == "/settings/readonly-token" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.readOnlyTokenStatus())
+	case path == "/settings/readonly-token" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		writeJSON(w, 200, s.mutateReadOnlyToken(payload))
+	case path == "/events/logs" && r.Method == http.MethodGet:
+		q := r.URL.Query()
+		s.serveSSE(w, r, "logs", 2*time.Second, func() (any, string) {
+			text := s.readLogs(q)
+			return map[string]any{"logs": text}, sha256Hex(text)
+		})
+	case path == "/events/domain-monitor" && r.Method == http.MethodGet:
+		limit := number(firstNonEmpty(r.URL.Query().Get("limit"), "1000"), 1000)
+		s.serveSSE(w, r, "domains", 3*time.Second, func() (any, string) {
+			payload := s.domainMonitorPayload(limit)
+			digestSrc, _ := json.Marshal(map[string]any{
+				"running": payload["running"],
+				"stats":   payload["stats"],
+				"events":  payload["events"],
+			})
+			return payload, sha256Hex(string(digestSrc))
+		})
 	case path == "/backup" && r.Method == http.MethodPost:
 		backup, err := s.backupActive()
 		respond(w, map[string]any{"ok": true, "path": backup}, err)
