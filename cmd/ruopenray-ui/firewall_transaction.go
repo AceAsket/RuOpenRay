@@ -477,3 +477,24 @@ func (s *serverState) firewallCommitWith(body, hotplug string, payload map[strin
 	t.cleanup()
 	return map[string]any{"ok": true, "steps": t.steps, "status": status, "atomic": true}
 }
+
+func cleanupOrphanedFirewallCandidates(dir string, maxAge time.Duration) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), ".firewall-candidate-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, entry.Name()))
+	}
+}

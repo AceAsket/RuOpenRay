@@ -118,6 +118,8 @@ export function createRefreshTimers({
   refreshDomainMonitor,
   logsEventUrl = null,
   onLiveLogs = null,
+  domainMonitorEventUrl = null,
+  onLiveDomainMonitor = null,
   recordStatus,
   backgroundRender,
   clearAuth,
@@ -200,6 +202,34 @@ export function createRefreshTimers({
           if (logEventSource !== stream) return;
           closeLogStream();
           if (generation === logGeneration && token === state.token && state.tab === 'diagnostics' && state.diagnosticsView === 'live' && state.logLive) {
+            startLogPolling(generation, liveLogs, liveDomainMonitor);
+          }
+        };
+        return;
+      } catch {
+        closeLogStream();
+      }
+    }
+    if (liveDomainMonitor && !state.domainMonitorPaused && typeof globalThis.EventSource === 'function' && typeof domainMonitorEventUrl === 'function' && typeof onLiveDomainMonitor === 'function') {
+      try {
+        const token = state.token;
+        const refreshVersion = getRefreshVersion();
+        const stream = new globalThis.EventSource(domainMonitorEventUrl());
+        logEventSource = stream;
+        stream.addEventListener('domains', (event) => {
+          if (generation !== logGeneration || token !== state.token || refreshVersion !== getRefreshVersion() || !visible() || state.domainMonitorPaused) return;
+          try {
+            const payload = JSON.parse(event.data || '{}');
+            if (payload && typeof payload === 'object') {
+              onLiveDomainMonitor(payload);
+              backgroundRender();
+            }
+          } catch {}
+        });
+        stream.onerror = () => {
+          if (logEventSource !== stream) return;
+          closeLogStream();
+          if (generation === logGeneration && token === state.token && state.tab === 'diagnostics' && ['domains', 'devices'].includes(state.diagnosticsView) && !state.domainMonitorPaused) {
             startLogPolling(generation, liveLogs, liveDomainMonitor);
           }
         };

@@ -37,6 +37,8 @@ func (s *serverState) statusPayload() (map[string]any, error) {
 			"version": appVersion,
 			"asset":   ruOpenRayAssetName(),
 			"arch":    systemArchitecture("github-release"),
+			"tls":     s.tlsConfigured(),
+			"scheme":  s.serverScheme(),
 		},
 		"service": service,
 		"core": map[string]any{

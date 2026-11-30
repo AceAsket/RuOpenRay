@@ -272,7 +272,14 @@ body[data-theme] .modal > .modal-head > div {
   min-width: 0;
 }
 
-body[data-theme] .modal > .modal-head > .icon-btn {
+body[data-theme] .modal > .modal-head > .modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+body[data-theme] .modal > .modal-head .icon-btn {
   flex: 0 0 34px;
   width: 34px;
   height: 34px;
@@ -284,10 +291,17 @@ body[data-theme] .modal > .modal-head > .icon-btn {
   box-shadow: none;
 }
 
-body[data-theme] .modal > .modal-head > .icon-btn:hover:not(:disabled) {
+body[data-theme] .modal > .modal-head .icon-btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent-strong);
   background: var(--panel);
+}
+
+body[data-theme] .install-password-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
 }
 
 body[data-theme] .core-dialog :is(.icon-btn, .core-dialog-release):focus-visible {

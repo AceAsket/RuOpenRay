@@ -29,17 +29,19 @@ export function countryPickerView({
         </span>
         <input id="${escapeHtml(inputId)}" data-country-search="${escapeHtml(target)}" placeholder="Найти страну: de, Германия, nl..." value="${escapeHtml(search)}" />
       </div>
-      <div class="country-grid" data-country-grid>
-        ${visible.map((item) => `
-          <button class="country-option ${item.code === normalizedSelected ? 'active' : ''}" type="button" data-country-pick="${escapeHtml(item.code)}" data-country-target="${escapeHtml(target)}" data-country-search-text="${escapeHtml(`${item.code} ${item.name}`.toLowerCase())}">
-            ${countryFlagMarkup(item.code)}
-            <strong>${escapeHtml(item.code)}</strong>
-            <em>${escapeHtml(item.name)}</em>
-          </button>
-        `).join('')}
-        <span class="muted country-empty" ${visible.length ? 'hidden' : ''}>Страна не найдена</span>
-      </div>
-      <p class="country-picker-foot"><span data-country-visible-count>${visible.length}</span> из ${countryOptions.length}</p>
+      <details class="country-picker-details" ${query ? 'open' : ''}>
+        <summary>Выбрать страну из списка (<span data-country-visible-count>${visible.length}</span> из ${countryOptions.length})</summary>
+        <div class="country-grid" data-country-grid>
+          ${visible.map((item) => `
+            <button class="country-option ${item.code === normalizedSelected ? 'active' : ''}" type="button" data-country-pick="${escapeHtml(item.code)}" data-country-target="${escapeHtml(target)}" data-country-search-text="${escapeHtml(`${item.code} ${item.name}`.toLowerCase())}">
+              ${countryFlagMarkup(item.code)}
+              <strong>${escapeHtml(item.code)}</strong>
+              <em>${escapeHtml(item.name)}</em>
+            </button>
+          `).join('')}
+          <span class="muted country-empty" ${visible.length ? 'hidden' : ''}>Страна не найдена</span>
+        </div>
+      </details>
     </div>
   `;
 }

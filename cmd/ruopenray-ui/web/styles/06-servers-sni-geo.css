@@ -950,13 +950,25 @@ div.subscription-check-status {
   min-width: 0;
 }
 
+.country-picker-details {
+  margin-top: 10px;
+}
+
+.country-picker-details > summary {
+  padding: 6px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .country-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 8px;
-  max-height: 300px;
+  max-height: 220px;
   overflow: auto;
-  margin-top: 12px;
+  margin-top: 8px;
   padding-right: 4px;
 }
 

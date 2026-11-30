@@ -69,8 +69,9 @@ export function bindSettingsControls({
     globalThis.localStorage?.removeItem(installPasswordStorageKey);
     const basic = document.querySelector('#installCommandBasic');
     const withXray = document.querySelector('#installCommandWithXray');
-    if (basic) basic.textContent = githubInstallCommand(false);
-    if (withXray) withXray.textContent = githubInstallCommand(true);
+    const masked = !state.installPasswordVisible;
+    if (basic) basic.textContent = githubInstallCommand(false, { masked });
+    if (withXray) withXray.textContent = githubInstallCommand(true, { masked });
   });
   const loggingToggles = ['loggingAccessLog', 'loggingErrorLog', 'loggingDnsLog', 'loggingClearOnRestart', 'loggingRestart'];
   const loggingInputs = ['loggingAccessPath', 'loggingErrorPath', 'loggingMaxSizeMb', 'loggingRotateCopies'];

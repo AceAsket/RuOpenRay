@@ -46,6 +46,11 @@ jobs:
         run: |
           shellcheck -s sh -S error scripts/install-openwrt.sh scripts/build-openwrt-sdk.sh packaging/openwrt/files/usr/libexec/ruopenray-recover-app packaging/openwrt/files/usr/libexec/ruopenray-firstboot
       - run: go test ./... -count=1 -timeout=120s
+      - name: Verify embed_zip web bundle
+        run: |
+          go run ./tools/pack-web-bundle
+          go test -tags embed_zip ./cmd/ruopenray-ui -run 'TestPanelSelfCheck|TestStatic|TestAppWatchdog' -count=1
+          rm -f cmd/ruopenray-ui/web_bundle.zip
       - name: Race detector
         run: go test -race ./... -count=1 -timeout=180s
       - run: go vet ./...
@@ -79,6 +84,8 @@ jobs:
         with:
           go-version: "1.27.3"
           cache: false
+      - name: Pack compressed web bundle
+        run: go run ./tools/pack-web-bundle
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
@@ -93,7 +100,7 @@ jobs:
           base_version="$(jq -r '.version' package.json)"
           version="${base_version}-test.${GITHUB_RUN_NUMBER}+${GITHUB_SHA:0:7}"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME}"; fi
-          go build -trimpath -ldflags="-s -w -buildid= -X main.appVersion=${version}" -o "dist/ruopenray-ui-${suffix}" ./cmd/ruopenray-ui
+          go build -tags embed_zip -trimpath -ldflags="-s -w -buildid= -X main.appVersion=${version}" -o "dist/ruopenray-ui-${suffix}" ./cmd/ruopenray-ui
       - uses: actions/upload-artifact@v4
         with:
           name: ruopenray-ui-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}

@@ -910,6 +910,8 @@ const {
   generateReadOnlyToken,
   revokeReadOnlyToken,
   copyReadOnlyToken,
+  refreshTLSSettings,
+  toggleTLSEnabled,
   saveLoggingSettings,
   clearLoggingFiles,
   refreshDhcpLeases,
@@ -2444,10 +2446,10 @@ async function loadCoreReleases({ force = false } = {}) {
 function bind() {
   bindNavigationControls({ state, render, configureLogTimer, onSetupStepChange: setupNavigation.selectSetupStep,
     onRoutingViewChange: (view) => { if (view === 'map') void firewallMapController.load(); },
-    onSettingsViewChange: (view) => { if (view === 'security') void refreshReadOnlyToken(); },
+    onSettingsViewChange: (view) => { if (view === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); } },
     onTabChange: (tab) => {
     if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
-    if (tab === 'settings' && state.settingsView === 'security') void refreshReadOnlyToken();
+    if (tab === 'settings' && state.settingsView === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); }
     const pending = tab === 'compat' ? Promise.all([
       refreshCompatibility({ silent: true }),
       ...(state.compatView === 'amnezia' ? [refreshAmnezia({ silent: true })] : [])
@@ -2475,6 +2477,7 @@ function bind() {
       generateReadOnlyToken,
       revokeReadOnlyToken,
       copyReadOnlyToken,
+      toggleTLSEnabled,
       saveLoggingSettings,
       clearLoggingFiles,
       refreshDhcpLeases,
@@ -2718,6 +2721,10 @@ function bind() {
       copyFirewall: copyFirewallCommands,
       copyInstallCommand: () => copyInstallCommand(),
       copyInstallWithXrayCommand: () => copyInstallCommand(true),
+      toggleInstallPassword: () => {
+        state.installPasswordVisible = !state.installPasswordVisible;
+        render();
+      },
       startClientTrafficTest,
       finishClientTrafficTest,
       addDevice: addDeviceRule,

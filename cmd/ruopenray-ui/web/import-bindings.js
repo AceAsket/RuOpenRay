@@ -10,6 +10,8 @@ export function bindImportControls({ state, render }) {
     const query = String(event.target.value || '').trim().toLowerCase();
     state.importCountrySearch = event.target.value;
     const picker = event.target.closest('.country-picker');
+    const details = picker?.querySelector('.country-picker-details');
+    if (details && query) details.open = true;
     let visible = 0;
     picker?.querySelectorAll('.country-option[data-country-search-text]').forEach((item) => {
       const match = !query || String(item.dataset.countrySearchText || '').includes(query);

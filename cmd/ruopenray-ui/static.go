@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
 	"io/fs"
 	"mime"
@@ -14,9 +13,6 @@ import (
 	"strings"
 	"sync"
 )
-
-//go:embed web/*
-var embeddedFiles embed.FS
 
 var (
 	stylesBundleOnce  sync.Once
@@ -28,14 +24,14 @@ var (
 
 func bundledStylesCSS() ([]byte, []byte) {
 	stylesBundleOnce.Do(func() {
-		raw, err := embeddedFiles.ReadFile("web/styles.css")
+		raw, err := fs.ReadFile(embeddedFiles, "web/styles.css")
 		if err != nil {
 			return
 		}
 		var out bytes.Buffer
 		for _, line := range strings.Split(string(raw), "\n") {
 			if match := cssImportPattern.FindStringSubmatch(strings.TrimSpace(line)); len(match) == 2 {
-				if part, err := embeddedFiles.ReadFile("web/" + match[1]); err == nil {
+				if part, err := fs.ReadFile(embeddedFiles, "web/"+match[1]); err == nil {
 					out.Write(part)
 					if len(part) == 0 || part[len(part)-1] != '\n' {
 						out.WriteByte('\n')
@@ -90,7 +86,7 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 		body, precompressed = bundledStylesCSS()
 	}
 	if len(body) == 0 {
-		body, err = embeddedFiles.ReadFile(fullPath)
+		body, err = fs.ReadFile(embeddedFiles, fullPath)
 		if err != nil {
 			http.NotFound(w, r)
 			return

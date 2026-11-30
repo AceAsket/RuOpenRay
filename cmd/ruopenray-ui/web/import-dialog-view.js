@@ -78,14 +78,14 @@ function importDialog(kind) {
   return `
     <div class="modal-backdrop" data-action="closeImport">
       <section class="modal import-dialog" role="dialog" aria-modal="true" aria-labelledby="importFormTitle" data-modal>
-      <div class="panel-title">
+      <div class="modal-head">
         <div>
           <h2 id="importFormTitle">${isSubscription ? 'Добавить подписку' : 'Добавить сервер'}</h2>
           <span>${isSubscription ? 'Сначала покажем найденные серверы, затем импортируем их в профиль.' : 'Сначала распознаем ссылку, затем подтвердим добавление.'}</span>
         </div>
-        <div class="split-actions">
-          <button class="btn secondary" type="button" data-import-dialog="choose">Назад</button>
-          <button class="btn secondary" type="button" data-action="closeImport">Закрыть</button>
+        <div class="modal-head-actions">
+          <button class="btn secondary compact" type="button" data-import-dialog="choose">← Источник</button>
+          <button class="icon-btn" type="button" data-action="closeImport" aria-label="Закрыть">×</button>
         </div>
       </div>
       ${modalNoticeView(state, escapeHtml, 'import')}

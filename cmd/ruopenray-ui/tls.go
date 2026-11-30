@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -157,4 +158,94 @@ func finalizeTLSFiles(certTmp, keyTmp, certPath, keyPath string) error {
 		return err
 	}
 	return os.Rename(certTmp, certPath)
+}
+
+func (s *serverState) tlsSettingsPayload() map[string]any {
+	uciAvailable := runtime.GOOS != "windows" && commandExists("uci")
+	configuredEnabled := s.tlsConfigured()
+	configuredCert := strings.TrimSpace(s.cfg.TLSCert)
+	configuredKey := strings.TrimSpace(s.cfg.TLSKey)
+	if uciAvailable {
+		if raw := runTimeout(3*time.Second, "uci", "-q", "get", "ruopenray-ui.main.tls_enabled"); raw["ok"] == true {
+			val := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw["stdout"])))
+			configuredEnabled = val == "1" || val == "true" || val == "yes" || val == "on"
+		}
+		if raw := runTimeout(3*time.Second, "uci", "-q", "get", "ruopenray-ui.main.tls_cert"); raw["ok"] == true {
+			configuredCert = strings.TrimSpace(fmt.Sprint(raw["stdout"]))
+		}
+		if raw := runTimeout(3*time.Second, "uci", "-q", "get", "ruopenray-ui.main.tls_key"); raw["ok"] == true {
+			configuredKey = strings.TrimSpace(fmt.Sprint(raw["stdout"]))
+		}
+	}
+	certSource := "самоподписанный (авто)"
+	if configuredCert != "" {
+		certSource = configuredCert
+	} else if !configuredEnabled && !s.tlsConfigured() {
+		certSource = "не используется"
+	}
+	return map[string]any{
+		"ok":              true,
+		"active":          s.tlsConfigured(),
+		"scheme":          s.serverScheme(),
+		"enabled":         configuredEnabled,
+		"certPath":        configuredCert,
+		"keyPath":         configuredKey,
+		"certSource":      certSource,
+		"uciAvailable":    uciAvailable,
+		"restartRequired": configuredEnabled != s.tlsConfigured(),
+	}
+}
+
+func (s *serverState) saveTLSSettings(payload map[string]any) map[string]any {
+	enabled, hasEnabled := payload["enabled"].(bool)
+	if !hasEnabled {
+		return map[string]any{"ok": false, "error": "Укажите параметр enabled (true/false)"}
+	}
+	certPath := strings.TrimSpace(trimmedPayloadString(payload, "certPath"))
+	keyPath := strings.TrimSpace(trimmedPayloadString(payload, "keyPath"))
+	if (certPath != "") != (keyPath != "") {
+		return map[string]any{"ok": false, "error": "Укажите оба пути к сертификату и ключу или оставьте оба пустыми"}
+	}
+	if certPath != "" {
+		if !filepath.IsAbs(certPath) || !filepath.IsAbs(keyPath) || strings.Contains(certPath, "..") || strings.Contains(keyPath, "..") {
+			return map[string]any{"ok": false, "error": "Пути к сертификату и ключу должны быть абсолютными без .."}
+		}
+		if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+			return map[string]any{"ok": false, "error": fmt.Sprintf("Не удалось проверить TLS-сертификат: %v", err)}
+		}
+	}
+	if runtime.GOOS == "windows" || !commandExists("uci") {
+		return map[string]any{"ok": false, "error": "Сохранение TLS из панели доступно на OpenWrt (через UCI). Вне OpenWrt задайте RUOPENRAY_TLS_ENABLED=1."}
+	}
+	flag := "0"
+	if enabled {
+		flag = "1"
+	}
+	steps := []map[string]any{
+		runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.tls_enabled="+flag),
+	}
+	if certPath != "" {
+		steps = append(steps,
+			runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.tls_cert="+certPath),
+			runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.tls_key="+keyPath),
+		)
+	} else {
+		_ = runTimeout(5*time.Second, "uci", "-q", "delete", "ruopenray-ui.main.tls_cert")
+		_ = runTimeout(5*time.Second, "uci", "-q", "delete", "ruopenray-ui.main.tls_key")
+	}
+	commit := runTimeout(5*time.Second, "uci", "commit", "ruopenray-ui")
+	steps = append(steps, commit)
+	for _, st := range steps {
+		if st["ok"] != true {
+			return map[string]any{"ok": false, "error": "Не удалось сохранить настройки TLS в UCI", "steps": steps}
+		}
+	}
+	out := s.tlsSettingsPayload()
+	out["steps"] = steps
+	if enabled {
+		out["stdout"] = "HTTPS включён в UCI. Перезапустите сервис ruopenray-ui, чтобы открыть панель по https://."
+	} else {
+		out["stdout"] = "HTTPS отключён в UCI. Перезапустите сервис ruopenray-ui, чтобы вернуться на http://."
+	}
+	return out
 }

@@ -252,6 +252,8 @@ func apiEndpoints() []apiEndpoint {
 		{"get", "/health/history", "Diagnostics", "Get outbound health history", "Per-outbound check history, uptime percentages, and recovery/degradation transitions.", "", "Object"},
 		{"get", "/settings/readonly-token", "Auth", "Get read-only token status", "Returns status and prefix of the monitoring read-only token without exposing the secret.", "", "Object"},
 		{"post", "/settings/readonly-token", "Auth", "Generate or revoke read-only token", "Creates or revokes a read-only integration token (action=generate|revoke).", "GenericObject", "Object"},
+		{"get", "/settings/tls", "Settings", "Get built-in HTTPS/TLS status", "Reports active scheme, UCI tls_enabled setting, and certificate source.", "", "Object"},
+		{"post", "/settings/tls", "Settings", "Save built-in HTTPS/TLS setting to UCI", "Validates optional custom cert/key paths and persists tls_enabled to OpenWrt UCI.", "GenericObject", "Object"},
 		{"get", "/events/logs", "Diagnostics", "Stream live logs (SSE)", "Server-Sent Events stream for Xray logs.", "", "EventStream"},
 		{"get", "/events/domain-monitor", "Diagnostics", "Stream domain monitor (SSE)", "Server-Sent Events stream for live domain monitor updates.", "", "EventStream"},
 	}

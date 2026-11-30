@@ -44,6 +44,7 @@ export function createSettingsActions({
     state.settingsConfirmPassword = '';
     state.readOnlyTokenStatus = null;
     state.readOnlyTokenPlain = '';
+    state.tlsSettings = null;
     state.config = null;
     state.jsonDraft = '';
     state.appliedConfigText = '';
@@ -400,6 +401,46 @@ export function createSettingsActions({
     render();
   }
 
+  async function refreshTLSSettings() {
+    if (!state.token) return;
+    try {
+      const result = await request('/api/settings/tls');
+      if (result?.ok) {
+        state.tlsSettings = result;
+        render();
+      }
+    } catch {}
+  }
+
+  async function toggleTLSEnabled() {
+    if (state.tlsSettingsSaving) return;
+    const current = state.tlsSettings || { enabled: Boolean(state.status?.app?.tls) };
+    const nextEnabled = !current.enabled;
+    state.tlsSettingsSaving = true;
+    render();
+    try {
+      const result = await request('/api/settings/tls', {
+        method: 'POST',
+        body: JSON.stringify({
+          enabled: nextEnabled,
+          certPath: current.certPath || '',
+          keyPath: current.keyPath || ''
+        })
+      });
+      if (!result?.ok) {
+        state.message = result?.error || 'Не удалось сохранить настройки HTTPS/TLS';
+      } else {
+        state.tlsSettings = result;
+        state.message = result.stdout || (nextEnabled ? 'HTTPS включён в UCI. Перезапустите ruopenray-ui.' : 'HTTPS отключён в UCI. Перезапустите ruopenray-ui.');
+      }
+    } catch (error) {
+      state.message = error.message;
+    } finally {
+      state.tlsSettingsSaving = false;
+    }
+    render();
+  }
+
   async function service(action) {
     const result = await request('/api/service', { method: 'POST', body: JSON.stringify({ action }) });
     const actionLabels = { start: 'запущен', stop: 'остановлен', restart: 'перезапущен' };
@@ -417,6 +458,8 @@ export function createSettingsActions({
     generateReadOnlyToken,
     revokeReadOnlyToken,
     copyReadOnlyToken,
+    refreshTLSSettings,
+    toggleTLSEnabled,
     saveLoggingSettings,
     clearLoggingFiles,
     refreshDhcpLeases,

@@ -24,6 +24,8 @@ GET /api/version
 
 Для внешнего мониторинга (Prometheus, Home Assistant) доступен отдельный read-only токен (`GET /api/settings/readonly-token`, `POST /api/settings/readonly-token` с `{"action":"generate"|"revoke"}`). Он разрешает только `GET` к `/api/status`, `/api/metrics`, `/api/health/history`, `/api/domain-monitor`, `/api/firewall/status`, `/api/firewall/map`, `/api/compat/status`, `/api/amnezia/status`, `/api/geo/status` и `/api/storage/report` (на остальные маршруты и любые `POST` возвращается `403`).
 
+Встроенный HTTPS/TLS управляется через `GET /api/settings/tls` и `POST /api/settings/tls` (`{"enabled":true|false}`, опционально `certPath` и `keyPath`) либо переменные `RUOPENRAY_TLS_ENABLED`, `RUOPENRAY_TLS_CERT`, `RUOPENRAY_TLS_KEY`.
+
 Для снижения нагрузки на роутер при наблюдении в реальном времени доступны SSE-потоки `GET /api/events/logs` и `GET /api/events/domain-monitor` (`text/event-stream`).
 
 API 0.2 добавляет `POST /api/logout`: токен отзывается на сервере, remember-сессия

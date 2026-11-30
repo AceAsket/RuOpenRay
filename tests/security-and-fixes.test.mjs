@@ -315,3 +315,130 @@ test('openSetupWizard preserves AdGuard/upstream DNS by default and renders Russ
   assert.match(html, /3 правила/);
   assert.match(html, /2 доступных выхода/);
 });
+
+test('settings security section renders TLS status card and toggle action', async () => {
+  const { createSettingsView } = await import('../cmd/ruopenray-ui/web/settings-view.js');
+  const html = createSettingsView({
+    state: {
+      settingsView: 'security',
+      tlsSettings: { ok: true, active: false, enabled: true, scheme: 'http', certSource: 'самоподписанный (авто)', uciAvailable: true, restartRequired: true }
+    },
+    byteSize: String,
+    escapeHtml
+  }).settingsPanel();
+  assert.match(html, /HTTPS \/ TLS для веб-панели/);
+  assert.match(html, /Требуется перезапуск сервиса/);
+  assert.match(html, /data-action="toggleTLSEnabled"/);
+});
+
+test('dashboard health panel shows proxy check history uptime and latency summary', async () => {
+  const { createDashboardView } = await import('../cmd/ruopenray-ui/web/dashboard-view.js');
+  const html = createDashboardView({
+    state: {
+      status: { core: { available: true }, service: { running: true }, config: {}, system: {} },
+      config: { outbounds: [{ tag: 'vpn-eu', protocol: 'vless', settings: { vnext: [{ address: '192.0.2.10', port: 443 }] } }], routing: { rules: [] } },
+      leases: [],
+      serverCheckHistoryByTag: {
+        'vpn-eu': [
+          { ok: true, latencyMs: 100, checkedAt: '2026-12-01T00:02:00Z' },
+          { ok: false, latencyMs: 0, checkedAt: '2026-12-01T00:01:00Z' },
+          { ok: true, latencyMs: 140, checkedAt: '2026-12-01T00:00:00Z' }
+        ]
+      },
+      trafficHistory: [],
+      xrayTrafficHistory: [],
+      serverChecks: {},
+      serverMeta: { 'vpn-eu': { label: 'EU Fast' } }
+    },
+    escapeHtml,
+    byteSize: String,
+    activeProxyTag: () => 'vpn-eu',
+    proxyOutbounds: () => [{ tag: 'vpn-eu', protocol: 'vless', settings: { vnext: [{ address: '192.0.2.10', port: 443 }] } }],
+    outboundAddress: () => '192.0.2.10:443',
+    outboundTransport: () => 'tcp',
+    checkForTag: () => null,
+    checkLabel: () => 'не проверялся',
+    serverCheckButton: () => '',
+    configHasUnappliedChanges: () => false,
+    dashboardWarningItems: () => [],
+    serverDisplayLabel: () => 'EU Fast',
+    trafficRate: () => '0 B/s',
+    uptimeText: () => '1 ч',
+    interfaceIcon: () => ''
+  }).dashboard();
+  assert.match(html, /История проверок \(EU Fast\): доступность 66\.7% · ср\. 120 мс · проверок: 3 · переключений: 2/);
+});
+
+test('import dialog uses modal-head with collapsible country picker and install wizard masks password', async () => {
+  const { createImportDialogView } = await import('../cmd/ruopenray-ui/web/import-dialog-view.js');
+  const { createSetupView } = await import('../cmd/ruopenray-ui/web/setup-view.js');
+  const importHtml = createImportDialogView({
+    state: { profileName: '', importLink: '', importOutboundTag: '', importCountry: '', importCountrySearch: '' },
+    escapeHtml,
+    checkForTag: () => null,
+    checkLabel: () => '',
+    outboundTransport: () => '',
+    outboundAddress: () => '',
+    serverCheckButton: () => '',
+    suggestedSubscriptionBalancerTag: () => 'sub',
+    serverImportPreviewItem: () => null
+  }).importDialog('server');
+  assert.match(importHtml, /<div class="modal-head">/);
+  assert.match(importHtml, /<details class="country-picker-details"/);
+
+  const installHtml = createSetupView({
+    state: { installWizardOpen: true, installPassword: 'secret-pass-value', installPasswordVisible: false, installPlan: { steps: [] }, status: { core: { available: true } } },
+    escapeHtml,
+    byteSize: String,
+    shellQuote: (v) => `'${v}'`
+  }).installWizardDialog();
+  assert.match(installHtml, /id="installPassword" type="password"/);
+  assert.doesNotMatch(installHtml, /RUOPENRAY_PASSWORD='secret-pass-value'/);
+  assert.doesNotMatch(installHtml, /class="install-summary"/);
+});
+
+test('createRefreshTimers streams domain monitor over SSE and updates state', async (t) => {
+  const { createRefreshTimers } = await import('../cmd/ruopenray-ui/web/refresh.js');
+  const prevES = globalThis.EventSource;
+  const prevDoc = globalThis.document;
+  let lastStream = null;
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      this.closed = false;
+      lastStream = this;
+    }
+    addEventListener(name, fn) { this.listeners[name] = fn; }
+    close() { this.closed = true; }
+  }
+  globalThis.EventSource = FakeEventSource;
+  globalThis.document = { visibilityState: 'visible' };
+  t.after(() => {
+    if (prevES === undefined) delete globalThis.EventSource; else globalThis.EventSource = prevES;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  });
+  let received = null;
+  let renders = 0;
+  const state = { token: 'tok', tab: 'diagnostics', diagnosticsView: 'domains', domainMonitorPaused: false };
+  const timers = createRefreshTimers({
+    state,
+    request: async () => ({}),
+    refreshLogs: async () => {},
+    refreshDomainMonitor: async () => {},
+    domainMonitorEventUrl: () => '/api/events/domain-monitor?limit=1200',
+    onLiveDomainMonitor: (payload) => { received = payload; },
+    recordStatus: () => {},
+    backgroundRender: () => { renders += 1; },
+    clearAuth: () => {},
+    setMessage: () => {}
+  });
+  timers.configureLogTimer();
+  assert.equal(lastStream?.url, '/api/events/domain-monitor?limit=1200');
+  lastStream.listeners.domains({ data: JSON.stringify({ running: true, events: [{ host: 'example.com' }] }) });
+  assert.deepEqual(received, { running: true, events: [{ host: 'example.com' }] });
+  assert.equal(renders, 1);
+  state.tab = 'dashboard';
+  timers.configureLogTimer();
+  assert.equal(lastStream.closed, true);
+});
