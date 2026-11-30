@@ -58,7 +58,18 @@ func (s *serverState) saveAdGuardSettings(cfg adGuardSettings) error {
 	}
 	stored := cfg
 	if stored.Password != "" {
-		if enc, err := s.encryptSecret(stored.Password); err == nil {
+		reused := ""
+		if prevBody, readErr := os.ReadFile(s.adGuardSettingsPath()); readErr == nil {
+			var prev adGuardSettings
+			if json.Unmarshal(prevBody, &prev) == nil && strings.HasPrefix(prev.Password, secretBoxPrefix) {
+				if plain, decErr := s.decryptSecret(prev.Password); decErr == nil && plain == stored.Password {
+					reused = prev.Password
+				}
+			}
+		}
+		if reused != "" {
+			stored.Password = reused
+		} else if enc, err := s.encryptSecret(stored.Password); err == nil {
 			stored.Password = enc
 		}
 	}
