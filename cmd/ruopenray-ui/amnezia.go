@@ -1165,14 +1165,14 @@ func (s *serverState) prepareAmneziaUserspace(payload map[string]any) map[string
 			"message": "URL не указан: показан только план подготовки userspace backend.",
 		}
 	}
-	if err := validateExternalURL(sourceURL, true); err != nil {
+	if _, err := validateExternalURL(sourceURL, true); err != nil {
 		return map[string]any{"ok": false, "error": "Для бинарника amneziawg-go разрешен только внешний HTTPS URL: " + err.Error()}
 	}
 	if !checksumOK {
 		return map[string]any{"ok": false, "error": "Укажите ожидаемый SHA-256 бинарника (64 шестнадцатеричных символа)."}
 	}
 	downloadURL := s.mirrorURL(sourceURL)
-	if err := validateExternalURL(downloadURL, true); err != nil {
+	if _, err := validateExternalURL(downloadURL, true); err != nil {
 		return map[string]any{"ok": false, "error": err.Error(), "url": downloadURL}
 	}
 	client, cleanup := newSafeExternalHTTPClient(90*time.Second, true, nil)
