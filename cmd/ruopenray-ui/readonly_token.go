@@ -111,10 +111,10 @@ func (s *serverState) readOnlyTokenStatus() map[string]any {
 	rec := s.loadReadOnlyTokenRecord()
 	enabled := rec != nil && rec.Hash != ""
 	res := map[string]any{
-		"ok":               true,
-		"enabled":          enabled,
-		"metricsPath":      "/api/metrics",
-		"scope":            "read-only",
+		"ok":          true,
+		"enabled":     enabled,
+		"metricsPath": "/api/metrics",
+		"scope":       "read-only",
 		"allowedEndpoints": []string{
 			"/api/status",
 			"/api/metrics",

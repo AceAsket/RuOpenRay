@@ -15,16 +15,24 @@ import (
 )
 
 func (s *serverState) status(w http.ResponseWriter) {
-	cfg, err := s.readActiveConfig()
+	payload, err := s.statusPayload()
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	writeJSON(w, 200, payload)
+}
+
+func (s *serverState) statusPayload() (map[string]any, error) {
+	cfg, err := s.readActiveConfig()
+	if err != nil {
+		return nil, err
 	}
 	version := s.cachedXrayVersion()
 	service := s.cachedXrayServiceStatus()
 	profiles, _ := s.listProfiles()
 	checks := s.readOutboundCheckResultsStore()
-	writeJSON(w, 200, map[string]any{
+	return map[string]any{
 		"app": map[string]any{
 			"version": appVersion,
 			"asset":   ruOpenRayAssetName(),
@@ -55,7 +63,7 @@ func (s *serverState) status(w http.ResponseWriter) {
 		},
 		"uptime": time.Since(s.started).Seconds(),
 		"now":    time.Now().Format(time.RFC3339),
-	})
+	}, nil
 }
 
 func (s *serverState) cachedXrayVersion() map[string]any {
