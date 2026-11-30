@@ -44,6 +44,9 @@ func normalizeGeoPresetOverrides(raw map[string]map[string]any) map[string]map[s
 				continue
 			}
 			if key == "target" {
+				if strings.ContainsAny(value, `/\`) || strings.Contains(value, "..") || !strings.HasSuffix(strings.ToLower(value), ".dat") {
+					continue
+				}
 				value = geodata.CleanTarget(value)
 				if value == "" {
 					continue
