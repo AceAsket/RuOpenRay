@@ -120,4 +120,3 @@ func (s *serverState) auditLogPayload(limit int) map[string]any {
 		"total":   len(entries),
 	}
 }
-
