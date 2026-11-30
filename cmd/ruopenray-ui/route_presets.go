@@ -618,8 +618,13 @@ func (s *serverState) installRoutePresetSourcesCron(sources []map[string]any) ma
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
 	var lines []string
+	hadMarker := false
 	for _, line := range strings.Split(string(body), "\n") {
-		if strings.Contains(line, marker) || strings.TrimSpace(line) == "" {
+		if strings.Contains(line, marker) {
+			hadMarker = true
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		lines = append(lines, line)
@@ -630,6 +635,9 @@ func (s *serverState) installRoutePresetSourcesCron(sources []map[string]any) ma
 			enabled = true
 			break
 		}
+	}
+	if !enabled && !hadMarker {
+		return map[string]any{"ok": true, "stdout": "route preset source schedule unchanged"}
 	}
 	if enabled {
 		binary := os.Args[0]
@@ -642,6 +650,9 @@ func (s *serverState) installRoutePresetSourcesCron(sources []map[string]any) ma
 	content := strings.Join(lines, "\n")
 	if strings.TrimSpace(content) != "" {
 		content += "\n"
+	}
+	if err := os.MkdirAll(filepath.Dir(rootCrontab), 0o755); err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
 	if err := writeFileAtomic(rootCrontab, []byte(content), 0o600); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}

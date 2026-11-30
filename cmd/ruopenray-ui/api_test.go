@@ -96,8 +96,8 @@ func TestAPILoginRejectsOversizedBody(t *testing.T) {
 	response := httptest.NewRecorder()
 	body := strings.NewReader(`{"password":"` + strings.Repeat("x", maxJSONBodyBytes) + `"}`)
 	state.handleAPI(response, httptest.NewRequest(http.MethodPost, "/api/login", body))
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("expected bad request status, got %d", response.Code)
+	if response.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected request entity too large status, got %d", response.Code)
 	}
 	if state.sessionCount() != 0 {
 		t.Fatalf("oversized body created sessions: %#v", state.sessions)
