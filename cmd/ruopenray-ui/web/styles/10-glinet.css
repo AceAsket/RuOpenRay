@@ -872,30 +872,44 @@ body[data-theme="light"] .flow-step {
 
 .connection-link {
   position: relative;
-  height: 1px;
-  margin: 29px 10px 0;
-  border-top: 2px solid var(--line);
+  height: 14px;
+  margin: 22px 10px 0;
+  color: var(--muted);
+  opacity: 0.72;
+}
+
+.connection-link::before {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  left: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, color-mix(in srgb, currentColor 28%, transparent), currentColor 45%, currentColor);
+  transform: translateY(-50%);
+  content: "";
 }
 
 .connection-link.online {
-  border-top-color: #3ba570;
+  color: var(--green);
+  opacity: 0.92;
 }
 
-.connection-link.offline,
-.connection-link.pending {
-  border-top-style: dashed;
+.connection-link.offline::before,
+.connection-link.pending::before {
+  background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 9px);
 }
 
 .connection-link::after {
   position: absolute;
-  top: -4px;
-  right: 0;
-  width: 6px;
-  height: 6px;
+  top: 50%;
+  right: 2px;
+  width: 7px;
+  height: 7px;
   border-top: 2px solid currentColor;
   border-right: 2px solid currentColor;
-  color: var(--muted);
-  transform: rotate(45deg);
+  border-radius: 0 1px 0 0;
+  transform: translateY(-50%) rotate(45deg);
   content: "";
 }
 
@@ -1689,7 +1703,7 @@ body[data-theme] .service-mode-stop:hover:not(:disabled) {
   }
 
   .connection-link {
-    margin: 22px 3px 0;
+    margin: 15px 3px 0;
   }
 
   .connection-detail {
@@ -1918,9 +1932,10 @@ body[data-theme] .setup-step-summary > p {
 
 .connection-overview .connection-topology {
   max-width: none;
-  grid-template-columns: minmax(130px, 1fr) minmax(24px, 0.3fr) minmax(130px, 1fr) minmax(24px, 0.3fr) minmax(130px, 1fr);
+  grid-template-columns: minmax(0, auto) minmax(44px, 1fr) minmax(0, auto) minmax(44px, 1fr) minmax(0, auto);
+  column-gap: 14px;
   align-items: center;
-  margin: 8px 0 12px;
+  margin: 10px 0 14px;
 }
 
 .connection-overview .connection-node {
@@ -1929,6 +1944,7 @@ body[data-theme] .setup-step-summary > p {
   align-items: center;
   justify-items: start;
   gap: 1px 10px;
+  max-width: 240px;
   min-height: 40px;
   text-align: left;
 }
@@ -1959,7 +1975,10 @@ body[data-theme] .setup-step-summary > p {
 
 .connection-overview .connection-link {
   align-self: center;
-  margin: 0 10px;
+  justify-self: center;
+  width: 100%;
+  max-width: 112px;
+  margin: 0;
 }
 
 .connection-overview .connection-summary {
@@ -1990,7 +2009,8 @@ body[data-theme] .setup-step-summary > p {
   }
 
   .connection-overview .connection-topology {
-    grid-template-columns: minmax(60px, 1fr) minmax(12px, 0.2fr) minmax(60px, 1fr) minmax(12px, 0.2fr) minmax(60px, 1fr);
+    grid-template-columns: minmax(60px, 1fr) minmax(18px, 0.35fr) minmax(60px, 1fr) minmax(18px, 0.35fr) minmax(60px, 1fr);
+    column-gap: 4px;
     align-items: start;
     margin: 10px 0 12px;
   }
@@ -2000,6 +2020,7 @@ body[data-theme] .setup-step-summary > p {
     grid-template-rows: 32px auto auto;
     justify-items: center;
     gap: 4px;
+    max-width: none;
     text-align: center;
   }
 
@@ -2029,7 +2050,9 @@ body[data-theme] .setup-step-summary > p {
 
   .connection-overview .connection-link {
     align-self: start;
-    margin: 16px 3px 0;
+    width: 100%;
+    max-width: none;
+    margin: 9px 2px 0;
   }
 
   .connection-overview .connection-summary {
