@@ -169,7 +169,7 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 	s := reliabilityState(t)
 	s.addSession("admin-tok")
 	if err := s.saveAdGuardSettings(adGuardSettings{
-		Enabled:  true,
+		Enabled:  false,
 		URL:      "http://127.0.0.1:3001",
 		Username: "aguser",
 		Password: "ag-secret-password",

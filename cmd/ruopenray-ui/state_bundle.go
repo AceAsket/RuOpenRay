@@ -376,7 +376,7 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 			}
 			nextStore.Pools = restoredPools
 		}
-		if err := s.writeSubscriptionStore(nextStore); err != nil {
+		if err := s.writeSubscriptionStoreRaw(nextStore); err != nil {
 			return map[string]any{"ok": false, "error": "подписки: " + err.Error(), "steps": steps}
 		}
 		steps = append(steps, map[string]any{"component": "subscriptions", "ok": true, "pools": len(nextStore.Pools)})
