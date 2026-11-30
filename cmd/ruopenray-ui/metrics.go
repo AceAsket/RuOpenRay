@@ -157,6 +157,36 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 		}
 	}
 
+	failover := mapValue(status["failover"])
+	if switches, ok := asFloatMetric(failover["switchesTotal"]); ok {
+		b.WriteString("# HELP ruopenray_failover_switches_total Total automatic failover tunnel switches.\n")
+		b.WriteString("# TYPE ruopenray_failover_switches_total counter\n")
+		fmt.Fprintf(&b, "ruopenray_failover_switches_total %.0f\n", switches)
+	}
+	if fails, ok := asFloatMetric(failover["consecutiveFails"]); ok {
+		b.WriteString("# HELP ruopenray_watchdog_consecutive_failures Consecutive failed active tunnel checks in failover watchdog.\n")
+		b.WriteString("# TYPE ruopenray_watchdog_consecutive_failures gauge\n")
+		fmt.Fprintf(&b, "ruopenray_watchdog_consecutive_failures %.0f\n", fails)
+	}
+	if ipv6 := mapValue(status["ipv6"]); len(ipv6) > 0 {
+		risk := 0
+		if ipv6["leakRisk"] == true {
+			risk = 1
+		}
+		b.WriteString("# HELP ruopenray_ipv6_leak_risk Whether global IPv6 is active alongside IPv4 TPROXY without IPv6 leak guard (1=risk, 0=ok).\n")
+		b.WriteString("# TYPE ruopenray_ipv6_leak_risk gauge\n")
+		fmt.Fprintf(&b, "ruopenray_ipv6_leak_risk %d\n", risk)
+	}
+	if appMeta := mapValue(status["app"]); len(appMeta) > 0 {
+		defPwd := 0
+		if appMeta["defaultPassword"] == true {
+			defPwd = 1
+		}
+		b.WriteString("# HELP ruopenray_default_password Whether the default panel password is still in use (1=yes, 0=no).\n")
+		b.WriteString("# TYPE ruopenray_default_password gauge\n")
+		fmt.Fprintf(&b, "ruopenray_default_password %d\n", defPwd)
+	}
+
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

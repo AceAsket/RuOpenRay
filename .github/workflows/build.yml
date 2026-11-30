@@ -53,6 +53,11 @@ jobs:
           rm -f cmd/ruopenray-ui/web_bundle.zip
       - name: Race detector
         run: go test -race ./... -count=1 -timeout=180s
+      - name: Validate generated nftables rules with nft
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nftables
+          RUOPENRAY_CHECK_NFT=1 go test ./cmd/ruopenray-ui -run TestFirewallNftablesSyntaxWithNft -v -count=1
       - run: go vet ./...
       - run: npm run test:frontend
       - run: npm run test:installer
@@ -101,6 +106,16 @@ jobs:
           version="${base_version}-test.${GITHUB_RUN_NUMBER}+${GITHUB_SHA:0:7}"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME}"; fi
           go build -tags embed_zip -trimpath -ldflags="-s -w -buildid= -X main.appVersion=${version}" -o "dist/ruopenray-ui-${suffix}" ./cmd/ruopenray-ui
+          bin="dist/ruopenray-ui-${suffix}"
+          size="$(stat -c%s "$bin")"
+          echo "Built $bin: ${size} bytes ($((size / 1024)) KiB)"
+          max_bytes=14680064
+          if [ "${GOARCH}" = "amd64" ]; then max_bytes=13421772; fi
+          if [ "${GOARCH}" = "arm64" ]; then max_bytes=12582912; fi
+          if [ "$size" -gt "$max_bytes" ]; then
+            echo "ERROR: binary $bin exceeds size budget (${size} > ${max_bytes} bytes)"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ruopenray-ui-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm }}

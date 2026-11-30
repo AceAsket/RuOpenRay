@@ -34,6 +34,11 @@ func (s *serverState) loadB4Settings() (b4Settings, error) {
 		return cfg, err
 	}
 	err = json.Unmarshal(body, &cfg)
+	if err == nil && cfg.Password != "" {
+		if plain, decErr := s.decryptSecret(cfg.Password); decErr == nil {
+			cfg.Password = plain
+		}
+	}
 	return cfg, err
 }
 
@@ -196,11 +201,7 @@ func (s *serverState) b4Connect(payload map[string]any) map[string]any {
 			return b4Error("Ответ не похож на конфигурацию B4")
 		}
 	}
-	body, _ := json.MarshalIndent(next, "", "  ")
-	if err := os.MkdirAll(s.cfg.DataDir, 0700); err != nil {
-		return b4Error("Не удалось сохранить настройки B4")
-	}
-	if err := writeFileAtomic(filepath.Join(s.cfg.DataDir, "b4-api.json"), body, 0600); err != nil {
+	if err := s.saveB4Settings(next); err != nil {
 		return b4Error("Не удалось сохранить настройки B4")
 	}
 	s.b4Token = token

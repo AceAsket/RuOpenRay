@@ -240,11 +240,15 @@ function settingsPanel() {
   const tlsCertSource = tls.certSource || (tlsConfigured ? 'самоподписанный (авто)' : 'не используется');
   const tlsUciReady = tls.uciAvailable !== false;
   const tlsRestartPending = Boolean(tls.restartRequired);
+  const defaultPasswordActive = state.status?.app?.defaultPassword === true;
+  const sessions = Array.isArray(state.activeSessions) ? state.activeSessions : [];
+  const auditEntries = Array.isArray(state.auditLog) ? state.auditLog : [];
   const securitySection = `
     <section class="panel settings-section">
       <div class="panel-title">
         <div><h2>Пароль панели</h2><span>После смены активные сессии будут сброшены, нужно будет войти заново. Пароль хранится в виде PBKDF2-SHA256 хеша.</span></div>
       </div>
+      ${defaultPasswordActive ? '<div class="settings-warning compact danger"><strong>Стандартный пароль admin</strong><span>Смените пароль по умолчанию перед постоянной работой в сети.</span></div>' : ''}
       <div class="settings-form">
         <div class="form-row">
           <label>Текущий пароль</label>
@@ -296,6 +300,45 @@ function settingsPanel() {
         ${state.readOnlyTokenPlain ? '<button class="btn secondary" data-action="copyReadOnlyToken">Скопировать токен</button>' : ''}
         ${roEnabled ? `<button class="btn warning" data-action="revokeReadOnlyToken" ${state.readOnlyTokenSaving ? 'disabled' : ''}>Отозвать</button>` : ''}
       </div>
+    </section>
+
+    <section class="panel settings-section">
+      <div class="panel-title">
+        <div><h2>Активные сессии</h2><span>Текущие открытые входы в панель. Можно сбросить остальные устройства или завершить все сессии сразу.</span></div>
+        <button class="btn secondary" data-action="refreshActiveSessions" ${state.activeSessionsLoading ? 'disabled' : ''}>${state.activeSessionsLoading ? 'Обновляю...' : 'Обновить'}</button>
+      </div>
+      ${sessions.length ? `<div class="session-list">
+        ${sessions.map((item) => `<article class="session-row ${item.current ? 'current' : ''}">
+          <div>
+            <strong>${escapeHtml(item.remoteIp || 'неизвестный IP')}${item.current ? ' <span class="badge ok">Текущая</span>' : ''}${item.remember ? ' <span class="badge">Запомнен</span>' : ''}</strong>
+            <small>${escapeHtml(item.userAgent || 'браузер / API-клиент')}</small>
+          </div>
+          <span class="muted">${escapeHtml((item.lastSeen || item.createdAt || '').replace('T', ' ').replace('Z', ''))}</span>
+        </article>`).join('')}
+      </div>` : '<p class="muted">Список активных сессий пока пуст.</p>'}
+      <div class="toolbar">
+        <button class="btn secondary" data-action="revokeOtherSessions" ${state.activeSessionsSaving ? 'disabled' : ''}>Завершить остальные сессии</button>
+        <button class="btn warning" data-action="revokeAllSessions" ${state.activeSessionsSaving ? 'disabled' : ''}>Выйти везде</button>
+      </div>
+    </section>
+
+    <section class="panel settings-section">
+      <div class="panel-title">
+        <div><h2>Журнал действий (Audit Log)</h2><span>Последние административные действия, входы, смена настроек и переключения failover.</span></div>
+        <button class="btn secondary" data-action="refreshAuditLog" ${state.auditLogLoading ? 'disabled' : ''}>${state.auditLogLoading ? 'Обновляю...' : 'Обновить'}</button>
+      </div>
+      ${auditEntries.length ? `<div class="audit-log-table-wrap"><table class="audit-log-table">
+        <thead><tr><th>Время (UTC)</th><th>Событие</th><th>IP</th><th>Статус</th><th>Детали</th></tr></thead>
+        <tbody>
+          ${auditEntries.slice(0, 30).map((entry) => `<tr>
+            <td>${escapeHtml(String(entry.at || '').replace('T', ' ').replace('Z', ''))}</td>
+            <td><code>${escapeHtml(entry.action || '')}</code></td>
+            <td>${escapeHtml(entry.actorIp || entry.remoteIp || 'system')}</td>
+            <td><span class="badge ${entry.ok ? 'ok' : 'danger'}">${entry.ok ? 'OK' : 'Ошибка'}</span></td>
+            <td>${escapeHtml(entry.detail || '—')}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>` : '<p class="muted">Записей в журнале действий пока нет.</p>'}
     </section>
   `;
   const interfaceSection = `
@@ -407,8 +450,9 @@ function settingsPanel() {
           view: 'security',
           eyebrow: 'Безопасность',
           title: 'Доступ к панели',
-          value: 'Пароль установлен',
-          hint: 'Смените пароль и завершите прежние сессии.'
+          value: defaultPasswordActive ? 'Пароль по умолчанию' : 'Пароль установлен',
+          hint: defaultPasswordActive ? 'Смените стандартный пароль admin на уникальный.' : 'Смените пароль, управляйте сессиями и журналом действий.',
+          tone: defaultPasswordActive ? 'danger' : ''
         })}
         ${overviewCard({
           view: 'updates',
@@ -502,6 +546,158 @@ function settingsPanel() {
         <button class="btn warning ${state.serviceSettingsSaving ? 'is-busy' : ''}" data-action="saveServiceSettings" ${state.serviceSettingsSaving ? 'disabled' : ''}>${state.serviceSettingsSaving ? 'Сохраняю...' : 'Сохранить сервис'}</button>
       </div>
     </section>
+
+    ${(() => {
+      const fo = {
+        enabled: false,
+        intervalSec: 60,
+        failThreshold: 3,
+        cooldownSec: 300,
+        targetTag: '',
+        notifyLowDiskPct: 10,
+        ...(state.failoverSettings || {}),
+        ...(state.failoverDraft || {})
+      };
+      const foRt = state.failoverRuntime || state.status?.failover || {};
+      const nt = {
+        enabled: false,
+        provider: 'telegram',
+        telegramChatId: '',
+        telegramBotToken: '',
+        ntfyUrl: 'https://ntfy.sh',
+        ntfyTopic: '',
+        webhookUrl: '',
+        webhookToken: '',
+        events: { failover: true, degraded: true, lowDisk: true, subscriptionError: true },
+        ...(state.notifySettings || {}),
+        ...(state.notifyDraft || {}),
+        events: {
+          failover: true,
+          degraded: true,
+          lowDisk: true,
+          subscriptionError: true,
+          ...(state.notifySettings?.events || {}),
+          ...(state.notifyDraft?.events || {})
+        }
+      };
+      const ntSaved = state.notifySettings || {};
+      return `
+    <section class="panel settings-section">
+      <div class="panel-title">
+        <div><h2>Автопереключение туннеля (Failover Watchdog)</h2><span>Периодическая проверка активного узла подписки и безопасное переключение на резервный при серии отказов.</span></div>
+      </div>
+      <div class="settings-info-grid">
+        <article><span>Состояние</span><strong>${fo.enabled ? 'Включён' : 'Выключен'}</strong></article>
+        <article><span>Переключений</span><strong>${escapeHtml(foRt.switchesTotal ?? 0)}</strong></article>
+        <article><span>Ошибок подряд</span><strong>${escapeHtml(foRt.consecutiveFails ?? 0)}</strong></article>
+        <article><span>Последнее переключение</span><strong>${escapeHtml(foRt.lastSwitchAt ? String(foRt.lastSwitchAt).replace('T', ' ').replace('Z', '') : 'не было')}</strong></article>
+      </div>
+      ${foRt.lastError ? `<div class="settings-warning compact"><strong>Последняя диагностика watchdog</strong><span>${escapeHtml(foRt.lastError)}</span></div>` : ''}
+      <div class="settings-maintenance">
+        <label class="settings-check compact ${fo.enabled ? 'active' : ''}">
+          <input id="failoverEnabled" type="checkbox" ${fo.enabled ? 'checked' : ''} />
+          <span><strong>Включить Failover Watchdog</strong><em>Опциональный фоновый контроль активного туннеля.</em></span>
+        </label>
+        <div class="settings-field">
+          <label>Интервал проверки, сек (30–3600)</label>
+          <input id="failoverIntervalSec" type="number" min="30" max="3600" value="${escapeHtml(fo.intervalSec)}" />
+        </div>
+        <div class="settings-field">
+          <label>Порог отказов подряд (2–10)</label>
+          <input id="failoverFailThreshold" type="number" min="2" max="10" value="${escapeHtml(fo.failThreshold)}" />
+        </div>
+        <div class="settings-field">
+          <label>Пауза между переключениями, сек</label>
+          <input id="failoverCooldownSec" type="number" min="60" max="86400" value="${escapeHtml(fo.cooldownSec)}" />
+        </div>
+        <div class="settings-field">
+          <label>Тег подписки (пусто — первый пул с резервом)</label>
+          <input id="failoverTargetTag" value="${escapeHtml(fo.targetTag || '')}" placeholder="proxy" />
+        </div>
+        <div class="settings-field">
+          <label>Алерт о малом месте на диске, % (0 — выкл.)</label>
+          <input id="failoverNotifyLowDiskPct" type="number" min="0" max="50" value="${escapeHtml(fo.notifyLowDiskPct)}" />
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="btn warning ${state.failoverSaving ? 'is-busy' : ''}" data-action="saveFailoverSettings" ${state.failoverSaving ? 'disabled' : ''}>${state.failoverSaving ? 'Сохраняю...' : 'Сохранить Failover'}</button>
+      </div>
+    </section>
+
+    <section class="panel settings-section">
+      <div class="panel-title">
+        <div><h2>Уведомления и алерты</h2><span>Оповещения о переключении туннеля, деградации, ошибках подписок и нехватке места на диске. Секреты шифруются на диске.</span></div>
+      </div>
+      <div class="settings-maintenance">
+        <label class="settings-check compact ${nt.enabled ? 'active' : ''}">
+          <input id="notifyEnabled" type="checkbox" ${nt.enabled ? 'checked' : ''} />
+          <span><strong>Включить внешние уведомления</strong><em>Дедупликация алертов: не чаще 1 раза в 10 минут на событие.</em></span>
+        </label>
+        <div class="settings-field">
+          <label>Канал доставки</label>
+          <select id="notifyProvider">
+            <option value="telegram" ${nt.provider === 'telegram' ? 'selected' : ''}>Telegram Bot</option>
+            <option value="ntfy" ${nt.provider === 'ntfy' ? 'selected' : ''}>ntfy</option>
+            <option value="webhook" ${nt.provider === 'webhook' ? 'selected' : ''}>Generic Webhook (JSON)</option>
+          </select>
+        </div>
+        ${nt.provider === 'telegram' ? `
+          <div class="settings-field">
+            <label>Telegram Chat ID</label>
+            <input id="notifyTelegramChatId" value="${escapeHtml(nt.telegramChatId || '')}" placeholder="-1001234567890" />
+          </div>
+          <div class="settings-field">
+            <label>Telegram Bot Token</label>
+            <input id="notifyTelegramBotToken" type="password" value="${escapeHtml(nt.telegramBotToken || '')}" placeholder="${ntSaved.hasTelegramToken ? 'Токен сохранён (оставьте пустым чтобы не менять)' : '123456:ABC...'}" autocomplete="new-password" />
+          </div>
+        ` : nt.provider === 'ntfy' ? `
+          <div class="settings-field">
+            <label>ntfy URL</label>
+            <input id="notifyNtfyUrl" value="${escapeHtml(nt.ntfyUrl || 'https://ntfy.sh')}" placeholder="https://ntfy.sh" />
+          </div>
+          <div class="settings-field">
+            <label>ntfy Topic</label>
+            <input id="notifyNtfyTopic" value="${escapeHtml(nt.ntfyTopic || '')}" placeholder="my-router-alerts" />
+          </div>
+          <div class="settings-field">
+            <label>Bearer-токен (опционально)</label>
+            <input id="notifyWebhookToken" type="password" value="${escapeHtml(nt.webhookToken || '')}" placeholder="${ntSaved.hasWebhookToken ? 'Токен сохранён' : 'опционально'}" autocomplete="new-password" />
+          </div>
+        ` : `
+          <div class="settings-field">
+            <label>Webhook URL</label>
+            <input id="notifyWebhookUrl" value="${escapeHtml(nt.webhookUrl || '')}" placeholder="https://hooks.example.com/ruopenray" />
+          </div>
+          <div class="settings-field">
+            <label>Bearer-токен (опционально)</label>
+            <input id="notifyWebhookToken" type="password" value="${escapeHtml(nt.webhookToken || '')}" placeholder="${ntSaved.hasWebhookToken ? 'Токен сохранён' : 'опционально'}" autocomplete="new-password" />
+          </div>
+        `}
+        <label class="settings-check compact ${nt.events.failover ? 'active' : ''}">
+          <input id="notifyEventFailover" type="checkbox" ${nt.events.failover ? 'checked' : ''} />
+          <span><strong>Автопереключение (Failover)</strong></span>
+        </label>
+        <label class="settings-check compact ${nt.events.degraded ? 'active' : ''}">
+          <input id="notifyEventDegraded" type="checkbox" ${nt.events.degraded ? 'checked' : ''} />
+          <span><strong>Деградация туннеля</strong></span>
+        </label>
+        <label class="settings-check compact ${nt.events.lowDisk ? 'active' : ''}">
+          <input id="notifyEventLowDisk" type="checkbox" ${nt.events.lowDisk ? 'checked' : ''} />
+          <span><strong>Мало места на диске</strong></span>
+        </label>
+        <label class="settings-check compact ${nt.events.subscriptionError ? 'active' : ''}">
+          <input id="notifyEventSubscriptionError" type="checkbox" ${nt.events.subscriptionError ? 'checked' : ''} />
+          <span><strong>Ошибки обновления подписок</strong></span>
+        </label>
+      </div>
+      <div class="toolbar">
+        <button class="btn warning ${state.notifySaving ? 'is-busy' : ''}" data-action="saveNotifySettings" ${state.notifySaving ? 'disabled' : ''}>${state.notifySaving ? 'Сохраняю...' : 'Сохранить уведомления'}</button>
+        <button class="btn secondary ${state.notifyTesting ? 'is-busy' : ''}" data-action="testNotification" ${state.notifyTesting ? 'disabled' : ''}>${state.notifyTesting ? 'Отправляю...' : 'Отправить тест'}</button>
+      </div>
+      ${state.notifyTestResult ? `<p class="settings-warning compact ${state.notifyTestResult.ok ? 'ok' : 'danger'}">${escapeHtml(state.notifyTestResult.ok ? `Тестовое сообщение отправлено (${state.notifyTestResult.provider || nt.provider})` : state.notifyTestResult.error || 'Не удалось отправить тест')}</p>` : ''}
+    </section>
+      `;
+    })()}
   `;
   const storageSection = `
     <section class="panel settings-section"><div class="panel-title"><div><h2>Полная резервная копия</h2><span>Xray, профили, группы, LAN DNS и локальные настройки AdGuard.</span></div></div>
@@ -512,6 +708,55 @@ function settingsPanel() {
       <label class="field"><span>ZIP на роутере</span><input id="fullBackupPath" value="${escapeHtml(state.fullBackupPath || '')}" placeholder="${escapeHtml(storageItem('backups').path || '/etc/ruopenray-ui/backups')}/ruopenray-full-….zip"></label>
       ${state.fullBackupResult ? `<p class="settings-warning ${state.fullBackupResult.ok ? 'ok' : ''}">${escapeHtml(state.fullBackupResult.ok ? `Архив проверен: ${state.fullBackupResult.files?.length || 0} файлов · ${state.fullBackupResult.version || ''}` : state.fullBackupResult.error || 'Архив не прошёл проверку')}</p>` : ''}
       <p class="muted">Полное восстановление выполняется при остановленных Xray и AdGuard через API восстановления. Оно возвращает конфигурацию сети; после восстановления нужен запуск служб и, для UCI, перезагрузка в окно обслуживания.</p>
+    </section>
+    <section class="panel settings-section">
+      <div class="panel-title">
+        <div><h2>Портативный перенос и бэкап (JSON)</h2><span>Удобный перенос конфигурации, профилей, маршрутов, подписок, failover и уведомлений между разными роутерами и архитектурами прямо из браузера.</span></div>
+      </div>
+      <div class="settings-maintenance">
+        <label class="settings-check compact ${state.portableIncludeSecrets ? 'active' : ''}">
+          <input id="portableIncludeSecrets" type="checkbox" ${state.portableIncludeSecrets ? 'checked' : ''} />
+          <span><strong>Включить секреты в экспорт</strong><em>Пароль AdGuard, токены уведомлений и пароли в URL подписок. По умолчанию скрываются.</em></span>
+        </label>
+      </div>
+      <div class="split-actions">
+        <a class="btn primary" href="/api/backup/portable?includeSecrets=${state.portableIncludeSecrets ? '1' : '0'}" download>Скачать портативный JSON</a>
+      </div>
+      <div class="settings-maintenance">
+        <div class="settings-field wide">
+          <label>Восстановление из JSON-пакета (с предпросмотром diff)</label>
+          <input id="portableBundleFile" type="file" accept=".json,application/json" />
+          ${state.portableBundleFileName ? `<small>Выбран файл: ${escapeHtml(state.portableBundleFileName)}</small>` : '<small>Выберите ранее скачанный файл ruopenray-portable-*.json.</small>'}
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="btn secondary ${state.portablePreviewing ? 'is-busy' : ''}" data-action="previewPortableBundle" ${state.portablePreviewing || !state.portableBundleText ? 'disabled' : ''}>${state.portablePreviewing ? 'Анализирую...' : 'Проверить и показать diff'}</button>
+      </div>
+      ${state.portablePreview ? (() => {
+        const prev = state.portablePreview;
+        const selected = Array.isArray(state.portableComponents) ? state.portableComponents : [];
+        const comps = Array.isArray(prev.components) ? prev.components : [];
+        const configBlocked = selected.includes('config') && prev.configValid === false;
+        return `<div class="portable-diff-box">
+          <div class="settings-info-grid">
+            <article><span>Версия пакета</span><strong>${escapeHtml(prev.version || '—')}</strong></article>
+            <article><span>Создан</span><strong>${escapeHtml(String(prev.createdAt || '').replace('T', ' ').replace('Z', ''))}</strong></article>
+            <article><span>Проверка Xray</span><strong>${prev.configValid ? 'OK' : 'Ошибка'}</strong></article>
+            <article><span>Секреты</span><strong>${prev.includeSecrets ? 'Включены' : 'Скрыты'}</strong></article>
+          </div>
+          ${Array.isArray(prev.warnings) && prev.warnings.length ? prev.warnings.map((w) => `<div class="settings-warning compact"><span>${escapeHtml(w)}</span></div>`).join('') : ''}
+          <div class="portable-diff-list">
+            ${comps.map((item) => `<label class="settings-check compact ${selected.includes(item.key) ? 'active' : ''}">
+              <input type="checkbox" data-portable-component="${escapeHtml(item.key)}" ${selected.includes(item.key) ? 'checked' : ''} ${item.present ? '' : 'disabled'} />
+              <span><strong>${escapeHtml(item.label)}</strong><em>${escapeHtml(item.detail || '')}</em></span>
+            </label>`).join('')}
+          </div>
+          <div class="toolbar">
+            <button class="btn warning ${state.portableRestoring ? 'is-busy' : ''}" data-action="restorePortableBundle" ${state.portableRestoring || configBlocked || !selected.length ? 'disabled' : ''}>${state.portableRestoring ? 'Восстанавливаю...' : 'Восстановить выбранное'}</button>
+          </div>
+        </div>`;
+      })() : ''}
+      ${state.portableRestoreResult ? `<p class="settings-warning compact ${state.portableRestoreResult.ok ? 'ok' : 'danger'}">${escapeHtml(state.portableRestoreResult.ok ? 'Портативный бэкап успешно восстановлен.' : state.portableRestoreResult.error || 'Не удалось восстановить пакет')}</p>` : ''}
     </section>
     <section class="panel settings-section">
       <div class="panel-title">

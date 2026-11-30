@@ -179,10 +179,22 @@ function scheduleServerDraftSave(config) {
   serverDraftSaveTimer = setTimeout(() => { serverDraftSaveQueue = serverDraftSaveQueue.catch(() => {}).then(async () => {
     if (seq !== serverDraftSaveSeq || state.serverDraftConflict) return;
     try {
-      const result = await request('/api/config/draft', {
+      const sendDraft = () => request('/api/config/draft', {
         method: 'POST',
         body: JSON.stringify({ config, expectedRevision: state.serverDraftRevision || '' })
       });
+      let result;
+      try {
+        result = await sendDraft();
+      } catch (firstError) {
+        if (firstError?.payload?.busy === true) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          if (seq !== serverDraftSaveSeq || state.serverDraftConflict) return;
+          result = await sendDraft();
+        } else {
+          throw firstError;
+        }
+      }
       if (result.ok !== true) throw new Error(result.error || 'Черновик не сохранён');
       if (seq !== serverDraftSaveSeq) return;
       state.serverDraftRevision = result.revision || '';
@@ -190,7 +202,7 @@ function scheduleServerDraftSave(config) {
       state.serverDraftSavedAt = result.updatedAt || '';
       state.serverDraftError = result.error || '';
     } catch (error) {
-      if (error?.status === 409 || error?.payload?.conflict === true || /409|другой вкладке|Черновик изменился/.test(error.message || '')) {
+      if (error?.payload?.busy !== true && (error?.payload?.conflict === true || error?.status === 409 || /другой вкладке|Черновик изменился/.test(error.message || ''))) {
         state.serverDraftConflict = true;
       }
       if (seq === serverDraftSaveSeq) {
@@ -215,10 +227,17 @@ let routeNamesSaveQueue = Promise.resolve();
 function saveRouteNamesToServer(names) {
   if (!state.token) return;
   const body = JSON.stringify({ names: names || {} });
-  routeNamesSaveQueue = routeNamesSaveQueue.then(() => request('/api/routing/names', {
-    method: 'POST',
-    body
-  })).then((result) => {
+  routeNamesSaveQueue = routeNamesSaveQueue.then(async () => {
+    try {
+      return await request('/api/routing/names', { method: 'POST', body });
+    } catch (error) {
+      if (error?.status === 409 || error?.payload?.busy === true) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return await request('/api/routing/names', { method: 'POST', body });
+      }
+      throw error;
+    }
+  }).then((result) => {
     if (!result.ok) throw new Error(result.error || 'Не удалось сохранить названия маршрутов на роутере');
   }).catch((error) => {
     state.message = error.message || 'Не удалось сохранить названия маршрутов на роутере';
@@ -912,6 +931,17 @@ const {
   copyReadOnlyToken,
   refreshTLSSettings,
   toggleTLSEnabled,
+  refreshActiveSessions,
+  revokeOtherSessions,
+  revokeAllSessions,
+  refreshAuditLog,
+  refreshFailoverSettings,
+  saveFailoverSettings,
+  refreshNotifySettings,
+  saveNotifySettings,
+  testNotification,
+  previewPortableBundle,
+  restorePortableBundle,
   saveLoggingSettings,
   clearLoggingFiles,
   refreshDhcpLeases,
@@ -1093,7 +1123,10 @@ async function applyConfigAndFirewall() {
     if (!state.applySteps.some((step) => step.status === 'error')) {
       if (error?.payload?.test?.ok === true) setStep('check-xray', 'done', 'Черновик Xray проверен');
       const current = state.applySteps.find((step) => step.status === 'running') || state.applySteps.find((step) => step.status === 'pending');
-      if (current) setStep(current.id, 'error', `${current.label}: ошибка`);
+      if (current) {
+        const isConflict = error?.status === 409 && error?.payload?.conflict === true;
+        setStep(current.id, 'error', isConflict ? 'Конфликт версий конфигурации' : `${current.label}: ошибка`);
+      }
     }
     throw error;
   } finally {
@@ -2446,10 +2479,14 @@ async function loadCoreReleases({ force = false } = {}) {
 function bind() {
   bindNavigationControls({ state, render, configureLogTimer, onSetupStepChange: setupNavigation.selectSetupStep,
     onRoutingViewChange: (view) => { if (view === 'map') void firewallMapController.load(); },
-    onSettingsViewChange: (view) => { if (view === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); } },
+    onSettingsViewChange: (view) => {
+      if (view === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); void refreshActiveSessions(); void refreshAuditLog(); }
+      if (view === 'service') { void refreshFailoverSettings(); void refreshNotifySettings(); }
+    },
     onTabChange: (tab) => {
     if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
-    if (tab === 'settings' && state.settingsView === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); }
+    if (tab === 'settings' && state.settingsView === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); void refreshActiveSessions(); void refreshAuditLog(); }
+    if (tab === 'settings' && state.settingsView === 'service') { void refreshFailoverSettings(); void refreshNotifySettings(); }
     const pending = tab === 'compat' ? Promise.all([
       refreshCompatibility({ silent: true }),
       ...(state.compatView === 'amnezia' ? [refreshAmnezia({ silent: true })] : [])
@@ -2478,6 +2515,15 @@ function bind() {
       revokeReadOnlyToken,
       copyReadOnlyToken,
       toggleTLSEnabled,
+      refreshActiveSessions,
+      revokeOtherSessions,
+      revokeAllSessions,
+      refreshAuditLog,
+      saveFailoverSettings,
+      saveNotifySettings,
+      testNotification,
+      previewPortableBundle,
+      restorePortableBundle,
       saveLoggingSettings,
       clearLoggingFiles,
       refreshDhcpLeases,

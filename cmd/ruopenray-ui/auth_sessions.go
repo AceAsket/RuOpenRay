@@ -87,6 +87,8 @@ func (s *serverState) reloadAuthStateAfterRestore() {
 	s.revokedCacheMod = time.Time{}
 	s.sessions = map[string]bool{}
 	s.sessionUntil = map[string]time.Time{}
+	s.sessionMeta = map[string]sessionMeta{}
+	s.defaultPassChecked = ""
 	s.sessionsMu.Unlock()
 	s.readOnlyMu.Lock()
 	s.readOnlyLoaded = false
@@ -185,6 +187,7 @@ func (s *serverState) revokeSession(token string) error {
 	}
 	delete(s.sessions, token)
 	delete(s.sessionUntil, token)
+	delete(s.sessionMeta, token)
 	return nil
 }
 

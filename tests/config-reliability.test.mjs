@@ -65,3 +65,48 @@ test('background snapshot preserves local config and flags a changed server draf
  assert.equal(state.config,local);assert.equal(state.serverDraftRevision,'old-revision');assert.equal(state.serverDraftConflict,true);
  assert.equal(state.activeConfigRevision,'old-active');assert.equal(state.activeConfigConflict,true);
 });
+
+test('successful apply updates activeConfigRevision immediately and omits empty expectedConfigRevision', async () => {
+  const config = { outbounds: [{ tag: 'direct', protocol: 'freedom' }] };
+  const state = { jsonDraft: JSON.stringify(config), serverDraftRevision: '', activeConfigRevision: '', activeConfigConflict: true };
+  const bodies = [];
+  const actions = createConfigActions({
+    state,
+    render: noop,
+    request: async (_path, options) => {
+      bodies.push(JSON.parse(options.body));
+      return { ok: true, draft: { exists: false, revision: '', activeRevision: 'rev-after-apply' } };
+    },
+    refresh: async () => {},
+    keepOperationVisible: async () => {},
+    activeProxyTag: () => '',
+  });
+  await actions.applyConfig({ refreshAfter: false });
+  assert.equal('expectedConfigRevision' in bodies[0], false);
+  assert.equal(state.activeConfigRevision, 'rev-after-apply');
+  assert.equal(state.activeConfigConflict, false);
+
+  await actions.applyConfig({ refreshAfter: false });
+  assert.equal(bodies[1].expectedConfigRevision, 'rev-after-apply');
+});
+
+test('409 version conflict sets clear conflict title and activeConfigConflict flag', async () => {
+  const config = { outbounds: [{ tag: 'direct', protocol: 'freedom' }] };
+  const state = { jsonDraft: JSON.stringify(config), activeConfigRevision: 'stale-rev' };
+  const actions = createConfigActions({
+    state,
+    render: noop,
+    request: async () => {
+      const err = new Error('HTTP 409');
+      err.status = 409;
+      err.payload = { ok: false, conflict: true, error: 'Активная конфигурация изменилась. Загрузите изменения перед применением; ваш черновик сохранён.' };
+      throw err;
+    },
+    refresh: async () => {},
+    keepOperationVisible: async () => {},
+    activeProxyTag: () => '',
+  });
+  await assert.rejects(() => actions.applyConfig({ refreshAfter: false }));
+  assert.equal(state.activeConfigConflict, true);
+  assert.equal(state.messageDetails?.title, 'Конфликт версий конфигурации');
+});

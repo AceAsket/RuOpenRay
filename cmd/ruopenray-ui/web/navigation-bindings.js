@@ -82,6 +82,7 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
       if (button.dataset.routingViewJump) state.routingView = button.dataset.routingViewJump;
       if (button.dataset.diagnosticsJump) state.diagnosticsView = button.dataset.diagnosticsJump;
       if (button.dataset.dnsViewJump) state.dnsView = button.dataset.dnsViewJump;
+      if (button.dataset.settingsViewJump) state.settingsView = button.dataset.settingsViewJump;
       state.mobileNavOpen = false;
       closeDialogsForNavigation();
       finishNavigation();

@@ -115,6 +115,9 @@ func (s *serverState) refreshAllSubscriptionsAndRecord(applyActive bool, restart
 	schedule["lastResult"] = summary
 	body, _ := json.MarshalIndent(schedule, "", "  ")
 	_ = os.WriteFile(s.subscriptionSchedulePath(), body, 0o600)
+	if failedCount := number(result["failed"], 0); failedCount > 0 {
+		_ = s.sendNotification("subscriptionError", "RuOpenRay — ошибка обновления подписок", fmt.Sprintf("Не удалось обновить %d из %d подписок.", failedCount, number(result["total"], failedCount)))
+	}
 	result["schedule"] = schedule
 	return result
 }

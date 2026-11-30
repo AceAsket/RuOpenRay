@@ -1,0 +1,400 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	rproxy "github.com/AceAsket/RuOpenRay/internal/proxy"
+	rsubscription "github.com/AceAsket/RuOpenRay/internal/subscription"
+)
+
+type failoverSettings struct {
+	Enabled          bool   `json:"enabled"`
+	IntervalSec      int    `json:"intervalSec"`
+	FailThreshold    int    `json:"failThreshold"`
+	CooldownSec      int    `json:"cooldownSec"`
+	TargetTag        string `json:"targetTag,omitempty"`
+	ProbeURL         string `json:"probeUrl,omitempty"`
+	TimeoutMs        int    `json:"timeoutMs"`
+	NotifyLowDiskPct int    `json:"notifyLowDiskPct"`
+}
+
+func defaultFailoverSettings() failoverSettings {
+	return failoverSettings{
+		Enabled:          false,
+		IntervalSec:      60,
+		FailThreshold:    3,
+		CooldownSec:      300,
+		ProbeURL:         "https://www.gstatic.com/generate_204",
+		TimeoutMs:        5000,
+		NotifyLowDiskPct: 10,
+	}
+}
+
+func normalizeFailoverSettings(cfg failoverSettings) failoverSettings {
+	if cfg.IntervalSec < 30 {
+		cfg.IntervalSec = 30
+	}
+	if cfg.IntervalSec > 3600 {
+		cfg.IntervalSec = 3600
+	}
+	if cfg.FailThreshold < 2 {
+		cfg.FailThreshold = 2
+	}
+	if cfg.FailThreshold > 10 {
+		cfg.FailThreshold = 10
+	}
+	if cfg.CooldownSec < 60 {
+		cfg.CooldownSec = 60
+	}
+	if cfg.CooldownSec > 86400 {
+		cfg.CooldownSec = 86400
+	}
+	cfg.TargetTag = strings.TrimSpace(cfg.TargetTag)
+	cfg.ProbeURL = firstNonEmpty(strings.TrimSpace(cfg.ProbeURL), "https://www.gstatic.com/generate_204")
+	if cfg.TimeoutMs < 1000 {
+		cfg.TimeoutMs = 1000
+	}
+	if cfg.TimeoutMs > 15000 {
+		cfg.TimeoutMs = 15000
+	}
+	if cfg.NotifyLowDiskPct < 0 {
+		cfg.NotifyLowDiskPct = 0
+	}
+	if cfg.NotifyLowDiskPct > 50 {
+		cfg.NotifyLowDiskPct = 50
+	}
+	return cfg
+}
+
+func (s *serverState) failoverSettingsPath() string {
+	return filepath.Join(s.cfg.DataDir, "failover.json")
+}
+
+func (s *serverState) loadFailoverSettings() failoverSettings {
+	cfg := defaultFailoverSettings()
+	if s.cfg.DataDir == "" {
+		return cfg
+	}
+	body, err := os.ReadFile(s.failoverSettingsPath())
+	if err != nil {
+		return cfg
+	}
+	if json.Unmarshal(body, &cfg) != nil {
+		return defaultFailoverSettings()
+	}
+	return normalizeFailoverSettings(cfg)
+}
+
+func (s *serverState) saveFailoverSettings(cfg failoverSettings) error {
+	if s.cfg.DataDir == "" {
+		return fmt.Errorf("каталог данных не настроен")
+	}
+	if err := os.MkdirAll(s.cfg.DataDir, 0o700); err != nil {
+		return err
+	}
+	clean := normalizeFailoverSettings(cfg)
+	body, err := json.MarshalIndent(clean, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.failoverSettingsPath(), body, 0o600)
+}
+
+func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]any {
+	prev := s.loadFailoverSettings()
+	next := prev
+	next.Enabled = boolPayload(payload, "enabled", prev.Enabled)
+	next.IntervalSec = number(payload["intervalSec"], prev.IntervalSec)
+	next.FailThreshold = number(payload["failThreshold"], prev.FailThreshold)
+	next.CooldownSec = number(payload["cooldownSec"], prev.CooldownSec)
+	if _, ok := payload["targetTag"]; ok {
+		next.TargetTag = trimmedPayloadString(payload, "targetTag")
+	}
+	if _, ok := payload["probeUrl"]; ok {
+		next.ProbeURL = trimmedPayloadString(payload, "probeUrl")
+	}
+	next.TimeoutMs = number(payload["timeoutMs"], prev.TimeoutMs)
+	next.NotifyLowDiskPct = number(payload["notifyLowDiskPct"], prev.NotifyLowDiskPct)
+	next = normalizeFailoverSettings(next)
+	if _, err := validateExternalURL(next.ProbeURL, false); err != nil {
+		return map[string]any{"ok": false, "error": "некорректный probeUrl: " + err.Error(), "settings": prev}
+	}
+	if err := s.saveFailoverSettings(next); err != nil {
+		return map[string]any{"ok": false, "error": err.Error(), "settings": prev}
+	}
+	if !next.Enabled {
+		s.failoverMu.Lock()
+		s.failoverConsecutiveFails = 0
+		s.failoverLastError = ""
+		s.failoverMu.Unlock()
+	}
+	return s.failoverStatusPayload()
+}
+
+func (s *serverState) failoverRuntimeSnapshot() map[string]any {
+	s.failoverMu.Lock()
+	defer s.failoverMu.Unlock()
+	lastSwitch := ""
+	if !s.failoverLastSwitchAt.IsZero() {
+		lastSwitch = s.failoverLastSwitchAt.UTC().Format(time.RFC3339)
+	}
+	lastCheck := ""
+	if !s.failoverLastCheckAt.IsZero() {
+		lastCheck = s.failoverLastCheckAt.UTC().Format(time.RFC3339)
+	}
+	return map[string]any{
+		"consecutiveFails": s.failoverConsecutiveFails,
+		"switchesTotal":    s.failoverSwitchesTotal,
+		"lastSwitchAt":     lastSwitch,
+		"lastCheckAt":      lastCheck,
+		"lastOk":           s.failoverLastOK,
+		"lastError":        s.failoverLastError,
+	}
+}
+
+func (s *serverState) failoverStatusPayload() map[string]any {
+	return map[string]any{
+		"ok":       true,
+		"settings": s.loadFailoverSettings(),
+		"runtime":  s.failoverRuntimeSnapshot(),
+	}
+}
+
+func (s *serverState) failoverSummary() map[string]any {
+	cfg := s.loadFailoverSettings()
+	rt := s.failoverRuntimeSnapshot()
+	return map[string]any{
+		"enabled":          cfg.Enabled,
+		"targetTag":        cfg.TargetTag,
+		"consecutiveFails": rt["consecutiveFails"],
+		"switchesTotal":    rt["switchesTotal"],
+		"lastOk":           rt["lastOk"],
+		"lastSwitchAt":     rt["lastSwitchAt"],
+		"lastError":        rt["lastError"],
+	}
+}
+
+func (s *serverState) checkLowDiskAlert(thresholdPct int) {
+	if thresholdPct <= 0 {
+		return
+	}
+	sys := s.systemMetrics()
+	disk := mapValue(sys["disk"])
+	total, okT := asFloatMetric(disk["total"])
+	free, okF := asFloatMetric(disk["free"])
+	if !okT || !okF || total <= 0 {
+		return
+	}
+	freePct := (free / total) * 100.0
+	if freePct < float64(thresholdPct) {
+		msg := fmt.Sprintf("Свободно %.1f%% на overlay (%.1f МиБ из %.1f МиБ). Рекомендуется очистить старые бэкапы или логи.",
+			freePct, free/(1024*1024), total/(1024*1024))
+		_ = s.sendNotification("lowDisk", "RuOpenRay — мало места на диске", msg)
+	}
+}
+
+func (s *serverState) selectFailoverPool(store rsubscription.Store, targetTag string) (int, bool) {
+	if targetTag != "" {
+		idx := rsubscription.FindPoolIndex(store, targetTag)
+		if idx >= 0 && len(store.Pools[idx].Candidates) >= 2 {
+			return idx, true
+		}
+		return -1, false
+	}
+	for i, pool := range store.Pools {
+		if len(pool.Candidates) >= 2 {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCandidateProbe, restartService bool) map[string]any {
+	cfg := s.loadFailoverSettings()
+	s.checkLowDiskAlert(cfg.NotifyLowDiskPct)
+	if !cfg.Enabled {
+		return map[string]any{"ok": true, "skipped": true, "reason": "disabled"}
+	}
+	if probe == nil {
+		probe = s.checkSubscriptionCandidateResult
+	}
+	store := s.readSubscriptionStore()
+	poolIndex, found := s.selectFailoverPool(store, cfg.TargetTag)
+	if !found {
+		s.failoverMu.Lock()
+		s.failoverLastCheckAt = time.Now()
+		s.failoverLastOK = false
+		s.failoverLastError = "нет подписки с резервными кандидатами (>= 2)"
+		s.failoverMu.Unlock()
+		return map[string]any{"ok": false, "error": "нет подписки с резервными кандидатами"}
+	}
+	pool := store.Pools[poolIndex]
+	activeIdx := rsubscription.NormalizeActive(pool.Active, len(pool.Candidates))
+	activeCfg, err := s.readActiveConfig()
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	outbounds := asArray(activeCfg["outbounds"])
+	currentOutbound := activeOutboundByTag(outbounds, pool.Tag)
+	opts := subscriptionCandidateCheckOptions{
+		mode:      "http",
+		probeURL:  cfg.ProbeURL,
+		timeoutMs: cfg.TimeoutMs,
+		attempts:  2,
+		robust:    false,
+	}
+	activeCandidate := cloneSubscriptionOutbound(pool.Candidates[activeIdx], currentOutbound, fmt.Sprint(pool.Candidates[activeIdx]["tag"]))
+	checkRes := probe(ctx, activeIdx, activeCandidate, outbounds, opts)
+	now := time.Now()
+	if checkRes["ok"] == true {
+		s.failoverMu.Lock()
+		s.failoverLastCheckAt = now
+		s.failoverLastOK = true
+		s.failoverConsecutiveFails = 0
+		s.failoverLastError = ""
+		s.failoverMu.Unlock()
+		return map[string]any{"ok": true, "healthy": true, "tag": pool.Tag, "active": activeIdx}
+	}
+
+	errText := firstNonEmpty(trimmedPayloadString(checkRes, "error"), "активный туннель не отвечает")
+	s.failoverMu.Lock()
+	s.failoverLastCheckAt = now
+	s.failoverLastOK = false
+	s.failoverConsecutiveFails++
+	fails := s.failoverConsecutiveFails
+	lastSwitch := s.failoverLastSwitchAt
+	s.failoverLastError = errText
+	s.failoverMu.Unlock()
+
+	if fails < cfg.FailThreshold {
+		return map[string]any{"ok": true, "healthy": false, "consecutiveFails": fails, "threshold": cfg.FailThreshold}
+	}
+	if !lastSwitch.IsZero() && now.Sub(lastSwitch) < time.Duration(cfg.CooldownSec)*time.Second {
+		_ = s.sendNotification("degraded", "RuOpenRay — туннель недоступен (cooldown)", fmt.Sprintf("Пул %s не отвечает (%d подряд), переключение ждёт окончания cooldown.", pool.Tag, fails))
+		return map[string]any{"ok": true, "healthy": false, "cooldown": true, "consecutiveFails": fails}
+	}
+
+	selected := -1
+	for step := 1; step < len(pool.Candidates); step++ {
+		if ctx.Err() != nil {
+			return map[string]any{"ok": false, "error": ctx.Err().Error()}
+		}
+		idx := (activeIdx + step) % len(pool.Candidates)
+		cand := cloneSubscriptionOutbound(pool.Candidates[idx], currentOutbound, fmt.Sprint(pool.Candidates[idx]["tag"]))
+		res := probe(ctx, idx, cand, outbounds, opts)
+		if res["ok"] == true {
+			selected = idx
+			break
+		}
+	}
+	if selected < 0 {
+		s.recordAudit(nil, "failover-exhausted", false, fmt.Sprintf("пул %s: живых резервных кандидатов не найдено", pool.Tag))
+		_ = s.sendNotification("degraded", "RuOpenRay — нет живых серверов", fmt.Sprintf("Пул %s не отвечает (%d ошибок подряд), ни один резервный сервер не прошёл проверку.", pool.Tag, fails))
+		return map[string]any{"ok": false, "error": "живой резервный кандидат не найден", "consecutiveFails": fails}
+	}
+
+	unlock, lockErr := s.beginMutation()
+	if lockErr != nil {
+		return map[string]any{"ok": false, "busy": true, "error": lockErr.Error()}
+	}
+	defer unlock()
+
+	latestCfg, cfgErr := s.readActiveConfig()
+	if cfgErr != nil {
+		return map[string]any{"ok": false, "error": cfgErr.Error()}
+	}
+	latestOutbounds := asArray(latestCfg["outbounds"])
+	latestCfg["outbounds"] = rproxy.ReplaceOutboundByTag(latestOutbounds, pool.Tag, cloneSubscriptionOutbound(pool.Candidates[selected], currentOutbound, pool.Tag))
+	if test := s.validateConfig(latestCfg); test["ok"] != true {
+		s.recordAudit(nil, "failover-switch", false, fmt.Sprintf("пул %s: кандидат #%d не прошёл проверку Xray", pool.Tag, selected))
+		return map[string]any{"ok": false, "error": "кандидат не прошёл проверку Xray", "test": test}
+	}
+	backup, backupErr := s.backupActive("failover-watchdog")
+	if backupErr != nil {
+		return map[string]any{"ok": false, "error": backupErr.Error()}
+	}
+	_, restoreProfile, writeErr := s.writeCandidateProfile(latestCfg, backup)
+	if writeErr != nil {
+		return map[string]any{"ok": false, "error": writeErr.Error()}
+	}
+	previousPool := store.Pools[poolIndex]
+	pool.Active = selected
+	pool.ActiveMissing = false
+	pool.MissingCandidate = nil
+	pool.UpdatedAt = time.Now().Format(time.RFC3339)
+	store.Pools[poolIndex] = pool
+	if err := s.writeSubscriptionStore(store); err != nil {
+		if restoreProfile != nil {
+			_ = restoreProfile()
+		}
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	if restartService && s.cfg.ServiceName != "" {
+		restart := s.restartSubscriptionWithRollback(backup)
+		if restart["ok"] != true {
+			store.Pools[poolIndex] = previousPool
+			_ = s.writeSubscriptionStore(store)
+			if restoreProfile != nil {
+				_ = restoreProfile()
+			}
+			s.recordAudit(nil, "failover-switch", false, fmt.Sprintf("пул %s: откат после сбоя перезапуска Xray", pool.Tag))
+			return map[string]any{"ok": false, "error": "перезапуск Xray не удался, выполнен откат", "restart": restart}
+		}
+	}
+
+	selectedSummary := rproxy.OutboundSummary(pool.Candidates[selected])
+	selectedLabel := firstNonEmpty(trimmedPayloadString(selectedSummary, "tag"), fmt.Sprintf("#%d", selected))
+	s.failoverMu.Lock()
+	s.failoverConsecutiveFails = 0
+	s.failoverSwitchesTotal++
+	s.failoverLastSwitchAt = time.Now()
+	s.failoverLastOK = true
+	s.failoverLastError = ""
+	s.failoverMu.Unlock()
+
+	detail := fmt.Sprintf("пул %s переключён на %s (%s:%v)", pool.Tag, selectedLabel, selectedSummary["address"], selectedSummary["port"])
+	s.recordAudit(nil, "failover-switch", true, detail)
+	_ = s.sendNotification("failover", "RuOpenRay — автопереключение туннеля", detail)
+	return map[string]any{
+		"ok":       true,
+		"switched": true,
+		"tag":      pool.Tag,
+		"from":     activeIdx,
+		"to":       selected,
+		"selected": selectedSummary,
+		"backup":   backup,
+	}
+}
+
+func (s *serverState) startFailoverWatchdog(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		var lastRun time.Time
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				cfg := s.loadFailoverSettings()
+				if !cfg.Enabled {
+					s.checkLowDiskAlert(cfg.NotifyLowDiskPct)
+					continue
+				}
+				if !lastRun.IsZero() && now.Sub(lastRun) < time.Duration(cfg.IntervalSec)*time.Second {
+					continue
+				}
+				lastRun = now
+				tickCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+				_ = s.runFailoverTick(tickCtx, nil, true)
+				cancel()
+			}
+		}
+	}()
+}

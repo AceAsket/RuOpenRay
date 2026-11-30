@@ -101,6 +101,15 @@ jobs:
         run: |
           mkdir -p dist
           go build -tags embed_zip -trimpath -ldflags="-s -w -buildid= -X main.appVersion=${RELEASE_TAG}" -o "dist/${ASSET_NAME}" ./cmd/ruopenray-ui
+          size="$(stat -c%s "dist/${ASSET_NAME}")"
+          echo "Built dist/${ASSET_NAME}: ${size} bytes ($((size / 1024)) KiB)"
+          max_bytes=14680064
+          if [ "${GOARCH}" = "amd64" ]; then max_bytes=13421772; fi
+          if [ "${GOARCH}" = "arm64" ]; then max_bytes=12582912; fi
+          if [ "$size" -gt "$max_bytes" ]; then
+            echo "ERROR: binary dist/${ASSET_NAME} exceeds size budget (${size} > ${max_bytes} bytes)"
+            exit 1
+          fi
           (cd dist && sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256")
       - uses: actions/upload-artifact@v4
         with:

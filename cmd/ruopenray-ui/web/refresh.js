@@ -20,6 +20,21 @@ async function optionalRequest(request, path, fallback, timeoutMs = 3500) {
   }
 }
 
+async function fetchConfigDraftWithRetry(request) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await request('/api/config/draft');
+    } catch (error) {
+      if ((error?.status === 409 || error?.payload?.busy === true) && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+        continue;
+      }
+      return { ok: false, exists: false };
+    }
+  }
+  return { ok: false, exists: false };
+}
+
 export async function loadAppSnapshot({ request, text, logsUrl, appChannel = 'stable', includeReleases = true }) {
   const [
     status,
@@ -47,7 +62,7 @@ export async function loadAppSnapshot({ request, text, logsUrl, appChannel = 'st
     () => request('/api/status'),
     () => request('/api/profiles'),
     () => request('/api/config'),
-    () => request('/api/config/draft').catch(() => ({ ok: false, exists: false })),
+    () => fetchConfigDraftWithRetry(request),
     () => text(logsUrl()),
     () => request('/api/dhcp/leases').catch(() => ({ leases: [] })),
     () => (includeReleases ? optionalRequest(request, '/api/core/releases', { releases: [], asset: '', error: true }, 15000) : Promise.resolve(null)),

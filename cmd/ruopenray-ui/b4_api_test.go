@@ -84,8 +84,12 @@ func TestB4CurrentAuthSparseConfigAndMetrics(t *testing.T) {
 		t.Fatal("restart token recovery failed")
 	}
 	body, err := os.ReadFile(filepath.Join(s.cfg.DataDir, "b4-api.json"))
-	if err != nil || !strings.Contains(string(body), "test-private-password") {
-		t.Fatal("credentials not saved separately")
+	if err != nil || !strings.Contains(string(body), "enc:v1:") || strings.Contains(string(body), "test-private-password") {
+		t.Fatalf("credentials should be encrypted at rest: %s", string(body))
+	}
+	loadedB4, err := s.loadB4Settings()
+	if err != nil || loadedB4.Password != "test-private-password" {
+		t.Fatalf("failed to decrypt stored b4 password: %v", err)
 	}
 }
 

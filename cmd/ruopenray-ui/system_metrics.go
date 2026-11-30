@@ -34,11 +34,12 @@ func (s *serverState) statusPayload() (map[string]any, error) {
 	checks := s.readOutboundCheckResultsStore()
 	return map[string]any{
 		"app": map[string]any{
-			"version": appVersion,
-			"asset":   ruOpenRayAssetName(),
-			"arch":    systemArchitecture("github-release"),
-			"tls":     s.tlsConfigured(),
-			"scheme":  s.serverScheme(),
+			"version":         appVersion,
+			"asset":           ruOpenRayAssetName(),
+			"arch":            systemArchitecture("github-release"),
+			"tls":             s.tlsConfigured(),
+			"scheme":          s.serverScheme(),
+			"defaultPassword": s.isDefaultPassword(),
 		},
 		"service": service,
 		"core": map[string]any{
@@ -54,6 +55,9 @@ func (s *serverState) statusPayload() (map[string]any, error) {
 		},
 		"profiles":  len(profiles),
 		"system":    s.systemMetrics(),
+		"resources": s.resourceProfile(),
+		"failover":  s.failoverSummary(),
+		"ipv6":      s.ipv6StatusCached(),
 		"b4":        s.cachedB4Status(),
 		"amnezia":   s.cachedAmneziaStatus(),
 		"xrayStats": s.xrayTrafficStats(cfg, false),

@@ -117,6 +117,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		rawPassword, _ := payload["password"].(string)
 		if !s.verifyPanelPassword(rawPassword) {
 			s.loginLimited(r, true, false)
+			s.recordAudit(r, "login", false, "неверный пароль")
 			writeJSON(w, 401, map[string]any{"ok": false, "error": "Неверный пароль"})
 			return
 		}
@@ -131,9 +132,8 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			token = signedRememberToken(key, time.Now().Add(rememberSessionTTL))
 		}
-		if !remember {
-			s.addSession(token)
-		}
+		s.addSessionMeta(token, clientIPFromRequest(r), r.UserAgent(), remember)
+		s.recordAudit(r, "login", true, map[bool]string{true: "запомнить вход", false: "обычная сессия"}[remember])
 		cookie := &http.Cookie{Name: "openray_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode}
 		cookie.Secure = r.TLS != nil
 		if remember {
@@ -216,10 +216,29 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		s.recordAudit(r, "logout", true, "")
 		http.SetCookie(w, &http.Cookie{Name: "openray_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case path == "/auth/check" && r.Method == http.MethodGet:
-		writeJSON(w, 200, map[string]any{"ok": true, "authenticated": true})
+		s.touchSession(requestSessionToken(r), clientIPFromRequest(r), r.UserAgent())
+		writeJSON(w, 200, map[string]any{"ok": true, "authenticated": true, "defaultPassword": s.isDefaultPassword()})
+	case path == "/auth/sessions" && r.Method == http.MethodGet:
+		tok := requestSessionToken(r)
+		s.touchSession(tok, clientIPFromRequest(r), r.UserAgent())
+		writeJSON(w, 200, map[string]any{"ok": true, "sessions": s.listActiveSessions(tok)})
+	case path == "/auth/sessions/revoke-all" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		keepCurrent := boolPayload(payload, "keepCurrent", true)
+		tok := requestSessionToken(r)
+		revoked := s.revokeAllSessions(tok, keepCurrent)
+		s.recordAudit(r, "sessions-revoke-all", true, fmt.Sprintf("завершено сессий: %d (keepCurrent=%v)", revoked, keepCurrent))
+		if !keepCurrent {
+			http.SetCookie(w, &http.Cookie{Name: "openray_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "revoked": revoked, "keepCurrent": keepCurrent, "sessions": s.listActiveSessions(tok)})
+	case path == "/audit-log" && r.Method == http.MethodGet:
+		limit := number(firstNonEmpty(r.URL.Query().Get("limit"), "100"), 100)
+		writeJSON(w, 200, s.auditLogPayload(limit))
 	case path == "/status" && r.Method == http.MethodGet:
 		s.status(w)
 	case path == "/config" && r.Method == http.MethodGet:
@@ -274,6 +293,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		cfg, _ := payload["config"].(map[string]any)
 		writeJSON(w, 200, s.analyzeConfig(cfg))
 	case path == "/config/apply" && r.Method == http.MethodPost:
+		s.recordAudit(r, "config-apply", true, "применение конфигурации Xray")
 		s.applyConfig(w, r)
 	case path == "/config/routing-api" && r.Method == http.MethodPost:
 		s.prepareRoutingAPIRequest(w, r)
@@ -360,7 +380,10 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.serverModeFirewallDisable())
 	case path == "/service" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.serviceAction(trimmedPayloadString(payload, "action")))
+		action := trimmedPayloadString(payload, "action")
+		res := s.serviceAction(action)
+		s.recordAudit(r, "service", res["ok"] == true, action)
+		writeJSON(w, 200, res)
 	case path == "/compat/stop-ruopenray" && r.Method == http.MethodPost:
 		writeJSON(w, 200, s.stopRuOpenRayMode())
 	case path == "/compat/status" && r.Method == http.MethodGet:
@@ -436,7 +459,9 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.stopAmnezia(payload))
 	case path == "/settings/password" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.changePassword(payload))
+		res := s.changePassword(payload)
+		s.recordAudit(r, "password-change", res["ok"] == true, "")
+		writeJSON(w, 200, res)
 	case path == "/settings/logging" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.loggingSettings())
 	case path == "/settings/logging" && r.Method == http.MethodPost:
@@ -472,12 +497,18 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.previewFirewall(payload))
 	case path == "/firewall/apply" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.applyFirewall(payload))
+		res := s.applyFirewall(payload)
+		s.recordAudit(r, "firewall-apply", res["ok"] == true, trimmedPayloadString(payload, "routerMode"))
+		writeJSON(w, 200, res)
 	case path == "/firewall/disable" && r.Method == http.MethodPost:
-		writeJSON(w, 200, s.disableFirewall())
+		res := s.disableFirewall()
+		s.recordAudit(r, "firewall-disable", res["ok"] == true, "")
+		writeJSON(w, 200, res)
 	case path == "/firewall/restore" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.restoreFirewallSnapshot(payload))
+		res := s.restoreFirewallSnapshot(payload)
+		s.recordAudit(r, "firewall-restore", res["ok"] == true, "")
+		writeJSON(w, 200, res)
 	case path == "/xray/stats" && r.Method == http.MethodGet:
 		cfg, _ := s.readActiveConfig()
 		writeJSON(w, 200, s.xrayTrafficStats(cfg, false))
@@ -651,17 +682,46 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.readOnlyTokenStatus())
 	case path == "/settings/readonly-token" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.mutateReadOnlyToken(payload))
+		res := s.mutateReadOnlyToken(payload)
+		s.recordAudit(r, "readonly-token", res["ok"] == true, trimmedPayloadString(payload, "action"))
+		writeJSON(w, 200, res)
 	case path == "/settings/tls" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.tlsSettingsPayload())
 	case path == "/settings/tls" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		result := s.saveTLSSettings(payload)
+		s.recordAudit(r, "tls-settings", result["ok"] == true, fmt.Sprintf("enabled=%v", payload["enabled"]))
 		code := http.StatusOK
 		if result["ok"] != true {
 			code = http.StatusBadRequest
 		}
 		writeJSON(w, code, result)
+	case path == "/settings/failover" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.failoverStatusPayload())
+	case path == "/settings/failover" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		res := s.updateFailoverSettings(payload)
+		s.recordAudit(r, "failover-settings", res["ok"] == true, fmt.Sprintf("enabled=%v", payload["enabled"]))
+		code := http.StatusOK
+		if res["ok"] != true {
+			code = http.StatusBadRequest
+		}
+		writeJSON(w, code, res)
+	case path == "/settings/notifications" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.notifySettingsPayload())
+	case path == "/settings/notifications" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		res := s.updateNotifySettings(payload)
+		s.recordAudit(r, "notifications-settings", res["ok"] == true, fmt.Sprintf("enabled=%v provider=%s", payload["enabled"], trimmedPayloadString(payload, "provider")))
+		code := http.StatusOK
+		if res["ok"] != true {
+			code = http.StatusBadRequest
+		}
+		writeJSON(w, code, res)
+	case path == "/settings/notifications/test" && r.Method == http.MethodPost:
+		res := s.testNotification()
+		s.recordAudit(r, "notifications-test", res["ok"] == true, trimmedPayloadString(res, "provider"))
+		writeJSON(w, 200, res)
 	case path == "/events/logs" && r.Method == http.MethodGet:
 		q := r.URL.Query()
 		s.serveSSE(w, r, "logs", 2*time.Second, func() (any, string) {
@@ -692,13 +752,27 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.downloadFullBackup(w, r)
 	case path == "/backup/full/restore" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.fullBackupAction(payload, true))
+		res := s.fullBackupAction(payload, true)
+		s.recordAudit(r, "full-backup-restore", res["ok"] == true, trimmedPayloadString(payload, "path"))
+		writeJSON(w, 200, res)
+	case path == "/backup/portable" && r.Method == http.MethodGet:
+		s.downloadPortableBundle(w, r)
+	case path == "/backup/portable/preview" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		writeJSON(w, 200, s.previewPortableBundle(payload))
+	case path == "/backup/portable/restore" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		res := s.restorePortableBundle(payload)
+		s.recordAudit(r, "portable-restore", res["ok"] == true, "")
+		writeJSON(w, 200, res)
 	case path == "/backup/latest" && r.Method == http.MethodGet:
 		backup, err := s.latestBackup()
 		respond(w, map[string]any{"ok": true, "backup": backup}, err)
 	case path == "/backup/restore" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.restoreBackup(trimmedPayloadString(payload, "path")))
+		res := s.restoreBackup(trimmedPayloadString(payload, "path"))
+		s.recordAudit(r, "backup-restore", res["ok"] == true, trimmedPayloadString(payload, "path"))
+		writeJSON(w, 200, res)
 	default:
 		writeJSON(w, 404, map[string]any{"ok": false, "error": "Неизвестный API-маршрут"})
 	}

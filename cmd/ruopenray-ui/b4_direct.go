@@ -200,7 +200,13 @@ func (s *serverState) saveB4Settings(cfg b4Settings) error {
 	if err := os.MkdirAll(s.cfg.DataDir, 0700); err != nil {
 		return err
 	}
-	body, err := json.MarshalIndent(cfg, "", "  ")
+	stored := cfg
+	if stored.Password != "" {
+		if enc, err := s.encryptSecret(stored.Password); err == nil {
+			stored.Password = enc
+		}
+	}
+	body, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
 		return err
 	}

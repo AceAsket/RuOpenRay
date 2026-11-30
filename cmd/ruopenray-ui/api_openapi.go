@@ -256,6 +256,17 @@ func apiEndpoints() []apiEndpoint {
 		{"post", "/settings/tls", "Settings", "Save built-in HTTPS/TLS setting to UCI", "Validates optional custom cert/key paths and persists tls_enabled to OpenWrt UCI.", "GenericObject", "Object"},
 		{"get", "/events/logs", "Diagnostics", "Stream live logs (SSE)", "Server-Sent Events stream for Xray logs.", "", "EventStream"},
 		{"get", "/events/domain-monitor", "Diagnostics", "Stream domain monitor (SSE)", "Server-Sent Events stream for live domain monitor updates.", "", "EventStream"},
+		{"get", "/auth/sessions", "Auth", "List active sessions", "Returns metadata for active panel sessions without exposing raw session tokens.", "", "Object"},
+		{"post", "/auth/sessions/revoke-all", "Auth", "Revoke active sessions", "Revokes all sessions or all sessions except the current one (keepCurrent=true|false).", "GenericObject", "Object"},
+		{"get", "/audit-log", "Auth", "Get administrative audit log", "Returns recent administrative actions, logins, settings changes, and failover switches.", "", "Object"},
+		{"get", "/backup/portable", "Backups", "Export portable JSON state bundle", "Exports config, profiles, routing metadata, subscriptions, failover, notifications, and settings. Query includeSecrets=1 includes credentials; default strips secrets.", "", "Object"},
+		{"post", "/backup/portable/preview", "Backups", "Preview portable JSON restore diff", "Validates bundle format and Xray config and computes a structured diff without writing to disk.", "GenericObject", "Object"},
+		{"post", "/backup/portable/restore", "Backups", "Restore portable JSON state bundle", "Validates Xray config, creates safety backup, and selectively restores components while preserving existing secrets if redacted.", "GenericObject", "Object"},
+		{"get", "/settings/failover", "System", "Get failover watchdog settings and status", "Returns failover watchdog configuration and live consecutive failure / switch counters.", "", "Object"},
+		{"post", "/settings/failover", "System", "Save failover watchdog settings", "Updates opt-in tunnel failover watchdog interval, failure threshold, cooldown, target pool tag, and low-disk alert threshold.", "GenericObject", "Object"},
+		{"get", "/settings/notifications", "System", "Get notification settings", "Returns notification channel settings with secret tokens redacted (hasTelegramToken / hasWebhookToken).", "", "Object"},
+		{"post", "/settings/notifications", "System", "Save notification settings", "Configures Telegram, ntfy, or generic webhook alerts; secrets are encrypted at rest with AES-256-GCM.", "GenericObject", "Object"},
+		{"post", "/settings/notifications/test", "System", "Send test notification", "Sends a test alert through the configured notification provider.", "", "Object"},
 	}
 }
 
