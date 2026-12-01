@@ -115,7 +115,6 @@ func main() {
 	cleanupOrphanedFirewallCandidates(cfg.DataDir, time.Hour)
 	state.startLogMaintenance()
 	mux := http.NewServeMux()
-	go state.maintainB4Direct()
 	mux.HandleFunc("/api/", state.handleAPI)
 	mux.HandleFunc("/", state.handleStatic)
 	addr := net.JoinHostPort(strings.Trim(cfg.Host, "[]"), cfg.Port)
@@ -141,6 +140,7 @@ func main() {
 	}
 	stopCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	go state.maintainB4Direct(stopCtx)
 	state.startFailoverWatchdog(stopCtx)
 	go func() {
 		<-stopCtx.Done()

@@ -186,6 +186,44 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 		b.WriteString("# TYPE ruopenray_default_password gauge\n")
 		fmt.Fprintf(&b, "ruopenray_default_password %d\n", defPwd)
 	}
+	if b4 := s.cachedB4Status(); b4["available"] == true {
+		b4Run := 0
+		if b4["running"] == true {
+			b4Run = 1
+		}
+		b4Direct := 0
+		if b4["directEnabled"] == true {
+			b4Direct = 1
+		}
+		b.WriteString("# HELP ruopenray_b4_running Whether B4 service/process is running (1=yes, 0=no).\n")
+		b.WriteString("# TYPE ruopenray_b4_running gauge\n")
+		fmt.Fprintf(&b, "ruopenray_b4_running %d\n", b4Run)
+		b.WriteString("# HELP ruopenray_b4_direct_enabled Whether RuOpenRay managed direct->B4 NFQUEUE is enabled (1=yes, 0=no).\n")
+		b.WriteString("# TYPE ruopenray_b4_direct_enabled gauge\n")
+		fmt.Fprintf(&b, "ruopenray_b4_direct_enabled %d\n", b4Direct)
+		b4API := mapValue(b4["api"])
+		if engine := mapValue(b4API["engine"]); len(engine) > 0 {
+			engRun := 0
+			if stringValue(engine["state"]) == "running" {
+				engRun = 1
+			}
+			b.WriteString("# HELP ruopenray_b4_engine_running Whether B4 NFQUEUE engine reports running state (1=yes, 0=no).\n")
+			b.WriteString("# TYPE ruopenray_b4_engine_running gauge\n")
+			fmt.Fprintf(&b, "ruopenray_b4_engine_running %d\n", engRun)
+		}
+		if b4Metrics := mapValue(b4API["metrics"]); len(b4Metrics) > 0 {
+			if conn, ok := asFloatMetric(b4Metrics["connections"]); ok {
+				b.WriteString("# HELP ruopenray_b4_connections_total Total connections observed by B4.\n")
+				b.WriteString("# TYPE ruopenray_b4_connections_total counter\n")
+				fmt.Fprintf(&b, "ruopenray_b4_connections_total %.0f\n", conn)
+			}
+			if blocked, ok := asFloatMetric(b4Metrics["blocked_total"]); ok {
+				b.WriteString("# HELP ruopenray_b4_blocked_total Total connections blocked or dropped by B4.\n")
+				b.WriteString("# TYPE ruopenray_b4_blocked_total counter\n")
+				fmt.Fprintf(&b, "ruopenray_b4_blocked_total %.0f\n", blocked)
+			}
+		}
+	}
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

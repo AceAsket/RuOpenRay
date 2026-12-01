@@ -242,7 +242,52 @@ func (s *serverState) b4APIAction(payload map[string]any) map[string]any {
 		}
 		return map[string]any{"ok": true, "domain": domain, "matches": matches}
 	}
-	if action != "set-enabled" && action != "add-domain" {
+	if action == "check-updates" {
+		c.http.Timeout = 15 * time.Second
+		return b4CheckUpdatesWithClient(c)
+	}
+	if action == "reset-metrics" {
+		var reply map[string]any
+		if err := c.call(http.MethodPost, "/metrics/reset", map[string]any{}, &reply); err != nil {
+			return b4Error(err.Error())
+		}
+		s.clearB4Cache()
+		return map[string]any{"ok": true, "message": "Счётчики B4 сброшены"}
+	}
+	if action == "restart-api" {
+		var reply map[string]any
+		if err := c.call(http.MethodPost, "/system/restart", map[string]any{}, &reply); err != nil {
+			return b4Error(err.Error())
+		}
+		s.clearB4Cache()
+		return map[string]any{"ok": true, "message": firstNonEmpty(stringValue(reply["message"]), "Перезапуск B4 запущен через API")}
+	}
+	if action == "update" {
+		c.http.Timeout = 30 * time.Second
+		version := strings.TrimSpace(stringValue(payload["version"]))
+		if version != "" && !b4ReleaseTagValid(version) {
+			return b4Error("Некорректный формат версии B4")
+		}
+		reqBody := map[string]any{}
+		if version != "" {
+			reqBody["version"] = version
+		}
+		var reply map[string]any
+		if err := c.call(http.MethodPost, "/system/update", reqBody, &reply); err != nil {
+			return b4Error(err.Error())
+		}
+		if okVal, exists := reply["success"].(bool); exists && !okVal {
+			return b4Error(firstNonEmpty(stringValue(reply["message"]), "B4 отклонил запрос на обновление"))
+		}
+		s.clearB4Cache()
+		return map[string]any{
+			"ok":             true,
+			"version":        version,
+			"serviceManager": stringValue(reply["service_manager"]),
+			"message":        firstNonEmpty(stringValue(reply["message"]), "Обновление B4 запущено; сервис перезапустится автоматически"),
+		}
+	}
+	if action != "set-enabled" && action != "add-domain" && action != "remove-domain" {
 		return b4Error("Неподдерживаемое действие API B4")
 	}
 	id := stringValue(payload["id"])
@@ -262,7 +307,7 @@ func (s *serverState) b4APIAction(payload map[string]any) map[string]any {
 	}
 	if action == "set-enabled" {
 		set["enabled"] = boolPayload(payload, "enabled", false)
-	} else {
+	} else if action == "add-domain" {
 		if domain == "" {
 			return b4Error("Введите домен без схемы, порта или пути")
 		}
@@ -277,6 +322,29 @@ func (s *serverState) b4APIAction(payload map[string]any) map[string]any {
 			}
 		}
 		targets["sni_domains"] = append(domains, domain)
+		set["targets"] = targets
+	} else if action == "remove-domain" {
+		if domain == "" {
+			return b4Error("Укажите домен для удаления из сета")
+		}
+		targets := mapValue(set["targets"])
+		if targets == nil {
+			return b4Error("В сете нет списка доменов")
+		}
+		domains := anySlice(targets["sni_domains"])
+		filtered := make([]any, 0, len(domains))
+		removed := false
+		for _, entry := range domains {
+			if strings.EqualFold(stringValue(entry), domain) {
+				removed = true
+				continue
+			}
+			filtered = append(filtered, entry)
+		}
+		if !removed {
+			return map[string]any{"ok": true, "message": "Домен уже отсутствует в сете"}
+		}
+		targets["sni_domains"] = filtered
 		set["targets"] = targets
 	}
 	if boolPayload(set, "enabled", true) {
@@ -403,4 +471,80 @@ func b4Domain(value string) string {
 		return ""
 	}
 	return adGuardDomain(value)
+}
+
+func b4ReleaseTagValid(tag string) bool {
+	if len(tag) < 3 || len(tag) > 32 {
+		return false
+	}
+	trimmed := strings.TrimPrefix(tag, "v")
+	if trimmed == "" || trimmed[0] < '0' || trimmed[0] > '9' {
+		return false
+	}
+	for _, r := range trimmed {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '.' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func b4NormalizeVersion(value string) string {
+	clean := strings.TrimSpace(value)
+	clean = strings.TrimPrefix(clean, "v")
+	if idx := strings.IndexAny(clean, " +"); idx > 0 {
+		clean = clean[:idx]
+	}
+	return clean
+}
+
+func b4CheckUpdatesWithClient(c *b4Client) map[string]any {
+	var ver map[string]any
+	currentVersion := ""
+	if _, err := c.raw(http.MethodGet, "/version", nil, &ver); err == nil {
+		currentVersion = b4FirstString(ver["version"], ver["data"])
+	}
+	var rawReleases []map[string]any
+	if err := c.call(http.MethodGet, "/system/releases", nil, &rawReleases); err != nil {
+		return b4Error("Не удалось получить список релизов через API B4: " + err.Error())
+	}
+	releases := make([]map[string]any, 0, minInt(len(rawReleases), 6))
+	latestTag := ""
+	latestPublished := ""
+	latestURL := ""
+	for _, rel := range rawReleases {
+		tag := strings.TrimSpace(stringValue(rel["tag_name"]))
+		if tag == "" || boolMap(rel, "draft") {
+			continue
+		}
+		pre := boolMap(rel, "prerelease")
+		pub := stringValue(rel["published_at"])
+		htmlURL := stringValue(rel["html_url"])
+		if !pre && latestTag == "" {
+			latestTag = tag
+			latestPublished = pub
+			latestURL = htmlURL
+		}
+		if len(releases) < 6 {
+			releases = append(releases, map[string]any{
+				"tag":         tag,
+				"prerelease":  pre,
+				"publishedAt": pub,
+				"url":         htmlURL,
+			})
+		}
+	}
+	updateAvailable := false
+	if latestTag != "" && currentVersion != "" {
+		updateAvailable = b4NormalizeVersion(latestTag) != b4NormalizeVersion(currentVersion)
+	}
+	return map[string]any{
+		"ok":              true,
+		"currentVersion":  currentVersion,
+		"latestVersion":   latestTag,
+		"publishedAt":     latestPublished,
+		"releaseUrl":      latestURL,
+		"updateAvailable": updateAvailable,
+		"releases":        releases,
+	}
 }
