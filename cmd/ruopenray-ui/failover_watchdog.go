@@ -305,8 +305,17 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	}
 	defer unlock()
 
-	latestCfg, cfgErr := s.readActiveConfig()
+	if s.loadFailoverSettings() != cfg || ctx.Err() != nil {
+		return map[string]any{"ok": true, "skipped": true, "reason": "settings-changed-or-canceled"}
+	}
+	latestCfg, store, poolIndex, cfgErr := s.checkedSubscriptionState(pool, outbounds)
 	if cfgErr != nil {
+		if cfgErr == errSubscriptionCheckStale {
+			s.failoverMu.Lock()
+			s.failoverConsecutiveFails = 0
+			s.failoverMu.Unlock()
+			return map[string]any{"ok": true, "skipped": true, "reason": "subscription-changed"}
+		}
 		return map[string]any{"ok": false, "error": cfgErr.Error()}
 	}
 	latestOutbounds := asArray(latestCfg["outbounds"])
@@ -330,21 +339,23 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	pool.UpdatedAt = time.Now().Format(time.RFC3339)
 	store.Pools[poolIndex] = pool
 	if err := s.writeSubscriptionStore(store); err != nil {
-		if restoreProfile != nil {
-			_ = restoreProfile()
-		}
-		return map[string]any{"ok": false, "error": err.Error()}
+		restoreErr := s.restoreSubscriptionConfig(backup)
+		profileErr := restoreProfile()
+		return map[string]any{"ok": false, "error": err.Error(), "backup": backup,
+			"restoreError": fmt.Sprint(restoreErr), "profileRollbackError": fmt.Sprint(profileErr)}
 	}
 	if restartService && s.cfg.ServiceName != "" {
 		restart := s.restartSubscriptionWithRollback(backup)
 		if restart["ok"] != true {
 			store.Pools[poolIndex] = previousPool
-			_ = s.writeSubscriptionStore(store)
-			if restoreProfile != nil {
-				_ = restoreProfile()
+			if err := s.writeSubscriptionStoreRaw(store); err != nil {
+				restart["storeRollbackError"] = err.Error()
+			}
+			if err := restoreProfile(); err != nil {
+				restart["profileRollbackError"] = err.Error()
 			}
 			s.recordAudit(nil, "failover-switch", false, fmt.Sprintf("пул %s: откат после сбоя перезапуска Xray", pool.Tag))
-			return map[string]any{"ok": false, "error": "перезапуск Xray не удался, выполнен откат", "restart": restart}
+			return map[string]any{"ok": false, "error": "перезапуск Xray не удался", "restart": restart}
 		}
 	}
 

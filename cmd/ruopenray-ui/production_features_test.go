@@ -168,6 +168,19 @@ func TestAuditLogActiveSessionsAndDefaultPasswordDetection(t *testing.T) {
 func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 	s := reliabilityState(t)
 	s.addSession("admin-tok")
+	proxy := map[string]any{
+		"tag": "proxy", "protocol": "trojan",
+		"settings": map[string]any{"servers": []any{
+			map[string]any{"address": "example.net", "port": 443, "password": "fixture-vpn-password"},
+		}},
+	}
+	cfg := map[string]any{"outbounds": []any{proxy}}
+	if err := s.writeActiveConfigRaw(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.saveProfileConfig("export-test", cfg); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.saveAdGuardSettings(adGuardSettings{
 		Enabled:  false,
 		URL:      "http://127.0.0.1:3001",
@@ -195,7 +208,7 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 	}
 	if err := s.writeSubscriptionStoreRaw(rsubscription.Store{
 		Pools: []rsubscription.Pool{
-			{Tag: "proxy", URL: "https://subuser:subpass@sub.example/list", Candidates: []map[string]any{{"tag": "s1", "protocol": "vless"}}},
+			{Tag: "proxy", URL: "https://subuser:subpass@sub.example/fixture-subscription-token", Candidates: []map[string]any{proxy}, MissingCandidate: proxy},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -210,7 +223,7 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 		t.Fatalf("portable export failed: %d %s", expRec.Code, expRec.Body.String())
 	}
 	redactedJSON := expRec.Body.String()
-	for _, secret := range []string{"ag-secret-password", "b4-secret-password", "123456:telegram-secret", "subpass"} {
+	for _, secret := range []string{"ag-secret-password", "b4-secret-password", "123456:telegram-secret", "subpass", "fixture-vpn-password", "fixture-subscription-token"} {
 		if strings.Contains(redactedJSON, secret) {
 			t.Fatalf("redacted portable bundle leaked secret %q", secret)
 		}
@@ -220,6 +233,15 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 	var parsedBundle map[string]any
 	if err := json.Unmarshal(expRec.Body.Bytes(), &parsedBundle); err != nil {
 		t.Fatal(err)
+	}
+	for _, section := range []string{"config", "profiles", "subscriptions"} {
+		if _, ok := parsedBundle[section]; ok {
+			t.Fatalf("redacted export includes credential-bearing section %q", section)
+		}
+	}
+	full, err := s.exportPortableBundle(true)
+	if err != nil || len(full.Config) == 0 || full.Profiles["export-test"] == nil || full.Subscriptions == nil || len(full.Subscriptions.Pools) != 1 {
+		t.Fatalf("full export should include VPN config, profiles and subscriptions, err=%v", err)
 	}
 	previewPayload, _ := json.Marshal(map[string]any{"bundle": parsedBundle})
 	prevReq := httptest.NewRequest(http.MethodPost, "/api/backup/portable/preview", bytes.NewReader(previewPayload))
@@ -268,8 +290,11 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 		t.Fatalf("telegram token was lost during redacted restore: %q", ntAfter.TelegramBotToken)
 	}
 	subAfter := s.readSubscriptionStore()
-	if len(subAfter.Pools) != 1 || subAfter.Pools[0].URL != "https://subuser:subpass@sub.example/list" {
+	if len(subAfter.Pools) != 1 || subAfter.Pools[0].URL != "https://subuser:subpass@sub.example/fixture-subscription-token" {
 		t.Fatalf("subscription credentials were lost during redacted restore: %+v", subAfter.Pools)
+	}
+	if active, _ := s.readActiveConfig(); activeOutboundByTag(asArray(active["outbounds"]), "proxy") == nil {
+		t.Fatal("redacted restore replaced the active VPN configuration")
 	}
 }
 
@@ -381,6 +406,16 @@ func TestFailoverWatchdogHysteresisSwitchAndCooldown(t *testing.T) {
 
 	probe := func(_ context.Context, index int, _ map[string]any, _ []any, _ subscriptionCandidateCheckOptions) map[string]any {
 		if index == 1 {
+			unlock, err := s.beginMutation()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			live := s.readSubscriptionStore()
+			live.Pools = append(live.Pools, rsubscription.Pool{Tag: "added-during-probe", URL: "https://example.net/sub"})
+			if err := s.writeSubscriptionStoreRaw(live); err != nil {
+				t.Fatal(err)
+			}
 			return map[string]any{"ok": true, "latencyMs": 42}
 		}
 		return map[string]any{"ok": false, "error": "timeout"}
@@ -400,6 +435,9 @@ func TestFailoverWatchdogHysteresisSwitchAndCooldown(t *testing.T) {
 	storeAfter := s.readSubscriptionStore()
 	if storeAfter.Pools[0].Active != 1 {
 		t.Fatalf("pool active = %d, want 1", storeAfter.Pools[0].Active)
+	}
+	if rsubscription.FindPoolIndex(storeAfter, "added-during-probe") < 0 {
+		t.Fatal("failover discarded a subscription saved during the probe")
 	}
 	rt := s.failoverRuntimeSnapshot()
 	if rt["switchesTotal"] != uint64(1) {

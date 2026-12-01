@@ -72,6 +72,11 @@ case 'curl': case 'wget': {
   const url=args.at(-1);
   if(url.endsWith('/api/version')) {
     if(['readiness','rollback-lock-busy'].includes(process.env.INSTALLER_TEST_FAILURE)) process.exit(22);
+    const config=load();
+    const tls=config['ruopenray-ui.main.tls_enabled']==='1' ||
+      Boolean(config['ruopenray-ui.main.tls_cert'] && config['ruopenray-ui.main.tls_key']);
+    if(!url.startsWith(tls ? 'https://' : 'http://')) process.exit(35);
+    if(tls && !args.includes(mode==='curl' ? '--insecure' : '--no-check-certificate')) process.exit(60);
     fs.writeFileSync(output,JSON.stringify({ok:true,appVersion:'probe-new'}));
   } else if(url.endsWith('.sha256')) {
     const digest=process.env.INSTALLER_TEST_FAILURE==='checksum'?'0'.repeat(64):crypto.createHash('sha256').update(fs.readFileSync(file('candidate'))).digest('hex');
@@ -96,7 +101,7 @@ default: throw new Error('Unexpected mock command: '+mode);
 }
 `;
 
-function fixture({ existing = true, failure = '', overrides = {}, disabled = false, mirror = false } = {}) {
+function fixture({ existing = true, failure = '', overrides = {}, disabled = false, mirror = false, tlsOptions = {} } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'ruopenray-installer-test-'));
   const target = posix(root);
   const file = (relative) => path.join(root, relative);
@@ -117,6 +122,7 @@ function fixture({ existing = true, failure = '', overrides = {}, disabled = fal
     'ruopenray-ui.main.download_mirror': mirror ? 'custom' : 'direct',
     'ruopenray-ui.main.mirror_prefix': mirror ? 'https://mirror.example/?url={url}' : '',
     'ruopenray-ui.main.user_extra': 'preserved', 'ruopenray-ui.other.label': 'other section',
+    ...tlsOptions,
   };
   const node = quote(posix(process.execPath));
   const mock = quote(file('mock.cjs').replace(/\\/g, '/'));
@@ -198,6 +204,21 @@ test('installer upgrade preserves UCI options, extra sections, active Xray schem
 test('installer explicit overrides replace only the requested existing values', () => using({ overrides: { RUOPENRAY_PORT: '9292', RUOPENRAY_HOST: '127.0.0.1', RUOPENRAY_PASSWORD: "probe-'quoted&password" } }, (f) => {
   success(f);
   assert.deepEqual(f.config(), { ...f.initial, 'ruopenray-ui.main.port': '9292', 'ruopenray-ui.main.host': '127.0.0.1', 'ruopenray-ui.main.password': "probe-'quoted&password" });
+}));
+
+for (const [label, tlsOptions] of [
+  ['auto certificate', { 'ruopenray-ui.main.tls_enabled': '1' }],
+  ['configured certificate pair', { 'ruopenray-ui.main.tls_cert': '/etc/panel.crt', 'ruopenray-ui.main.tls_key': '/etc/panel.key' }],
+]) test(`installer checks HTTPS readiness for ${label}`, () => using({ tlsOptions }, (f) => {
+  success(f);
+  const probes = f.calls.filter((row) => row.mode==='curl' && row.args.at(-1).endsWith('/api/version'));
+  assert.equal(probes.length, 2);
+  for (const probe of probes) {
+    assert.equal(probe.args.at(-1), 'https://192.0.2.1:9191/api/version');
+    assert.ok(probe.args.includes('--insecure'));
+  }
+  for (const [option, value] of Object.entries(tlsOptions)) assert.equal(f.config()[option], value);
+  assert.match(f.result.stdout, /https:\/\/192\.0\.2\.1:9191\//);
 }));
 
 test('settings changed during download are read again under the shared operation lock', () => using({ failure: 'concurrent-settings' }, (f) => {

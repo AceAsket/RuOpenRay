@@ -103,6 +103,12 @@ load_installation_settings() {
 	ENABLED="$(installation_setting enabled 1 '' '')"
 	GO_MEMLIMIT="$(installation_setting go_memlimit 48MiB '' '')"
 	GO_GC="$(installation_setting go_gc 60 '' '')"
+	PANEL_SCHEME=http
+	tls_enabled="$(installation_setting tls_enabled 0 '' '' | tr '[:upper:]' '[:lower:]')"
+	tls_cert="$(installation_setting tls_cert '' '' '')"
+	tls_key="$(installation_setting tls_key '' '' '')"
+	case "$tls_enabled" in 1|true|yes|on) PANEL_SCHEME=https;; esac
+	if [ -n "$tls_cert" ] && [ -n "$tls_key" ]; then PANEL_SCHEME=https; fi
 	# Rerunning the installer must not re-add or reconfigure a source the user
 	# disabled. Existing installs can opt in explicitly.
 	if [ "$EXISTING_INSTALL" = 1 ] && [ "${RUOPENRAY_INSTALL_SCENARIOS+x}" != x ]; then INSTALL_SCENARIOS=0; fi
@@ -1062,7 +1068,15 @@ validate_service_readiness() {
 	probe_host="${probe_host%]}"
 	case "$probe_host" in 0.0.0.0) probe_host=127.0.0.1;; '::') probe_host='::1';; esac
 	case "$probe_host" in *:*) probe_host="[$probe_host]";; esac
-	ready_url="http://$probe_host:$PORT/api/version"
+	ready_url="$PANEL_SCHEME://$probe_host:$PORT/api/version"
+	set --
+	curl_tls=""
+	# The local readiness endpoint sends no credentials. The process SHA is
+	# checked separately, and OpenWrt may use a self-signed certificate.
+	if [ "$PANEL_SCHEME" = https ]; then
+		curl_tls=--insecure
+		set -- --no-check-certificate
+	fi
 	i=0
 	stable=0
 	last_pid=""
@@ -1071,9 +1085,9 @@ validate_service_readiness() {
 		response_ok=0
 		if [ -n "$panel_pid" ]; then
 			if command -v curl >/dev/null 2>&1; then
-				curl -fsS --noproxy '*' --connect-timeout 2 --max-time 3 -o "$ready_tmp" -- "$ready_url" 2>/dev/null && response_ok=1
+				curl -fsS ${curl_tls:+"$curl_tls"} --noproxy '*' --connect-timeout 2 --max-time 3 -o "$ready_tmp" -- "$ready_url" 2>/dev/null && response_ok=1
 			else
-				http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -q -T 3 -O "$ready_tmp" -- "$ready_url" 2>/dev/null && response_ok=1
+				http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -q "$@" -T 3 -O "$ready_tmp" -- "$ready_url" 2>/dev/null && response_ok=1
 			fi
 		fi
 		if [ "$response_ok" = 1 ] && [ "$(jsonfilter -i "$ready_tmp" -e '@.ok' 2>/dev/null || true)" = true ] && [ "$(jsonfilter -i "$ready_tmp" -e '@.appVersion' 2>/dev/null || true)" = "$CANDIDATE_VERSION" ]; then
@@ -1087,7 +1101,7 @@ validate_service_readiness() {
 		sleep 1
 		i=$((i + 1))
 	done
-	die "новая панель не подтвердила готовность HTTP, SHA-256 процесса и пароль; прежняя установка будет восстановлена"
+	die "новая панель не подтвердила готовность через $PANEL_SCHEME; прежняя установка будет восстановлена"
 }
 
 print_summary() {
@@ -1097,7 +1111,7 @@ print_summary() {
 	[ -n "$ip_addr" ] || ip_addr="192.168.1.1"
 	log ""
 	log "Готово."
-	log "Панель: http://${ip_addr}:${PORT}/"
+	log "Панель: ${PANEL_SCHEME}://${ip_addr}:${PORT}/"
 	if [ "$PASSWORD_GENERATED" = "1" ]; then
 		log "Пароль: ${PASSWORD}"
 		log "Пароль сгенерирован автоматически. Сохраните его; позже можно сменить в веб-панели: Настройки -> Пароль."

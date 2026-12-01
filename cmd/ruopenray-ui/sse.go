@@ -48,6 +48,9 @@ func (s *serverState) serveSSE(w http.ResponseWriter, r *http.Request, eventName
 	w.WriteHeader(http.StatusOK)
 
 	send := func(lastDigest string) (string, bool) {
+		if !s.authed(r) {
+			return lastDigest, false
+		}
 		payload, digest := snapshot()
 		if digest != "" && digest == lastDigest {
 			return lastDigest, true

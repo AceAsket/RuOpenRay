@@ -259,7 +259,7 @@ func apiEndpoints() []apiEndpoint {
 		{"get", "/auth/sessions", "Auth", "List active sessions", "Returns metadata for active panel sessions without exposing raw session tokens.", "", "Object"},
 		{"post", "/auth/sessions/revoke-all", "Auth", "Revoke active sessions", "Revokes all sessions or all sessions except the current one (keepCurrent=true|false).", "GenericObject", "Object"},
 		{"get", "/audit-log", "Auth", "Get administrative audit log", "Returns recent administrative actions, logins, settings changes, and failover switches.", "", "Object"},
-		{"get", "/backup/portable", "Backups", "Export portable JSON state bundle", "Exports config, profiles, routing metadata, subscriptions, failover, notifications, and settings. Query includeSecrets=1 includes credentials; default strips secrets.", "", "Object"},
+		{"get", "/backup/portable", "Backups", "Export portable JSON state bundle", "Exports routing metadata and settings. Query includeSecrets=1 adds Xray config, profiles, subscriptions and integration credentials.", "", "Object"},
 		{"post", "/backup/portable/preview", "Backups", "Preview portable JSON restore diff", "Validates bundle format and Xray config and computes a structured diff without writing to disk.", "GenericObject", "Object"},
 		{"post", "/backup/portable/restore", "Backups", "Restore portable JSON state bundle", "Validates Xray config, creates safety backup, and selectively restores components while preserving existing secrets if redacted.", "GenericObject", "Object"},
 		{"get", "/settings/failover", "System", "Get failover watchdog settings and status", "Returns failover watchdog configuration and live consecutive failure / switch counters.", "", "Object"},

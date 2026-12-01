@@ -25,12 +25,20 @@ func (s *serverState) panelPassword() string {
 }
 
 func (s *serverState) rememberSigningKey() (string, error) {
-	return s.rememberSigningKeyFor(true)
-}
-
-func (s *serverState) rememberSigningKeyFor(create bool) (string, error) {
 	s.sessionsMu.Lock()
 	defer s.sessionsMu.Unlock()
+	key, err := s.rememberBaseKeyLocked(true)
+	if err != nil {
+		return "", err
+	}
+	generation, err := s.readSessionGenerationLocked()
+	if err != nil {
+		return "", err
+	}
+	return rememberGenerationKey(key, generation.Current), nil
+}
+
+func (s *serverState) rememberBaseKeyLocked(create bool) (string, error) {
 	if s.cfg.DataDir == "" {
 		return s.cfg.Password, nil
 	} // In-memory embeddings/tests.
@@ -62,6 +70,128 @@ func (s *serverState) rememberSigningKeyFor(create bool) (string, error) {
 		s.rememberKey = string(body)
 	}
 	return s.rememberKey + ":" + s.cfg.Password, nil
+}
+
+// Keep session revocation separate from auth-signing-key, which also encrypts
+// integration credentials. An empty generation accepts pre-upgrade tokens.
+type sessionGeneration struct {
+	Current        string `json:"current"`
+	KeptTokenHash  string `json:"keptTokenHash,omitempty"`
+	KeptGeneration string `json:"keptGeneration,omitempty"`
+}
+
+const sessionGenerationFile = "auth-session-generation.json"
+
+func rememberGenerationKey(key, generation string) string {
+	if generation == "" {
+		return key
+	}
+	return key + ":session-generation:" + generation
+}
+
+func (s *serverState) sessionGenerationPath() string {
+	return filepath.Join(s.cfg.DataDir, sessionGenerationFile)
+}
+
+func (s *serverState) readSessionGenerationLocked() (sessionGeneration, error) {
+	if s.cfg.DataDir == "" {
+		return s.sessionGeneration, nil
+	}
+	body, err := os.ReadFile(s.sessionGenerationPath())
+	if os.IsNotExist(err) {
+		return sessionGeneration{}, nil
+	}
+	if err != nil {
+		return sessionGeneration{}, err
+	}
+	var generation sessionGeneration
+	if err := json.Unmarshal(body, &generation); err != nil {
+		return sessionGeneration{}, err
+	}
+	if generation.Current == "" {
+		return sessionGeneration{}, fmt.Errorf("Некорректное поколение сессий")
+	}
+	return generation, nil
+}
+
+func (s *serverState) rememberTokenGenerationLocked(token string, state sessionGeneration) (string, bool) {
+	key, err := s.rememberBaseKeyLocked(false)
+	if err != nil {
+		return "", false
+	}
+	digest := draftRevision([]byte(token))
+	generation := state.Current
+	if digest == state.KeptTokenHash {
+		generation = state.KeptGeneration
+	}
+	now := time.Now()
+	if !validRememberToken(rememberGenerationKey(key, generation), token, now) {
+		return "", false
+	}
+	revoked, err := s.revokedSessionsLocked()
+	return generation, err == nil && !now.Before(revoked[digest])
+}
+
+func (s *serverState) authedRememberToken(token string) bool {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	state, err := s.readSessionGenerationLocked()
+	if err != nil {
+		return false
+	}
+	_, valid := s.rememberTokenGenerationLocked(token, state)
+	return valid
+}
+
+func (s *serverState) revokeAllSessions(currentToken string, keepCurrent bool) (int, error) {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	key := make([]byte, 24)
+	if _, err := rand.Read(key); err != nil {
+		return 0, err
+	}
+	next := sessionGeneration{Current: hex.EncodeToString(key)}
+	if keepCurrent && strings.HasPrefix(currentToken, "remember.") {
+		state, err := s.readSessionGenerationLocked()
+		if err != nil {
+			return 0, err
+		}
+		generation, valid := s.rememberTokenGenerationLocked(currentToken, state)
+		if !valid {
+			return 0, fmt.Errorf("Текущая сессия больше не действует")
+		}
+		next.KeptTokenHash = draftRevision([]byte(currentToken))
+		next.KeptGeneration = generation
+	}
+	if s.cfg.DataDir != "" {
+		body, err := json.Marshal(next)
+		if err != nil {
+			return 0, err
+		}
+		if err := writeFileAtomic(s.sessionGenerationPath(), body, 0600); err != nil {
+			return 0, err
+		}
+	} else {
+		s.sessionGeneration = next
+	}
+
+	revoked := 0
+	for token := range s.sessionMeta {
+		if !keepCurrent || token != currentToken {
+			delete(s.sessionMeta, token)
+			revoked++
+			delete(s.sessions, token)
+			delete(s.sessionUntil, token)
+		}
+	}
+	for token := range s.sessions {
+		if !keepCurrent || token != currentToken {
+			delete(s.sessions, token)
+			delete(s.sessionUntil, token)
+			revoked++
+		}
+	}
+	return revoked, nil
 }
 
 func requestSessionToken(r *http.Request) string {
@@ -151,13 +281,6 @@ func (s *serverState) revokedSessionsLocked() (map[string]time.Time, error) {
 	s.revokedCacheLoaded = true
 	s.revokedCacheMod = info.ModTime()
 	return values, nil
-}
-
-func (s *serverState) sessionRevoked(token string) bool {
-	s.sessionsMu.Lock()
-	defer s.sessionsMu.Unlock()
-	values, err := s.revokedSessionsLocked()
-	return err != nil || time.Now().Before(values[draftRevision([]byte(token))])
 }
 
 func (s *serverState) revokeSession(token string) error {
