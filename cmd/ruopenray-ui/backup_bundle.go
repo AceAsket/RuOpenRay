@@ -107,6 +107,10 @@ func (s *serverState) backupSources() (map[string]string, error) {
 				}
 				return nil
 			}
+			// Restoring a backup must never reactivate a revoked session.
+			if strings.EqualFold(rel, sessionGenerationFile) {
+				return nil
+			}
 			if entry.Type()&os.ModeSymlink != 0 {
 				return fmt.Errorf("Резервная копия не включает символические ссылки: %s", rel)
 			}
@@ -247,6 +251,9 @@ func (s *serverState) backupDestination(name string) (string, error) {
 		return path, nil
 	}
 	if strings.HasPrefix(name, "data/") {
+		if strings.EqualFold(name, "data/"+sessionGenerationFile) {
+			return "", errors.New("Архив не может изменять поколение сессий")
+		}
 		path := filepath.Join(s.cfg.DataDir, filepath.FromSlash(strings.TrimPrefix(name, "data/")))
 		backup, _ := filepath.Abs(s.cfg.BackupDir)
 		abs, _ := filepath.Abs(path)

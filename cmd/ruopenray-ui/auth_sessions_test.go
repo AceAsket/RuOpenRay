@@ -65,6 +65,51 @@ func TestRememberLogoutRevocationSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestRevokeAllRememberedSessionsSurvivesRestart(t *testing.T) {
+	s := reliabilityState(t)
+	s.cfg.Password = "fixture-password"
+	key, err := s.rememberSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := signedRememberToken(key, time.Now().Add(time.Hour))
+	kept := signedRememberToken(key, time.Now().Add(time.Hour))
+	restarted := &serverState{cfg: s.cfg}
+	authenticated := func(state *serverState, token string) bool {
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/check", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		return state.authed(req)
+	}
+
+	if _, err := restarted.revokeAllSessions(kept, true); err != nil {
+		t.Fatal(err)
+	}
+	restarted = &serverState{cfg: s.cfg}
+	if authenticated(restarted, old) || !authenticated(restarted, kept) {
+		t.Fatal("only the chosen remembered session should survive revocation and restart")
+	}
+	newKey, err := restarted.rememberSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	newToken := signedRememberToken(newKey, time.Now().Add(time.Hour))
+	if !authenticated(restarted, newToken) {
+		t.Fatal("new session should be usable immediately after revoke-all")
+	}
+	if _, err := restarted.revokeAllSessions(kept, true); err != nil {
+		t.Fatal(err)
+	}
+	if authenticated(restarted, newToken) || !authenticated(restarted, kept) {
+		t.Fatal("repeated revocation should preserve only the chosen session")
+	}
+	if _, err := restarted.revokeAllSessions(kept, false); err != nil {
+		t.Fatal(err)
+	}
+	if authenticated(&serverState{cfg: s.cfg}, kept) {
+		t.Fatal("logout everywhere should also revoke the previously kept session")
+	}
+}
+
 func TestPanelLoginRateLimitAndNormalSessionTTL(t *testing.T) {
 	s := reliabilityState(t)
 	s.cfg.Password = "fixture-password"

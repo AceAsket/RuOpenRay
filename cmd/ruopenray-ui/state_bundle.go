@@ -37,15 +37,6 @@ type portableBundle struct {
 	Notifications  *notifySettings           `json:"notifications,omitempty"`
 }
 
-func redactURLCredentials(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.User == nil {
-		return raw
-	}
-	u.User = nil
-	return u.String()
-}
-
 func sameURLWithoutUser(a, b string) bool {
 	ua, errA := url.Parse(strings.TrimSpace(a))
 	ub, errB := url.Parse(strings.TrimSpace(b))
@@ -58,6 +49,36 @@ func sameURLWithoutUser(a, b string) bool {
 }
 
 func (s *serverState) exportPortableBundle(includeSecrets bool) (portableBundle, error) {
+	bundle := portableBundle{
+		Format:         portableBundleFormat,
+		Version:        appVersion,
+		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
+		IncludeSecrets: includeSecrets,
+		ServerMeta:     s.serverMeta(),
+		DisabledRoutes: s.disabledRouteRules(),
+		RouteNames:     s.routeNames(),
+		RoutePresets:   s.routePresets(),
+		Logging:        s.readLoggingRuntimeSettings(),
+	}
+	ag, _ := s.loadAdGuardSettings()
+	b4Cfg, _ := s.loadB4Settings()
+	fo := s.loadFailoverSettings()
+	nt := s.loadNotifySettings()
+	bundle.AdGuard, bundle.B4, bundle.Failover, bundle.Notifications = &ag, &b4Cfg, &fo, &nt
+	if !includeSecrets {
+		// Xray settings and subscription links may hold credentials in arbitrary
+		// fields, including URL paths and custom transport headers.
+		ag.Password = ""
+		b4Cfg.Password = ""
+		fo.ProbeURL = ""
+		nt.TelegramBotToken = ""
+		nt.WebhookToken = ""
+		nt.WebhookURL = ""
+		nt.NtfyURL = ""
+		nt.NtfyTopic = ""
+		return bundle, nil
+	}
+
 	cfg, err := s.readActiveConfig()
 	if err != nil {
 		return portableBundle{}, err
@@ -81,51 +102,11 @@ func (s *serverState) exportPortableBundle(includeSecrets bool) (portableBundle,
 	}
 
 	subStore := s.readSubscriptionStore()
-	if !includeSecrets && len(subStore.Pools) > 0 {
-		redactedPools := make([]rsubscription.Pool, len(subStore.Pools))
-		copy(redactedPools, subStore.Pools)
-		for i := range redactedPools {
-			redactedPools[i].URL = redactURLCredentials(redactedPools[i].URL)
-		}
-		subStore.Pools = redactedPools
-	}
-
-	ag, _ := s.loadAdGuardSettings()
-	if !includeSecrets {
-		ag.Password = ""
-	}
-
-	b4Cfg, _ := s.loadB4Settings()
-	if !includeSecrets {
-		b4Cfg.Password = ""
-	}
-
-	fo := s.loadFailoverSettings()
-	nt := s.loadNotifySettings()
-	if !includeSecrets {
-		nt.TelegramBotToken = ""
-		nt.WebhookToken = ""
-	}
-
-	return portableBundle{
-		Format:         portableBundleFormat,
-		Version:        appVersion,
-		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
-		IncludeSecrets: includeSecrets,
-		ActiveProfile:  s.readActiveProfileName(),
-		Config:         cfg,
-		Profiles:       profiles,
-		ServerMeta:     s.serverMeta(),
-		DisabledRoutes: s.disabledRouteRules(),
-		RouteNames:     s.routeNames(),
-		RoutePresets:   s.routePresets(),
-		Subscriptions:  &subStore,
-		Logging:        s.readLoggingRuntimeSettings(),
-		AdGuard:        &ag,
-		B4:             &b4Cfg,
-		Failover:       &fo,
-		Notifications:  &nt,
-	}, nil
+	bundle.ActiveProfile = s.readActiveProfileName()
+	bundle.Config = cfg
+	bundle.Profiles = profiles
+	bundle.Subscriptions = &subStore
+	return bundle, nil
 }
 
 func (s *serverState) downloadPortableBundle(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +166,7 @@ func (s *serverState) previewPortableBundle(payload map[string]any) map[string]a
 
 	warnings := []string{}
 	if !bundle.IncludeSecrets {
-		warnings = append(warnings, "Секреты (пароли AdGuard и B4, токены уведомлений, пароли в URL подписок) не включены — текущие секреты на роутере будут сохранены.")
+		warnings = append(warnings, "При восстановлении без секретов используются локальные пароли, токены и адреса уведомлений. Для переноса конфигураций Xray и подписок нужен полный экспорт.")
 	}
 	configValid := true
 	var configTest map[string]any
@@ -434,7 +415,11 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 	}
 
 	if selected["failover"] && bundle.Failover != nil {
-		if err := s.saveFailoverSettings(*bundle.Failover); err != nil {
+		next := *bundle.Failover
+		if !bundle.IncludeSecrets && next.ProbeURL == "" {
+			next.ProbeURL = s.loadFailoverSettings().ProbeURL
+		}
+		if err := s.saveFailoverSettings(next); err != nil {
 			return map[string]any{"ok": false, "error": "failover: " + err.Error(), "steps": steps}
 		}
 		steps = append(steps, map[string]any{"component": "failover", "ok": true})
@@ -448,6 +433,11 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 		}
 		if strings.TrimSpace(nextNT.WebhookToken) == "" {
 			nextNT.WebhookToken = prevNT.WebhookToken
+		}
+		if !bundle.IncludeSecrets {
+			nextNT.WebhookURL = firstNonEmpty(nextNT.WebhookURL, prevNT.WebhookURL)
+			nextNT.NtfyURL = firstNonEmpty(nextNT.NtfyURL, prevNT.NtfyURL)
+			nextNT.NtfyTopic = firstNonEmpty(nextNT.NtfyTopic, prevNT.NtfyTopic)
 		}
 		if err := validateNotifySettings(nextNT); err != nil {
 			return map[string]any{"ok": false, "error": "уведомления: " + err.Error(), "steps": steps}

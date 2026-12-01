@@ -36,6 +36,7 @@ type serverState struct {
 	sessionUntil         map[string]time.Time
 	sessionMeta          map[string]sessionMeta
 	rememberKey          string
+	sessionGeneration    sessionGeneration
 	defaultPassChecked   string
 	defaultPassIsDefault bool
 	revokedMemory        map[string]time.Time
@@ -234,32 +235,6 @@ func (s *serverState) listActiveSessions(currentToken string) []map[string]any {
 		})
 	}
 	return out
-}
-
-func (s *serverState) revokeAllSessions(currentToken string, keepCurrent bool) int {
-	s.sessionsMu.Lock()
-	tokens := make([]string, 0, len(s.sessions)+len(s.sessionMeta))
-	seen := map[string]bool{}
-	for tok := range s.sessions {
-		seen[tok] = true
-		tokens = append(tokens, tok)
-	}
-	for tok := range s.sessionMeta {
-		if !seen[tok] {
-			tokens = append(tokens, tok)
-		}
-	}
-	s.sessionsMu.Unlock()
-	revoked := 0
-	for _, tok := range tokens {
-		if keepCurrent && tok == currentToken {
-			continue
-		}
-		if s.revokeSession(tok) == nil {
-			revoked++
-		}
-	}
-	return revoked
 }
 
 func (s *serverState) hasSession(token string) bool {

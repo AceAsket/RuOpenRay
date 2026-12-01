@@ -236,7 +236,12 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		payload, _ := readJSON(w, r)
 		keepCurrent := boolPayload(payload, "keepCurrent", true)
 		tok := requestSessionToken(r)
-		revoked := s.revokeAllSessions(tok, keepCurrent)
+		revoked, err := s.revokeAllSessions(tok, keepCurrent)
+		if err != nil {
+			s.recordAudit(r, "sessions-revoke-all", false, "")
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Не удалось отозвать сессии: " + err.Error()})
+			return
+		}
 		s.recordAudit(r, "sessions-revoke-all", true, fmt.Sprintf("завершено сессий: %d (keepCurrent=%v)", revoked, keepCurrent))
 		if !keepCurrent {
 			http.SetCookie(w, &http.Cookie{Name: "openray_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
@@ -815,8 +820,7 @@ func respond(w http.ResponseWriter, payload any, err error) {
 func (s *serverState) authed(r *http.Request) bool {
 	token := requestSessionToken(r)
 	if strings.HasPrefix(token, "remember.") {
-		key, err := s.rememberSigningKeyFor(false)
-		return err == nil && validRememberToken(key, token, time.Now()) && !s.sessionRevoked(token)
+		return s.authedRememberToken(token)
 	}
 	return token != "" && s.hasSession(token)
 }

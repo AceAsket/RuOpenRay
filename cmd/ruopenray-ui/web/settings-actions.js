@@ -483,7 +483,7 @@ export function createSettingsActions({
       });
       if (result?.ok) {
         state.activeSessions = Array.isArray(result.sessions) ? result.sessions : [];
-        state.message = `Завершено других сессий: ${result.revoked ?? 0}`;
+        state.message = 'Остальные сессии завершены.';
       } else {
         state.message = result?.error || 'Не удалось завершить сессии';
       }

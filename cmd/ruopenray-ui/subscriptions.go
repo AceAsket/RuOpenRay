@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -31,6 +32,23 @@ func (s *serverState) readSubscriptionStore() rsubscription.Store {
 	}
 	return store
 }
+
+// Call under the mutation lock after network checks finish. Unrelated pool
+// edits can be kept, but the checked pool and its proxy dependencies must match.
+func (s *serverState) checkedSubscriptionState(pool rsubscription.Pool, outbounds []any) (map[string]any, rsubscription.Store, int, error) {
+	cfg, err := s.readActiveConfig()
+	if err != nil {
+		return nil, rsubscription.Store{}, -1, err
+	}
+	store := s.readSubscriptionStore()
+	index := rsubscription.FindPoolIndex(store, pool.Tag)
+	if index < 0 || !reflect.DeepEqual(store.Pools[index], pool) || !reflect.DeepEqual(asArray(cfg["outbounds"]), outbounds) {
+		return nil, rsubscription.Store{}, -1, errSubscriptionCheckStale
+	}
+	return cfg, store, index, nil
+}
+
+var errSubscriptionCheckStale = fmt.Errorf("Подписка или серверы изменились во время проверки. Запустите проверку снова.")
 
 func (s *serverState) writeSubscriptionStore(store rsubscription.Store) error {
 	var outbounds []any
@@ -749,9 +767,13 @@ func (s *serverState) fallbackSubscriptionWithProbe(w http.ResponseWriter, r *ht
 	}
 	defer unlock()
 
-	latestCfg, cfgErr := s.readActiveConfig()
+	latestCfg, store, poolIndex, cfgErr := s.checkedSubscriptionState(pool, outbounds)
 	if cfgErr != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "error": cfgErr.Error(), "results": results})
+		code := http.StatusInternalServerError
+		if cfgErr == errSubscriptionCheckStale {
+			code = http.StatusConflict
+		}
+		writeJSON(w, code, map[string]any{"ok": false, "error": cfgErr.Error(), "results": results})
 		return
 	}
 	latestOutbounds := asArray(latestCfg["outbounds"])
@@ -777,10 +799,10 @@ func (s *serverState) fallbackSubscriptionWithProbe(w http.ResponseWriter, r *ht
 	pool.UpdatedAt = time.Now().Format(time.RFC3339)
 	store.Pools[poolIndex] = pool
 	if err := s.writeSubscriptionStore(store); err != nil {
-		if restoreProfile != nil {
-			_ = restoreProfile()
-		}
-		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error(), "backup": backup, "results": results})
+		restoreErr := s.restoreSubscriptionConfig(backup)
+		profileErr := restoreProfile()
+		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error(), "backup": backup, "results": results,
+			"restoreError": fmt.Sprint(restoreErr), "profileRollbackError": fmt.Sprint(profileErr)})
 		return
 	}
 	restart := map[string]any{"ok": true, "stdout": "Xray не перезапущен"}
@@ -788,7 +810,9 @@ func (s *serverState) fallbackSubscriptionWithProbe(w http.ResponseWriter, r *ht
 		restart = s.restartSubscriptionWithRollback(backup)
 		if restart["ok"] != true {
 			store.Pools[poolIndex] = previousPool
-			_ = s.writeSubscriptionStore(store)
+			if err := s.writeSubscriptionStoreRaw(store); err != nil {
+				restart["storeRollbackError"] = err.Error()
+			}
 			if restoreProfile != nil {
 				restart["profileRollbackOK"] = restoreProfile() == nil
 			}

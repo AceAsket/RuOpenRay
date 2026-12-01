@@ -716,7 +716,7 @@ function settingsPanel() {
       <div class="settings-maintenance">
         <label class="settings-check compact ${state.portableIncludeSecrets ? 'active' : ''}">
           <input id="portableIncludeSecrets" type="checkbox" ${state.portableIncludeSecrets ? 'checked' : ''} />
-          <span><strong>Включить секреты в экспорт</strong><em>Пароль AdGuard, токены уведомлений и пароли в URL подписок. По умолчанию скрываются.</em></span>
+          <span><strong>Включить подключения и секреты</strong><em>Добавляет конфигурацию Xray, профили, подписки и учётные данные интеграций.</em></span>
         </label>
       </div>
       <div class="split-actions">
