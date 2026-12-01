@@ -32,6 +32,7 @@ type portableBundle struct {
 	Subscriptions  *rsubscription.Store      `json:"subscriptions,omitempty"`
 	Logging        map[string]any            `json:"logging,omitempty"`
 	AdGuard        *adGuardSettings          `json:"adguard,omitempty"`
+	B4             *b4Settings               `json:"b4,omitempty"`
 	Failover       *failoverSettings         `json:"failover,omitempty"`
 	Notifications  *notifySettings           `json:"notifications,omitempty"`
 }
@@ -94,6 +95,11 @@ func (s *serverState) exportPortableBundle(includeSecrets bool) (portableBundle,
 		ag.Password = ""
 	}
 
+	b4Cfg, _ := s.loadB4Settings()
+	if !includeSecrets {
+		b4Cfg.Password = ""
+	}
+
 	fo := s.loadFailoverSettings()
 	nt := s.loadNotifySettings()
 	if !includeSecrets {
@@ -116,6 +122,7 @@ func (s *serverState) exportPortableBundle(includeSecrets bool) (portableBundle,
 		Subscriptions:  &subStore,
 		Logging:        s.readLoggingRuntimeSettings(),
 		AdGuard:        &ag,
+		B4:             &b4Cfg,
 		Failover:       &fo,
 		Notifications:  &nt,
 	}, nil
@@ -178,7 +185,7 @@ func (s *serverState) previewPortableBundle(payload map[string]any) map[string]a
 
 	warnings := []string{}
 	if !bundle.IncludeSecrets {
-		warnings = append(warnings, "Секреты (пароль AdGuard, токены уведомлений, пароли в URL подписок) не включены — текущие секреты на роутере будут сохранены.")
+		warnings = append(warnings, "Секреты (пароли AdGuard и B4, токены уведомлений, пароли в URL подписок) не включены — текущие секреты на роутере будут сохранены.")
 	}
 	configValid := true
 	var configTest map[string]any
@@ -234,6 +241,12 @@ func (s *serverState) previewPortableBundle(payload map[string]any) map[string]a
 			"detail":  fmt.Sprintf("enabled=%v", bundle.AdGuard != nil && bundle.AdGuard.Enabled),
 		},
 		{
+			"key":     "b4",
+			"label":   "Настройки интеграции B4",
+			"present": bundle.B4 != nil,
+			"detail":  fmt.Sprintf("directEnabled=%v", bundle.B4 != nil && bundle.B4.DirectEnabled),
+		},
+		{
 			"key":     "failover",
 			"label":   "Автопереключение (Failover Watchdog)",
 			"present": bundle.Failover != nil,
@@ -285,7 +298,7 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 	selected := map[string]bool{}
 	rawComponents := asArray(payload["components"])
 	if len(rawComponents) == 0 {
-		for _, key := range []string{"config", "profiles", "routingMeta", "subscriptions", "adguard", "failover", "notifications", "logging"} {
+		for _, key := range []string{"config", "profiles", "routingMeta", "subscriptions", "adguard", "b4", "failover", "notifications", "logging"} {
 			selected[key] = true
 		}
 	} else {
@@ -392,6 +405,25 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 			return map[string]any{"ok": false, "error": "AdGuard: " + err.Error(), "steps": steps}
 		}
 		steps = append(steps, map[string]any{"component": "adguard", "ok": true})
+	}
+
+	if selected["b4"] && bundle.B4 != nil {
+		prevB4, _ := s.loadB4Settings()
+		nextB4 := *bundle.B4
+		if strings.TrimSpace(nextB4.URL) == "" {
+			nextB4.URL = firstNonEmpty(prevB4.URL, "http://127.0.0.1:7000")
+		}
+		if err := validateB4URL(nextB4.URL); err != nil {
+			return map[string]any{"ok": false, "error": "B4: " + err.Error(), "steps": steps}
+		}
+		if strings.TrimSpace(nextB4.Password) == "" && strings.TrimSpace(prevB4.Password) != "" {
+			nextB4.Password = prevB4.Password
+		}
+		if err := s.saveB4Settings(nextB4); err != nil {
+			return map[string]any{"ok": false, "error": "B4: " + err.Error(), "steps": steps}
+		}
+		s.clearB4Cache()
+		steps = append(steps, map[string]any{"component": "b4", "ok": true})
 	}
 
 	if selected["logging"] && len(bundle.Logging) > 0 {

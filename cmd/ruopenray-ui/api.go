@@ -194,6 +194,12 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			if path == "/dns/adguard" && trimmedPayloadString(payload, "action") == "upstream-check" {
 				skipMutation = true
 			}
+			if path == "/compat/b4/api" {
+				b4Act := trimmedPayloadString(payload, "action")
+				if b4Act == "check-domain" || b4Act == "check-updates" {
+					skipMutation = true
+				}
+			}
 		}
 		if !skipMutation && apiMutatesState(path) {
 			unlock, err := s.beginMutation()
@@ -390,28 +396,48 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.compatibilityStatus())
 	case path == "/compat/b4" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		writeJSON(w, 200, s.controlB4(payload))
+		res := s.controlB4(payload)
+		s.recordAudit(r, "b4-service", res["ok"] == true, trimmedPayloadString(payload, "action"))
+		writeJSON(w, 200, res)
 	case path == "/compat/b4/connect" && r.Method == http.MethodPost:
 		payload, err := readJSON(w, r)
 		if err != nil {
 			writeJSON(w, 400, b4Error("Некорректный JSON запроса B4"))
 			return
 		}
-		writeJSON(w, 200, s.b4Connect(payload))
+		res := s.b4Connect(payload)
+		s.recordAudit(r, "b4-connect", res["ok"] == true, trimmedPayloadString(payload, "url"))
+		writeJSON(w, 200, res)
 	case path == "/compat/b4/api" && r.Method == http.MethodPost:
 		payload, err := readJSON(w, r)
 		if err != nil {
 			writeJSON(w, 400, b4Error("Некорректный JSON запроса B4"))
 			return
 		}
-		writeJSON(w, 200, s.b4APIAction(payload))
+		res := s.b4APIAction(payload)
+		b4Act := trimmedPayloadString(payload, "action")
+		if b4Act != "check-domain" && b4Act != "check-updates" {
+			detail := b4Act
+			if dom := trimmedPayloadString(payload, "domain"); dom != "" {
+				detail += " " + dom
+			} else if ver := trimmedPayloadString(payload, "version"); ver != "" {
+				detail += " " + ver
+			} else if id := trimmedPayloadString(payload, "id"); id != "" {
+				detail += " " + id
+			}
+			s.recordAudit(r, "b4-api", res["ok"] == true, detail)
+		}
+		writeJSON(w, 200, res)
 	case path == "/compat/b4/direct" && r.Method == http.MethodPost:
 		payload, err := readJSON(w, r)
 		if err != nil {
 			writeJSON(w, 400, b4Error("Некорректный JSON запроса B4"))
 			return
 		}
-		writeJSON(w, 200, s.b4DirectControl(boolPayload(payload, "enabled", false)))
+		enabled := boolPayload(payload, "enabled", false)
+		res := s.b4DirectControl(enabled)
+		s.recordAudit(r, "b4-direct", res["ok"] == true, fmt.Sprintf("enabled=%v", enabled))
+		writeJSON(w, 200, res)
 	case path == "/amnezia/status" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.amneziaStatus())
 	case path == "/amnezia/config" && r.Method == http.MethodGet:

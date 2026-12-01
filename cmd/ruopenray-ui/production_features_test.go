@@ -176,6 +176,14 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.saveB4Settings(b4Settings{
+		DirectEnabled: false,
+		URL:           "http://127.0.0.1:7000",
+		Username:      "b4user",
+		Password:      "b4-secret-password",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.saveNotifySettings(notifySettings{
 		Enabled:          true,
 		Provider:         "telegram",
@@ -202,7 +210,7 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 		t.Fatalf("portable export failed: %d %s", expRec.Code, expRec.Body.String())
 	}
 	redactedJSON := expRec.Body.String()
-	for _, secret := range []string{"ag-secret-password", "123456:telegram-secret", "subpass"} {
+	for _, secret := range []string{"ag-secret-password", "b4-secret-password", "123456:telegram-secret", "subpass"} {
 		if strings.Contains(redactedJSON, secret) {
 			t.Fatalf("redacted portable bundle leaked secret %q", secret)
 		}
@@ -231,7 +239,7 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 	// Restore redacted bundle must preserve existing local secrets.
 	restorePayload, _ := json.Marshal(map[string]any{
 		"bundle":     parsedBundle,
-		"components": []string{"adguard", "notifications", "subscriptions", "failover", "config"},
+		"components": []string{"adguard", "b4", "notifications", "subscriptions", "failover", "config"},
 		"restart":    false,
 	})
 	restReq := httptest.NewRequest(http.MethodPost, "/api/backup/portable/restore", bytes.NewReader(restorePayload))
@@ -250,6 +258,10 @@ func TestPortableBundleExportRedactPreviewAndRestore(t *testing.T) {
 	agAfter, _ := s.loadAdGuardSettings()
 	if agAfter.Password != "ag-secret-password" {
 		t.Fatalf("adguard password was lost during redacted restore: %q", agAfter.Password)
+	}
+	b4After, _ := s.loadB4Settings()
+	if b4After.Password != "b4-secret-password" {
+		t.Fatalf("b4 password was lost during redacted restore: %q", b4After.Password)
 	}
 	ntAfter := s.loadNotifySettings()
 	if ntAfter.TelegramBotToken != "123456:telegram-secret" {
@@ -485,6 +497,32 @@ func TestFirewallNftablesSyntaxWithNft(t *testing.T) {
 		body, _ := rfw.NativeNft(tc.payload)
 		if err := validateFirewallTable(body); err != nil {
 			t.Fatalf("%s failed validateFirewallTable: %v", tc.name, err)
+		}
+		path := filepath.Join(dir, tc.name+".nft")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("nft", "-c", "-f", path)
+		if os.Geteuid() != 0 {
+			cmd = exec.Command("sudo", "-n", "nft", "-c", "-f", path)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("nft -c -f failed for %s: %v\noutput: %s\nbody:\n%s", tc.name, err, string(out), body)
+		}
+	}
+
+	b4Cfg := b4APISummarizeConfig(map[string]any{})
+	for _, tc := range []struct {
+		name         string
+		unlimitedUDP bool
+	}{
+		{"b4-direct-limited", false},
+		{"b4-direct-unlimited-udp", true},
+	} {
+		body, err := b4DirectRulesWithOptions(b4Cfg, tc.unlimitedUDP)
+		if err != nil {
+			t.Fatalf("%s build error: %v", tc.name, err)
 		}
 		path := filepath.Join(dir, tc.name+".nft")
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

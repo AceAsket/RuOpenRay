@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -53,6 +54,10 @@ func b4DirectConfigIssues(config map[string]any) []string {
 }
 
 func b4DirectRules(config map[string]any) (string, error) {
+	return b4DirectRulesWithOptions(config, false)
+}
+
+func b4DirectRulesWithOptions(config map[string]any, unlimitedUDP bool) (string, error) {
 	queue := mapValue(config["queue"])
 	first := b4IntFromAny(queue["startNum"])
 	threads := b4IntFromAny(queue["threads"])
@@ -95,7 +100,11 @@ func b4DirectRules(config map[string]any) (string, error) {
 			port = "sport"
 		}
 		fmt.Fprintf(&rules, "add rule inet %s %s %s%s & 0x%x == 0x%x tcp %s { 80, 443 } ct %s packets <= 20 counter queue num %s bypass\n", b4DirectTable, entry.chain, filter, entry.match, b4DirectMark, b4DirectMark, port, entry.count, num)
-		fmt.Fprintf(&rules, "add rule inet %s %s %s%s & 0x%x == 0x%x udp %s 443 ct %s packets <= 9 counter queue num %s bypass\n", b4DirectTable, entry.chain, filter, entry.match, b4DirectMark, b4DirectMark, port, entry.count, num)
+		if unlimitedUDP {
+			fmt.Fprintf(&rules, "add rule inet %s %s %s%s & 0x%x == 0x%x udp %s 443 counter queue num %s bypass\n", b4DirectTable, entry.chain, filter, entry.match, b4DirectMark, b4DirectMark, port, num)
+		} else {
+			fmt.Fprintf(&rules, "add rule inet %s %s %s%s & 0x%x == 0x%x udp %s 443 ct %s packets <= 9 counter queue num %s bypass\n", b4DirectTable, entry.chain, filter, entry.match, b4DirectMark, b4DirectMark, port, entry.count, num)
+		}
 	}
 	return rules.String(), nil
 }
@@ -166,7 +175,8 @@ func (s *serverState) b4DirectApply(enabled, restoring bool) map[string]any {
 	if !commandExists("nft") {
 		return b4Error("Для direct → B4 требуется nftables и модуль nft_queue")
 	}
-	script, err := b4DirectRules(config)
+	unlimitedUDP := boolMap(status, "udpUnlimitedNeeded")
+	script, err := b4DirectRulesWithOptions(config, unlimitedUDP)
 	if err != nil {
 		return b4Error(err.Error())
 	}
@@ -193,16 +203,34 @@ func (s *serverState) b4DirectApply(enabled, restoring bool) map[string]any {
 		return b4Error("Не удалось сохранить настройку B4; новые правила удалены")
 	}
 	s.clearB4Cache()
-	return map[string]any{"ok": true, "message": "direct → B4 включён: только выход direct-b4, TCP 80/443 и UDP 443. Обычный direct, VPN и порт DNS 53 не перехватываются"}
+	udpPolicy := "limited-9"
+	msg := "direct → B4 включён: только выход direct-b4, TCP 80/443 и UDP 443. Обычный direct, VPN и порт DNS 53 не перехватываются"
+	if unlimitedUDP {
+		udpPolicy = "unlimited"
+		msg += " (UDP 443 без лимита пакетов для активного UDP drop/reject)"
+	}
+	return map[string]any{"ok": true, "udpPolicy": udpPolicy, "message": msg}
 }
 
 func (s *serverState) saveB4Settings(cfg b4Settings) error {
 	if err := os.MkdirAll(s.cfg.DataDir, 0700); err != nil {
 		return err
 	}
+	path := filepath.Join(s.cfg.DataDir, "b4-api.json")
 	stored := cfg
 	if stored.Password != "" {
-		if enc, err := s.encryptSecret(stored.Password); err == nil {
+		reused := ""
+		if prevBody, readErr := os.ReadFile(path); readErr == nil {
+			var prev b4Settings
+			if json.Unmarshal(prevBody, &prev) == nil && strings.HasPrefix(prev.Password, secretBoxPrefix) {
+				if plain, decErr := s.decryptSecret(prev.Password); decErr == nil && plain == stored.Password {
+					reused = prev.Password
+				}
+			}
+		}
+		if reused != "" {
+			stored.Password = reused
+		} else if enc, err := s.encryptSecret(stored.Password); err == nil {
 			stored.Password = enc
 		}
 	}
@@ -210,27 +238,46 @@ func (s *serverState) saveB4Settings(cfg b4Settings) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(s.cfg.DataDir, "b4-api.json"), body, 0600)
+	return writeFileAtomic(path, body, 0600)
 }
 
 func (s *serverState) restoreB4Direct() {
 	s.b4DirectApply(true, true)
 }
 
-func (s *serverState) maintainB4Direct() {
+func (s *serverState) maintainB4Direct(ctx context.Context) {
 	// nft rules outside fw4 normally survive its reload. Restore our own table
 	// if a firewall reload removes it, and after B4 finishes starting at boot.
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
 	for {
-		cfg, err := s.loadB4Settings()
-		if runtime.GOOS != "windows" && err == nil && cfg.DirectEnabled && commandExists("nft") {
-			if status := runTimeout(3*time.Second, "nft", "list", "table", "inet", b4DirectTable); status["ok"] != true {
-				if unlock, err := s.beginMutation(); err == nil {
-					s.restoreB4Direct()
-					unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cfg, err := s.loadB4Settings()
+			if runtime.GOOS == "windows" || err != nil || !cfg.DirectEnabled {
+				continue
+			}
+			if commandExists("nft") {
+				if status := runTimeout(3*time.Second, "nft", "list", "table", "inet", b4DirectTable); status["ok"] != true {
+					if unlock, lockErr := s.beginMutation(); lockErr == nil {
+						res := s.b4DirectApply(true, true)
+						unlock()
+						if res["ok"] != true && res["skipped"] != true {
+							_ = s.sendNotification("degraded", "RuOpenRay — сбой direct → B4", fmt.Sprintf("Очередь direct → B4 не восстановилась: %s", stringValue(res["message"])))
+						}
+					}
 				}
 			}
+			b4 := s.cachedB4Status()
+			api := mapValue(b4["api"])
+			engineState := stringValue(mapValue(api["engine"])["state"])
+			if engineState == "failed" || (!boolMap(b4, "running") && boolMap(b4, "available")) {
+				detail := firstNonEmpty(stringValue(mapValue(api["engineFailure"])["error"]), "сервис B4 не работает")
+				_ = s.sendNotification("degraded", "RuOpenRay — движок B4 недоступен", fmt.Sprintf("direct → B4 включён, но B4 в состоянии %q: %s (трафик идёт через queue bypass).", firstNonEmpty(engineState, "stopped"), detail))
+			}
 		}
-		time.Sleep(15 * time.Second)
 	}
 }
 

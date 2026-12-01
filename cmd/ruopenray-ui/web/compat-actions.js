@@ -75,13 +75,37 @@ export function createCompatActions({ state, request, render, refresh, syncConfi
   async function b4Api(button) {
     const action = button.dataset.b4ApiAction;
     const id = button.dataset.b4SetId;
-    const result = await request('/api/compat/b4/api', { method: 'POST', body: JSON.stringify({
-      action, id, revision: button.dataset.b4Revision, enabled: button.dataset.b4Enabled === '1',
-      domain: action === 'check-domain' ? state.b4CheckDomain : state.b4Domains?.[id]
-    }) });
+    const domain = action === 'check-domain'
+      ? state.b4CheckDomain
+      : action === 'remove-domain'
+        ? button.dataset.b4Domain
+        : state.b4Domains?.[id];
+    const body = {
+      action,
+      id,
+      revision: button.dataset.b4Revision,
+      enabled: button.dataset.b4Enabled === '1',
+      domain
+    };
+    if (action === 'update' && button.dataset.b4Version) {
+      body.version = button.dataset.b4Version;
+    }
+    const result = await request('/api/compat/b4/api', { method: 'POST', body: JSON.stringify(body) });
     if (!result.ok) throw new Error(result.message || 'Не удалось обновить B4');
-    if (action === 'check-domain') state.b4DomainResult = result;
-    else {
+    if (action === 'check-domain') {
+      state.b4DomainResult = result;
+    } else if (action === 'check-updates') {
+      state.b4UpdateInfo = result;
+      state.b4UpdateResult = null;
+      state.message = result.updateAvailable
+        ? `Доступно обновление B4: ${result.latestVersion} (установлена ${result.currentVersion || '—'})`
+        : `Установлена актуальная версия B4 (${result.currentVersion || result.latestVersion || '—'})`;
+    } else if (action === 'update') {
+      state.b4UpdateResult = result;
+      state.b4UpdateInfo = null;
+      await refreshCompatibility({ silent: true });
+      state.message = result.message || 'Обновление B4 запущено';
+    } else {
       if (action === 'add-domain' && state.b4Domains) state.b4Domains[id] = '';
       await refreshCompatibility({ silent: true });
       state.message = result.message;

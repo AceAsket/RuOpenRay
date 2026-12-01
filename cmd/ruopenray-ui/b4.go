@@ -203,6 +203,7 @@ func b4APIStatusWithClient(c *b4Client) map[string]any {
 	if err = c.call(http.MethodGet, "/sets", nil, &sets); err == nil {
 		result["sets"] = b4PublicSets(sets)
 		result["startIssues"] = b4StartIssues(summary, sets)
+		result["udpUnlimitedNeeded"] = b4SetsRequireUnlimitedUDP(sets)
 	} else {
 		result["setsError"] = err.Error()
 	}
@@ -221,15 +222,48 @@ func b4APIStatusWithClient(c *b4Client) map[string]any {
 		result["lastPacketAt"] = frame["last_packet_at"]
 		result["engineFailure"] = mapValue(frame["engine_failure"])
 	}
+	var watchdog map[string]any
+	if err = c.call(http.MethodGet, "/watchdog/status", nil, &watchdog); err == nil {
+		result["watchdog"] = map[string]any{
+			"enabled":      boolMap(watchdog, "enabled"),
+			"domainsCount": len(anySlice(watchdog["domains"])),
+			"setsCount":    len(anySlice(watchdog["sets"])),
+		}
+	}
 	result["summary"] = "B4 API подключён"
 	return result
+}
+
+func b4SetsRequireUnlimitedUDP(sets []map[string]any) bool {
+	for _, set := range sets {
+		if !boolPayload(set, "enabled", true) {
+			continue
+		}
+		mode := strings.ToLower(strings.TrimSpace(stringValue(mapValue(set["udp"])["mode"])))
+		if mode == "drop" || mode == "reject" {
+			return true
+		}
+	}
+	return false
 }
 
 func b4PublicSets(sets []map[string]any) []map[string]any {
 	out := []map[string]any{}
 	for _, set := range sets {
 		targets := mapValue(set["targets"])
-		out = append(out, map[string]any{"id": set["id"], "name": set["name"], "revision": set["revision"], "enabled": boolPayload(set, "enabled", true), "domains": b4StringSliceFromAny(targets["sni_domains"], 0), "ips": b4StringSliceFromAny(targets["ip"], 0), "geosite": b4StringSliceFromAny(targets["geosite_categories"], 0), "routingEnabled": boolMap(mapValue(set["routing"]), "enabled"), "dnsEnabled": boolMap(mapValue(set["dns"]), "enabled")})
+		out = append(out, map[string]any{
+			"id":             set["id"],
+			"name":           set["name"],
+			"group":          stringValue(set["group"]),
+			"revision":       set["revision"],
+			"enabled":        boolPayload(set, "enabled", true),
+			"udpMode":        strings.ToLower(strings.TrimSpace(stringValue(mapValue(set["udp"])["mode"]))),
+			"domains":        b4StringSliceFromAny(targets["sni_domains"], 0),
+			"ips":            b4StringSliceFromAny(targets["ip"], 0),
+			"geosite":        b4StringSliceFromAny(targets["geosite_categories"], 0),
+			"routingEnabled": boolMap(mapValue(set["routing"]), "enabled"),
+			"dnsEnabled":     boolMap(mapValue(set["dns"]), "enabled"),
+		})
 	}
 	return out
 }

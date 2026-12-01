@@ -343,3 +343,167 @@ func TestB4EnabledQueueProtectsActiveConfigButAllowsProfileStorage(t *testing.T)
 		t.Fatal("Queue-off config change refused", err)
 	}
 }
+
+func TestB4ExtendedAPIActionsAndWatchdog(t *testing.T) {
+	resetHits := 0
+	restartHits := 0
+	updateVersion := ""
+	set := map[string]any{
+		"id":       "dpi1",
+		"name":     "DPI One",
+		"group":    "streaming",
+		"revision": "rev1",
+		"enabled":  false,
+		"udp":      map[string]any{"mode": "drop"},
+		"targets":  map[string]any{"sni_domains": []any{"alpha.example", "beta.example"}},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/version":
+			w.Write([]byte(`{"version":"1.94.1"}`))
+		case "/api/auth/check":
+			w.Write([]byte(`{"auth_required":false}`))
+		case "/api/config":
+			w.Write([]byte(`{"version":52,"system":{"tables":{"skip_setup":true}}}`))
+		case "/api/sets":
+			json.NewEncoder(w).Encode([]map[string]any{set})
+		case "/api/sets/dpi1":
+			if r.Method == http.MethodGet {
+				json.NewEncoder(w).Encode(set)
+				return
+			}
+			var next map[string]any
+			json.NewDecoder(r.Body).Decode(&next)
+			set = next
+			set["revision"] = "rev2"
+			json.NewEncoder(w).Encode(set)
+		case "/api/metrics/summary":
+			w.Write([]byte(`{"connections":10,"blocked_total":1}`))
+		case "/api/metrics":
+			w.Write([]byte(`{"engine":{"state":"running","mode":"nfqueue","firewall":"external","threads":2}}`))
+		case "/api/watchdog/status":
+			w.Write([]byte(`{"enabled":true,"domains":["alpha.example","beta.example"],"sets":["dpi1"]}`))
+		case "/api/metrics/reset":
+			resetHits++
+			w.Write([]byte(`{"ok":true}`))
+		case "/api/system/restart":
+			restartHits++
+			w.Write([]byte(`{"success":true,"message":"restarting"}`))
+		case "/api/system/releases":
+			w.Write([]byte(`[
+				{"tag_name":"v1.96.0-rc1","prerelease":true,"draft":false,"published_at":"2026-12-01T00:00:00Z","html_url":"https://github.com/DanielLavrushin/b4/releases/tag/v1.96.0-rc1"},
+				{"tag_name":"v1.95.0","prerelease":false,"draft":false,"published_at":"2026-11-30T00:00:00Z","html_url":"https://github.com/DanielLavrushin/b4/releases/tag/v1.95.0"},
+				{"tag_name":"v1.94.1","prerelease":false,"draft":false,"published_at":"2026-11-29T00:00:00Z","html_url":"https://github.com/DanielLavrushin/b4/releases/tag/v1.94.1"}
+			]`))
+		case "/api/system/update":
+			var body map[string]string
+			json.NewDecoder(r.Body).Decode(&body)
+			updateVersion = body["version"]
+			w.Write([]byte(`{"success":true,"message":"Update scheduled","service_manager":"procd"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	s := &serverState{cfg: appConfig{DataDir: t.TempDir()}}
+	if err := s.saveB4Settings(b4Settings{URL: server.URL, Username: "admin", Password: "keep-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	// Deterministic ciphertext reuse when password is unchanged.
+	firstRaw, err := os.ReadFile(filepath.Join(s.cfg.DataDir, "b4-api.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveB4Settings(b4Settings{URL: server.URL, Username: "admin", Password: "keep-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	secondRaw, err := os.ReadFile(filepath.Join(s.cfg.DataDir, "b4-api.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(firstRaw, secondRaw) {
+		t.Fatalf("saveB4Settings rotated ciphertext unnecessarily:\n%s\nvs\n%s", firstRaw, secondRaw)
+	}
+
+	status := s.b4APIStatus()
+	watchdog := mapValue(status["watchdog"])
+	if !boolMap(watchdog, "enabled") || watchdog["domainsCount"] != 2 || watchdog["setsCount"] != 1 {
+		t.Fatalf("unexpected watchdog status: %+v", watchdog)
+	}
+	if boolMap(status, "udpUnlimitedNeeded") {
+		t.Fatal("disabled drop set should not require unlimited UDP")
+	}
+
+	// Remove domain with valid revision.
+	res := s.b4APIAction(map[string]any{"action": "remove-domain", "id": "dpi1", "revision": "rev1", "domain": "ALPHA.EXAMPLE"})
+	if !boolMap(res, "ok") {
+		t.Fatalf("remove-domain failed: %+v", res)
+	}
+	remDomains := anySlice(mapValue(set["targets"])["sni_domains"])
+	if len(remDomains) != 1 || stringValue(remDomains[0]) != "beta.example" {
+		t.Fatalf("unexpected remaining domains: %+v", remDomains)
+	}
+	// Stale revision must be refused.
+	if boolMap(s.b4APIAction(map[string]any{"action": "remove-domain", "id": "dpi1", "revision": "rev1", "domain": "beta.example"}), "ok") {
+		t.Fatal("stale remove-domain was not refused")
+	}
+
+	// Reset metrics & restart API.
+	if !boolMap(s.b4APIAction(map[string]any{"action": "reset-metrics"}), "ok") || resetHits != 1 {
+		t.Fatal("reset-metrics failed")
+	}
+	if !boolMap(s.b4APIAction(map[string]any{"action": "restart-api"}), "ok") || restartHits != 1 {
+		t.Fatal("restart-api failed")
+	}
+
+	// Check updates skips prerelease and detects v1.95.0 > 1.94.1.
+	upd := s.b4APIAction(map[string]any{"action": "check-updates"})
+	if !boolMap(upd, "ok") || upd["latestVersion"] != "v1.95.0" || !boolMap(upd, "updateAvailable") {
+		t.Fatalf("unexpected check-updates response: %+v", upd)
+	}
+
+	// Reject malformed version tag, accept valid tag.
+	if boolMap(s.b4APIAction(map[string]any{"action": "update", "version": "../evil"}), "ok") {
+		t.Fatal("invalid update version tag accepted")
+	}
+	applyUpd := s.b4APIAction(map[string]any{"action": "update", "version": "v1.95.0"})
+	if !boolMap(applyUpd, "ok") || updateVersion != "v1.95.0" || applyUpd["serviceManager"] != "procd" {
+		t.Fatalf("update action failed: %+v", applyUpd)
+	}
+}
+
+func TestB4DirectRulesUnlimitedUDPForDropReject(t *testing.T) {
+	if b4SetsRequireUnlimitedUDP([]map[string]any{{"enabled": true, "udp": map[string]any{"mode": "fake"}}}) {
+		t.Fatal("fake mode should not require unlimited UDP")
+	}
+	if b4SetsRequireUnlimitedUDP([]map[string]any{{"enabled": false, "udp": map[string]any{"mode": "reject"}}}) {
+		t.Fatal("disabled set should not require unlimited UDP")
+	}
+	if !b4SetsRequireUnlimitedUDP([]map[string]any{{"enabled": true, "udp": map[string]any{"mode": "drop"}}}) {
+		t.Fatal("enabled drop set must require unlimited UDP")
+	}
+	if !b4SetsRequireUnlimitedUDP([]map[string]any{{"enabled": true, "udp": map[string]any{"mode": "reject"}}}) {
+		t.Fatal("enabled reject set must require unlimited UDP")
+	}
+
+	config := b4APISummarizeConfig(map[string]any{})
+	limited, err := b4DirectRulesWithOptions(config, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(limited, "udp dport 443 ct original packets <= 9") || !strings.Contains(limited, "udp sport 443 ct reply packets <= 9") {
+		t.Fatalf("limited rules missing 9-packet UDP cap:\n%s", limited)
+	}
+	unlimited, err := b4DirectRulesWithOptions(config, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(unlimited, "packets <= 9") {
+		t.Fatalf("unlimited UDP rules should omit 9-packet cap:\n%s", unlimited)
+	}
+	if !strings.Contains(unlimited, "udp dport 443 counter queue num 537-540 bypass") || !strings.Contains(unlimited, "ct original packets <= 20") {
+		t.Fatalf("unlimited UDP rules missing expected UDP or TCP rules:\n%s", unlimited)
+	}
+}
