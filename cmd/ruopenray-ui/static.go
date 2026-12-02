@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -20,6 +21,13 @@ var (
 	stylesBundleGzip  []byte
 	cssImportPattern  = regexp.MustCompile(`(?m)^@import\s+url\(['"]\.\/(styles\/[A-Za-z0-9._-]+\.css)['"]\);\s*$`)
 	staticETagCache   sync.Map
+
+	staticGzipPool = sync.Pool{
+		New: func() any {
+			gz, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+			return gz
+		},
+	}
 )
 
 func bundledStylesCSS() ([]byte, []byte) {
@@ -79,6 +87,20 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if ctype := mime.TypeByExtension(filepath.Ext(path)); ctype != "" {
+		w.Header().Set("content-type", ctype)
+	}
+	w.Header().Set("cache-control", "no-cache")
+	w.Header().Set("x-ruopenray-version", appVersion)
+	cacheKey := path + "@" + appVersion
+	if cachedTag, ok := staticETagCache.Load(cacheKey); ok {
+		etag := cachedTag.(string)
+		w.Header().Set("ETag", etag)
+		if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
 	var body []byte
 	var precompressed []byte
 	var err error
@@ -92,11 +114,6 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if ctype := mime.TypeByExtension(filepath.Ext(path)); ctype != "" {
-		w.Header().Set("content-type", ctype)
-	}
-	w.Header().Set("cache-control", "no-cache")
-	w.Header().Set("x-ruopenray-version", appVersion)
 	if path == "index.html" {
 		safeVersion := strings.NewReplacer(" ", "-", "\"", "", "'", "", "<", "", ">", "", "&", "").Replace(appVersion)
 		versionQuery := "?v=" + safeVersion
@@ -106,7 +123,7 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 		text = strings.Replace(text, `</head>`, `  <meta name="ruopenray-version" content="`+safeVersion+`" />`+"\n  </head>", 1)
 		body = []byte(text)
 	}
-	etag := staticETag(path+"@"+appVersion, body)
+	etag := staticETag(cacheKey, body)
 	w.Header().Set("ETag", etag)
 	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
 		w.WriteHeader(http.StatusNotModified)
@@ -119,10 +136,12 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(precompressed)
 			return
 		}
-		gz, gzErr := gzip.NewWriterLevel(w, gzip.BestSpeed)
-		if gzErr == nil {
+		if gz, ok := staticGzipPool.Get().(*gzip.Writer); ok && gz != nil {
+			gz.Reset(w)
 			_, _ = gz.Write(body)
 			_ = gz.Close()
+			gz.Reset(io.Discard)
+			staticGzipPool.Put(gz)
 			return
 		}
 	}

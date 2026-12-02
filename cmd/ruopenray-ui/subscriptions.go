@@ -801,8 +801,14 @@ func (s *serverState) fallbackSubscriptionWithProbe(w http.ResponseWriter, r *ht
 	if err := s.writeSubscriptionStore(store); err != nil {
 		restoreErr := s.restoreSubscriptionConfig(backup)
 		profileErr := restoreProfile()
-		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error(), "backup": backup, "results": results,
-			"restoreError": fmt.Sprint(restoreErr), "profileRollbackError": fmt.Sprint(profileErr)})
+		reply := map[string]any{"ok": false, "error": err.Error(), "backup": backup, "results": results}
+		if restoreErr != nil {
+			reply["restoreError"] = restoreErr.Error()
+		}
+		if profileErr != nil {
+			reply["profileRollbackError"] = profileErr.Error()
+		}
+		writeJSON(w, 500, reply)
 		return
 	}
 	restart := map[string]any{"ok": true, "stdout": "Xray не перезапущен"}

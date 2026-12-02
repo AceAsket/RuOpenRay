@@ -11,6 +11,7 @@ import (
 
 	rproxy "github.com/AceAsket/RuOpenRay/internal/proxy"
 	rsubscription "github.com/AceAsket/RuOpenRay/internal/subscription"
+	rsystem "github.com/AceAsket/RuOpenRay/internal/system"
 )
 
 type failoverSettings struct {
@@ -184,8 +185,11 @@ func (s *serverState) checkLowDiskAlert(thresholdPct int) {
 	if thresholdPct <= 0 {
 		return
 	}
-	sys := s.systemMetrics()
-	disk := mapValue(sys["disk"])
+	nt := s.loadNotifySettings()
+	if !nt.Enabled || !nt.Events.LowDisk {
+		return
+	}
+	disk := rsystem.SystemDiskInfo()
 	total, okT := asFloatMetric(disk["total"])
 	free, okF := asFloatMetric(disk["free"])
 	if !okT || !okF || total <= 0 {
@@ -341,8 +345,14 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	if err := s.writeSubscriptionStore(store); err != nil {
 		restoreErr := s.restoreSubscriptionConfig(backup)
 		profileErr := restoreProfile()
-		return map[string]any{"ok": false, "error": err.Error(), "backup": backup,
-			"restoreError": fmt.Sprint(restoreErr), "profileRollbackError": fmt.Sprint(profileErr)}
+		reply := map[string]any{"ok": false, "error": err.Error(), "backup": backup}
+		if restoreErr != nil {
+			reply["restoreError"] = restoreErr.Error()
+		}
+		if profileErr != nil {
+			reply["profileRollbackError"] = profileErr.Error()
+		}
+		return reply
 	}
 	if restartService && s.cfg.ServiceName != "" {
 		restart := s.restartSubscriptionWithRollback(backup)
@@ -388,6 +398,7 @@ func (s *serverState) startFailoverWatchdog(ctx context.Context) {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		var lastRun time.Time
+		var lastDiskCheck time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -395,7 +406,10 @@ func (s *serverState) startFailoverWatchdog(ctx context.Context) {
 			case now := <-ticker.C:
 				cfg := s.loadFailoverSettings()
 				if !cfg.Enabled {
-					s.checkLowDiskAlert(cfg.NotifyLowDiskPct)
+					if lastDiskCheck.IsZero() || now.Sub(lastDiskCheck) >= 5*time.Minute {
+						lastDiskCheck = now
+						s.checkLowDiskAlert(cfg.NotifyLowDiskPct)
+					}
 					continue
 				}
 				if !lastRun.IsZero() && now.Sub(lastRun) < time.Duration(cfg.IntervalSec)*time.Second {

@@ -46,3 +46,26 @@ func TestTCPFastOpenStatusShape(t *testing.T) {
 		}
 	}
 }
+
+func TestNthSpaceField(t *testing.T) {
+	tcpLine := []byte("   0: 0100007F:1B58 00000000:0000 01 00000000:00000000")
+	if got := string(nthSpaceField(tcpLine, 3)); got != "01" {
+		t.Fatalf("nthSpaceField tcp state = %q, want 01", got)
+	}
+	ctLine := []byte("ipv4     2 udp      17 179 src=192.168.50.10 dst=1.1.1.1")
+	if got := string(nthSpaceField(ctLine, 2)); got != "udp" {
+		t.Fatalf("nthSpaceField conntrack proto = %q, want udp", got)
+	}
+	if got := nthSpaceField(ctLine, 99); got != nil {
+		t.Fatalf("nthSpaceField out of bounds = %q, want nil", string(got))
+	}
+}
+
+func TestSamplerMetricsCachesWithinWindow(t *testing.T) {
+	s := NewSampler()
+	first := s.Metrics()
+	second := s.Metrics()
+	if first["uptime"] != second["uptime"] {
+		t.Fatalf("expected cached Metrics snapshot within 2s window: %v vs %v", first["uptime"], second["uptime"])
+	}
+}

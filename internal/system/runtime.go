@@ -24,15 +24,24 @@ var (
 )
 
 type Sampler struct {
-	mu            sync.Mutex
-	prevCPUTotal  uint64
-	prevCPUIdle   uint64
-	prevCPUAt     time.Time
-	cpuPercent    any
-	prevTrafficIf string
-	prevTrafficRx uint64
-	prevTrafficTx uint64
-	prevTrafficAt time.Time
+	mu             sync.Mutex
+	metricsMu      sync.Mutex
+	prevCPUTotal   uint64
+	prevCPUIdle    uint64
+	prevCPUAt      time.Time
+	cpuPercent     any
+	prevTrafficIf  string
+	prevTrafficRx  uint64
+	prevTrafficTx  uint64
+	prevTrafficAt  time.Time
+	defaultIface   string
+	defaultIfaceAt time.Time
+	conntrackCache map[string]any
+	conntrackAt    time.Time
+	diskCache      map[string]any
+	diskAt         time.Time
+	metricsCache   map[string]any
+	metricsAt      time.Time
 }
 
 func NewSampler() *Sampler {
@@ -201,6 +210,22 @@ func DefaultRouteInterface() string {
 	return ""
 }
 
+func (s *Sampler) cachedDefaultRouteInterface(now time.Time) string {
+	s.mu.Lock()
+	if !s.defaultIfaceAt.IsZero() && now.Sub(s.defaultIfaceAt) < 15*time.Second {
+		iface := s.defaultIface
+		s.mu.Unlock()
+		return iface
+	}
+	s.mu.Unlock()
+	iface := DefaultRouteInterface()
+	s.mu.Lock()
+	s.defaultIface = iface
+	s.defaultIfaceAt = now
+	s.mu.Unlock()
+	return iface
+}
+
 func (s *Sampler) TrafficStats() map[string]any {
 	items := ReadNetDevStats()
 	if len(items) == 0 {
@@ -210,7 +235,8 @@ func (s *Sampler) TrafficStats() map[string]any {
 	for _, item := range items {
 		byName[item.Name] = item
 	}
-	selectedName := DefaultRouteInterface()
+	now := time.Now()
+	selectedName := s.cachedDefaultRouteInterface(now)
 	selected, ok := byName[selectedName]
 	if !ok {
 		for _, item := range items {
@@ -226,7 +252,6 @@ func (s *Sampler) TrafficStats() map[string]any {
 		selected = items[0]
 		selectedName = selected.Name
 	}
-	now := time.Now()
 	var rxRate, txRate float64
 	s.mu.Lock()
 	if s.prevTrafficIf == selectedName && !s.prevTrafficAt.IsZero() && selected.RxBytes >= s.prevTrafficRx && selected.TxBytes >= s.prevTrafficTx {
@@ -259,18 +284,47 @@ func (s *Sampler) TrafficStats() map[string]any {
 	}
 }
 
+func (s *Sampler) cachedConntrack(now time.Time) map[string]any {
+	if s.conntrackCache != nil && now.Sub(s.conntrackAt) < 15*time.Second {
+		return s.conntrackCache
+	}
+	stats := ConntrackStats()
+	s.conntrackCache = stats
+	s.conntrackAt = now
+	return stats
+}
+
+func (s *Sampler) cachedDisk(now time.Time) map[string]any {
+	if s.diskCache != nil && now.Sub(s.diskAt) < 15*time.Second {
+		return s.diskCache
+	}
+	info := SystemDiskInfo()
+	s.diskCache = info
+	s.diskAt = now
+	return info
+}
+
 func (s *Sampler) Metrics() map[string]any {
+	s.metricsMu.Lock()
+	defer s.metricsMu.Unlock()
+	now := time.Now()
+	if s.metricsCache != nil && now.Sub(s.metricsAt) < 2*time.Second {
+		return s.metricsCache
+	}
 	cpu := LoadAverage()
 	cpu["percent"] = s.CPUPercent()
-	return map[string]any{
+	result := map[string]any{
 		"cpu":       cpu,
 		"memory":    MemoryStats(),
 		"tcp":       TCPStats(),
-		"conntrack": ConntrackStats(),
-		"disk":      SystemDiskInfo(),
+		"conntrack": s.cachedConntrack(now),
+		"disk":      s.cachedDisk(now),
 		"traffic":   s.TrafficStats(),
 		"uptime":    RouterUptimeSeconds(),
 	}
+	s.metricsCache = result
+	s.metricsAt = now
+	return result
 }
 
 func SystemDiskInfo() map[string]any {

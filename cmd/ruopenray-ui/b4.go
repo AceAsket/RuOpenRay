@@ -596,13 +596,8 @@ func b4ProcessLines(output string) []string {
 }
 
 func b4PortsStatus() map[string]any {
-	out := ""
-	if commandExists("netstat") {
-		out = fmt.Sprint(runTimeout(3*time.Second, "sh", "-c", "netstat -lntup 2>/dev/null | grep ':7000 '")["stdout"])
-	} else if commandExists("ss") {
-		out = fmt.Sprint(runTimeout(3*time.Second, "sh", "-c", "ss -lntup 2>/dev/null | grep ':7000 '")["stdout"])
-	}
-	text := strings.TrimSpace(out)
+	occupied, owners := listenPortOwners(b4UIPort, false)
+	text := strings.Join(owners, "\n")
 	lower := strings.ToLower(text)
 	b4Owner := strings.Contains(lower, "/b4") || strings.Contains(lower, " b4 ") || strings.Contains(lower, "b4-web")
 	owner := "other"
@@ -610,8 +605,8 @@ func b4PortsStatus() map[string]any {
 		owner = "b4"
 	}
 	return map[string]any{
-		"ui":       text != "" && b4Owner,
-		"occupied": text != "",
+		"ui":       occupied && b4Owner,
+		"occupied": occupied,
 		"owner":    owner,
 		"uiPort":   b4UIPort,
 		"text":     text,

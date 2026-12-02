@@ -2,12 +2,38 @@ package system
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 )
+
+var numericProcDirPattern = regexp.MustCompile(`^\d+$`)
+
+func nthSpaceField(line []byte, target int) []byte {
+	idx := 0
+	i := 0
+	n := len(line)
+	for i < n {
+		for i < n && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n && line[i] != ' ' && line[i] != '\t' {
+			i++
+		}
+		if idx == target {
+			return line[start:i]
+		}
+		idx++
+	}
+	return nil
+}
 
 func ParseUintField(value string) uint64 {
 	n, _ := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
@@ -83,17 +109,24 @@ func MemoryStats() map[string]any {
 
 func TCPStats() map[string]any {
 	read := func(file string) (total int, established int) {
-		body, err := os.ReadFile(file)
+		f, err := os.Open(file)
 		if err != nil {
 			return 0, 0
 		}
-		for index, line := range strings.Split(string(body), "\n") {
-			fields := strings.Fields(line)
-			if index == 0 || len(fields) < 4 {
+		defer f.Close()
+		scanner := bufio.NewScanner(f)
+		first := true
+		for scanner.Scan() {
+			if first {
+				first = false
+				continue
+			}
+			state := nthSpaceField(scanner.Bytes(), 3)
+			if len(state) == 0 {
 				continue
 			}
 			total++
-			if fields[3] == "01" {
+			if bytes.Equal(state, []byte("01")) {
 				established++
 			}
 		}
@@ -120,15 +153,14 @@ func ConntrackStats() map[string]any {
 	udp := 0
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 3 {
+		proto := nthSpaceField(scanner.Bytes(), 2)
+		if len(proto) == 0 {
 			continue
 		}
 		total++
-		switch fields[2] {
-		case "tcp":
+		if bytes.Equal(proto, []byte("tcp")) {
 			tcp++
-		case "udp":
+		} else if bytes.Equal(proto, []byte("udp")) {
 			udp++
 		}
 	}
@@ -177,10 +209,9 @@ func NumericProcDirs() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := []string{}
-	pattern := regexp.MustCompile(`^\d+$`)
+	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() && pattern.MatchString(entry.Name()) {
+		if entry.IsDir() && numericProcDirPattern.MatchString(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}

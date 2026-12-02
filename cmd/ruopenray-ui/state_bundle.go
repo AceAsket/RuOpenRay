@@ -189,19 +189,32 @@ func (s *serverState) previewPortableBundle(payload map[string]any) map[string]a
 		subPoolsAfter = len(bundle.Subscriptions.Pools)
 	}
 
+	configDetail := "не включено в пакет (без изменений)"
+	if bundle.Config != nil {
+		configDetail = fmt.Sprintf("outbounds: %d -> %d, правил: %d -> %d", lenArray(currentCfg["outbounds"]), lenArray(bundle.Config["outbounds"]), lenArray(getNested(currentCfg, "routing", "rules")), lenArray(getNested(bundle.Config, "routing", "rules")))
+	}
+	profilesDetail := "не включено в пакет (без изменений)"
+	if len(bundle.Profiles) > 0 {
+		profilesDetail = fmt.Sprintf("профилей: %d -> %d", len(currentProfiles), len(bundle.Profiles))
+	}
+	subsDetail := "не включено в пакет (без изменений)"
+	if bundle.Subscriptions != nil && len(bundle.Subscriptions.Pools) > 0 {
+		subsDetail = fmt.Sprintf("пулов: %d -> %d", len(currentSubs.Pools), subPoolsAfter)
+	}
+
 	components := []map[string]any{
 		{
 			"key":     "config",
 			"label":   "Активная конфигурация Xray",
 			"present": bundle.Config != nil,
 			"valid":   configValid,
-			"detail":  fmt.Sprintf("outbounds: %d -> %d, правил: %d -> %d", lenArray(currentCfg["outbounds"]), lenArray(bundle.Config["outbounds"]), lenArray(getNested(currentCfg, "routing", "rules")), lenArray(getNested(bundle.Config, "routing", "rules"))),
+			"detail":  configDetail,
 		},
 		{
 			"key":     "profiles",
 			"label":   "Профили конфигураций",
 			"present": len(bundle.Profiles) > 0,
-			"detail":  fmt.Sprintf("профилей: %d -> %d", len(currentProfiles), len(bundle.Profiles)),
+			"detail":  profilesDetail,
 		},
 		{
 			"key":     "routingMeta",
@@ -213,7 +226,7 @@ func (s *serverState) previewPortableBundle(payload map[string]any) map[string]a
 			"key":     "subscriptions",
 			"label":   "Пулы подписок",
 			"present": bundle.Subscriptions != nil && len(bundle.Subscriptions.Pools) > 0,
-			"detail":  fmt.Sprintf("пулов: %d -> %d", len(currentSubs.Pools), subPoolsAfter),
+			"detail":  subsDetail,
 		},
 		{
 			"key":     "adguard",
