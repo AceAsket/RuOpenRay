@@ -381,17 +381,10 @@ func routingSocketOwned(pid, server string) bool {
 			inodes["socket:["+fields[9]+"]"] = true
 		}
 	}
-	fds, err := os.ReadDir(filepath.Join("/proc", pid, "fd"))
-	if err != nil {
+	if len(inodes) == 0 {
 		return false
 	}
-	for _, fd := range fds {
-		target, err := os.Readlink(filepath.Join("/proc", pid, "fd", fd.Name()))
-		if err == nil && inodes[target] {
-			return true
-		}
-	}
-	return false
+	return pidOwnsAnySocket(pid, inodes)
 }
 
 func (s *serverState) activateConfigWithRoutingProgress(backup string, progress configApplyReporter) map[string]any {

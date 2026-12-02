@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	rsystem "github.com/AceAsket/RuOpenRay/internal/system"
 )
 
 const minGeoUpdateFreeBytes uint64 = 8 << 20
@@ -149,8 +151,7 @@ func recommendedCheckConcurrencyFor(memTotalBytes uint64, numCPU int) int {
 }
 
 func (s *serverState) resourceProfile() map[string]any {
-	sys := s.systemMetrics()
-	mem := mapValue(sys["memory"])
+	mem := rsystem.MemoryStats()
 	totalF, _ := asFloatMetric(mem["total"])
 	availF, _ := asFloatMetric(mem["available"])
 	totalBytes := uint64(totalF)
@@ -170,8 +171,7 @@ func (s *serverState) checkGeoStorageHeadroom(minFree uint64) error {
 	if minFree == 0 {
 		minFree = minGeoUpdateFreeBytes
 	}
-	sys := s.systemMetrics()
-	disk := mapValue(sys["disk"])
+	disk := rsystem.SystemDiskInfo()
 	totalF, okT := asFloatMetric(disk["total"])
 	freeF, okF := asFloatMetric(disk["free"])
 	if !okT || !okF || totalF <= 0 {

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -126,12 +127,37 @@ func xrayDeletedLogFDPaths(name string) []string {
 	paths := []string{}
 	for _, pid := range strings.Fields(string(output)) {
 		fdDir := filepath.Join("/proc", pid, "fd")
-		entries, err := os.ReadDir(fdDir)
+		foundInLow := false
+		// Xray opens access/error log descriptors immediately on startup (low FDs).
+		// Probe low FDs directly so a process with 40k+ sockets never triggers a full ReadDir.
+		for fd := 3; fd <= procLowFDScanLimit; fd++ {
+			fdPath := filepath.Join(fdDir, strconv.Itoa(fd))
+			target, err := os.Readlink(fdPath)
+			if err != nil {
+				continue
+			}
+			if strings.Contains(target, name) && strings.Contains(target, "(deleted)") {
+				paths = append(paths, fdPath)
+				foundInLow = true
+			}
+		}
+		if foundInLow {
+			continue
+		}
+		dir, err := os.Open(fdDir)
 		if err != nil {
 			continue
 		}
-		for _, entry := range entries {
-			fdPath := filepath.Join(fdDir, entry.Name())
+		names, _ := dir.Readdirnames(procFDDirReadCap)
+		_ = dir.Close()
+		if len(names) >= procFDDirReadCap {
+			continue
+		}
+		for _, entryName := range names {
+			if n, err := strconv.Atoi(entryName); err == nil && n >= 3 && n <= procLowFDScanLimit {
+				continue
+			}
+			fdPath := filepath.Join(fdDir, entryName)
 			target, err := os.Readlink(fdPath)
 			if err != nil {
 				continue

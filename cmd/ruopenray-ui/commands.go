@@ -36,6 +36,7 @@ func runTimeout(timeout time.Duration, name string, args ...string) map[string]a
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	prepareTimeoutCommand(cmd)
 	out, err := cmd.CombinedOutput()
 	stdout := cleanCommandStdout(string(out))
 	result := map[string]any{"ok": err == nil, "code": commandExitCode(err), "stdout": stdout, "stderr": "", "message": ""}

@@ -1004,8 +1004,14 @@ func dnsInboundPortOwner(_ string, port int) string {
 	if runtime.GOOS == "windows" || port <= 0 || port > 65535 {
 		return ""
 	}
-	result := runTimeout(2*time.Second, "sh", "-c", fmt.Sprintf("(netstat -lntup 2>/dev/null || ss -lntup 2>/dev/null) | grep -E ':%d([[:space:]]|$)'", port))
-	return dnsPortOwnerFromText(strings.TrimSpace(fmt.Sprint(result["stdout"])))
+	occupied, owners := listenPortOwners(port, true)
+	if !occupied {
+		return ""
+	}
+	if len(owners) == 0 {
+		return "unknown"
+	}
+	return dnsPortOwnerFromText(strings.Join(owners, "\n"))
 }
 
 func dnsPortOwnerFromText(text string) string {
