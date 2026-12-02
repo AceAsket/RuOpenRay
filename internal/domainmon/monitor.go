@@ -262,6 +262,119 @@ func ParseDnsmasqLines(content string, devices map[string]string) []Event {
 	return events
 }
 
+func stringField(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	value, ok := m[key].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+func parseAdGuardQueryTime(raw string, fallback time.Time) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if ts, err := time.Parse(layout, raw); err == nil {
+			return ts.Local()
+		}
+	}
+	return fallback
+}
+
+func adGuardQueryOutbound(reason string) string {
+	if strings.HasPrefix(reason, "Filtered") {
+		return "adguard-block"
+	}
+	if reason == "NotFilteredWhiteList" {
+		return "adguard-allow"
+	}
+	if strings.HasPrefix(reason, "Rewrite") {
+		return "adguard-rewrite"
+	}
+	return "adguard"
+}
+
+func adGuardQueryRuleText(entry map[string]any) string {
+	if rules, ok := entry["rules"].([]any); ok {
+		for _, item := range rules {
+			if ruleMap, ok := item.(map[string]any); ok {
+				if text := stringField(ruleMap, "text"); text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return stringField(entry, "rule")
+}
+
+// ParseAdGuardQueryLog parses AdGuard Home /control/querylog JSON payloads
+// (compatible with both v0.107.x and v1.0.0 responses) into domain monitor events.
+func ParseAdGuardQueryLog(raw map[string]any, devices map[string]string, limit int) []Event {
+	if raw == nil {
+		return nil
+	}
+	rows, ok := raw["data"].([]any)
+	if !ok || len(rows) == 0 {
+		return nil
+	}
+	events := make([]Event, 0, len(rows))
+	now := time.Now()
+	for _, item := range rows {
+		if limit > 0 && len(events) >= limit {
+			break
+		}
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		question, _ := entry["question"].(map[string]any)
+		host := normalizeHost(stringField(question, "name"))
+		if host == "" || net.ParseIP(host) != nil || strings.HasSuffix(host, ".arpa") {
+			continue
+		}
+		client := stringField(entry, "client")
+		clientInfo, _ := entry["client_info"].(map[string]any)
+		clientName := stringField(clientInfo, "name")
+		sourceIP := client
+		sourceDevice := ""
+		if client == "" || client == "127.0.0.1" || client == "::1" {
+			sourceIP = ""
+			sourceDevice = "router"
+		} else {
+			sourceDevice = firstNonEmpty(devices[client], clientName)
+		}
+		ts := parseAdGuardQueryTime(stringField(entry, "time"), now)
+		reason := stringField(entry, "reason")
+		outbound := adGuardQueryOutbound(reason)
+		qtype := firstNonEmpty(stringField(question, "type"), "DNS")
+		rawParts := []string{"AdGuard", qtype, host}
+		if reason != "" {
+			rawParts = append(rawParts, "("+reason+")")
+		}
+		if ruleText := adGuardQueryRuleText(entry); ruleText != "" {
+			rawParts = append(rawParts, "rule="+ruleText)
+		}
+		rawParts = append(rawParts, "from", firstNonEmpty(client, "router"))
+		events = append(events, Event{
+			Time:         formatTime(ts, ""),
+			Timestamp:    ts.UnixNano(),
+			Protocol:     "DNS",
+			SourceIP:     sourceIP,
+			SourceDevice: sourceDevice,
+			Host:         host,
+			Outbound:     outbound,
+			Source:       "adguard",
+			Raw:          strings.Join(rawParts, " "),
+		})
+	}
+	return events
+}
+
 func AggregateDomainEvents(events []Event) []Aggregate {
 	byHost := map[string]*Aggregate{}
 	for i := len(events) - 1; i >= 0; i-- {

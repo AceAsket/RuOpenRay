@@ -52,6 +52,13 @@ export function createDiagnosticsDomainView(deps) {
   } = deps;
 
 function proxyName(tag) {
+  const adguardLabels = {
+    'adguard-block': 'AdGuard: блок',
+    'adguard-allow': 'AdGuard: исключение',
+    'adguard-rewrite': 'AdGuard: подмена',
+    adguard: 'AdGuard DNS',
+  };
+  if (Object.hasOwn(adguardLabels, tag)) return adguardLabels[tag];
   const outbound = proxyOutbounds().find((item) => item?.tag === tag);
   return proxyDisplayName(outboundHost(outbound) || tag, state.serverMeta?.[tag]);
 }
@@ -65,8 +72,11 @@ function domainMonitorStatusItems() {
   const destOverride = Array.isArray(sniffing.destOverride) ? sniffing.destOverride : [];
   const snifferOk = Boolean(sniffing.enabled && (destOverride.includes('tls') || destOverride.includes('http') || destOverride.includes('quic')));
   const accessPath = state.loggingAccessPath || state.config?.log?.access || '';
-  const accessConfigured = Boolean(state.loggingAccessLog || state.config?.log?.access);
+  const rawAccessCfg = String(state.config?.log?.access || '').trim().toLowerCase();
+  const accessConfigured = Boolean(state.loggingAccessLog || (rawAccessCfg && rawAccessCfg !== 'none'));
   const sourceSeesAccess = Boolean((accessPath && sourcePath.includes(accessPath)) || sourcePath.includes('access'));
+  const adguardMonitor = monitor?.adguard || {};
+  const adguardActive = Boolean(adguardMonitor.available && Number(adguardMonitor.count || 0) > 0);
   const dnsLog = Boolean(state.loggingDnsLog || state.config?.log?.dnsLog);
   const lanDns = state.lanDnsStatus || {};
   const lanDnsXray = Boolean(lanDns.mode === 'xray' && lanDns.readiness?.ready);
@@ -80,13 +90,13 @@ function domainMonitorStatusItems() {
       tone: monitor.running ? 'ok' : 'bad',
       title: 'Монитор',
       value: monitor.running ? 'запущен' : 'остановлен',
-      detail: monitor.running ? 'RuOpenRay читает access/DNS-логи Xray и logread роутера.' : 'Нажмите «Запустить», чтобы начать читать события.'
+      detail: monitor.running ? 'RuOpenRay читает access/DNS-логи Xray, logread роутера и журнал AdGuard Home.' : 'Нажмите «Запустить», чтобы начать читать события.'
     },
     {
-      tone: accessConfigured && sourceSeesAccess ? 'ok' : accessConfigured ? 'warn' : 'bad',
+      tone: (accessConfigured && sourceSeesAccess) || adguardActive ? 'ok' : accessConfigured ? 'warn' : 'bad',
       title: 'Источник',
       value: monitorSourceLabel(),
-      detail: sourcePath ? sourcePath : 'Пока нет доступного access-log. Включите access-логирование Xray.'
+      detail: sourcePath ? sourcePath : 'Пока нет доступного access-log. Включите access-логирование Xray или подключите AdGuard Home.'
     },
     {
       tone: lanDnsXray ? 'ok' : 'warn',
@@ -119,6 +129,18 @@ function domainMonitorStatusItems() {
       detail: hasDomains ? `${quality.domainShare || 0}% live-событий сейчас с доменными именами, ${quality.ips || 0} событий только с IP.` : hasEvents ? 'Трафик есть, но клиент/приложение ходит по IP или DNS обходит Xray.' : 'Откройте сайт на LAN/Wi-Fi устройстве и обновите монитор.'
     }
   ];
+  if (adguardMonitor.configured) {
+    cards.push({
+      tone: adguardMonitor.available ? 'ok' : 'warn',
+      title: 'AdGuard DNS',
+      value: adguardMonitor.available
+        ? `${Number(adguardMonitor.count || 0)} запросов${adguardMonitor.blocked ? ` · ${Number(adguardMonitor.blocked)} блок.` : ''}`
+        : 'не отвечает',
+      detail: adguardMonitor.available
+        ? 'События из журнала запросов AdGuard Home объединены с монитором RuOpenRay.'
+        : (adguardMonitor.error || 'Не удалось прочитать /control/querylog AdGuard Home.')
+    });
+  }
   const tips = [];
   if (!monitor.running) tips.push('Запустите монитор кнопкой сверху.');
   if (!accessConfigured || !sourceSeesAccess) tips.push('Включите access-log Xray и убедитесь, что путь логов совпадает с активным config.');
@@ -460,6 +482,12 @@ function domainMonitorFlowText(item = {}) {
   const source = String(item.source || sample.source || '').toLowerCase();
   const protocols = domainMonitorProtocols(item).join('/');
   const outbound = item.outbound || sample.outbound || (Array.isArray(item.outbounds) ? item.outbounds.find(Boolean) : '');
+  if (source.includes('adguard')) {
+    if (outbound === 'adguard-block') return 'AdGuard DNS: заблокировано';
+    if (outbound === 'adguard-allow') return 'AdGuard DNS: исключение';
+    if (outbound === 'adguard-rewrite') return 'AdGuard DNS: подмена';
+    return 'AdGuard DNS: разрешено';
+  }
   if (source.includes('dnsmasq')) return 'DNS: устройство -> dnsmasq';
   if (source.includes('xray-dns')) return 'DNS: Xray -> dns-out';
   if (outbound) return `${protocols || 'TCP'} -> ${proxyName(outbound)}`;
@@ -564,7 +592,7 @@ function diagnosticsDomainMonitorView() {
   return `
     <section class="panel">
       <div class="panel-title">
-        <div><h2>Мониторинг доменов</h2><span>SNI/домены из логов Xray и dnsmasq: живой поток, группировка по устройствам и быстрое добавление в маршрутизацию.</span></div>
+        <div><h2>Мониторинг доменов</h2><span>SNI/домены из логов Xray, dnsmasq и AdGuard Home: живой поток, группировка по устройствам и быстрое добавление в маршрутизацию.</span></div>
         <div class="split-actions">
           ${running
             ? `<button class="btn danger ${state.busyAction === 'stopDomainMonitor' ? 'is-busy' : ''}" data-action="stopDomainMonitor" ${state.busyAction === 'stopDomainMonitor' ? 'disabled' : ''}>${state.busyAction === 'stopDomainMonitor' ? 'Останавливаю...' : 'Остановить'}</button>`

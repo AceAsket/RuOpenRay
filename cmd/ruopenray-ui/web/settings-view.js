@@ -82,6 +82,11 @@ function settingsPanel() {
           <span><strong>Логи доступа</strong><em>Соединения, источник, назначение, входящий поток и исходящее направление.</em></span>
           <b>${accessSize}</b>
         </label>
+        <label class="settings-check ${state.loggingAccessInRam ? 'active' : ''}">
+          <input id="loggingAccessInRam" type="checkbox" ${state.loggingAccessInRam ? 'checked' : ''} ${state.loggingAccessLog ? '' : 'disabled'} />
+          <span><strong>Хранить access.log в RAM (/tmp)</strong><em>Пишет журнал доступа в оперативную память без износа flash-накопителя. Авторотация и очистка сохраняются.</em></span>
+          <b>${state.loggingAccessInRam ? 'RAM' : 'Flash'}</b>
+        </label>
         <label class="settings-check ${state.loggingErrorLog ? 'active' : ''}">
           <input id="loggingErrorLog" type="checkbox" ${state.loggingErrorLog ? 'checked' : ''} />
           <span><strong>Логи ошибок</strong><em>Ошибки и предупреждения Xray для диагностики запуска и правил.</em></span>
@@ -105,7 +110,7 @@ function settingsPanel() {
           <div class="settings-maintenance">
             <div class="settings-field">
               <label>Файл access</label>
-              <input id="loggingAccessPath" value="${escapeHtml(state.loggingAccessPath)}" ${state.loggingAccessLog ? '' : 'disabled'} />
+              <input id="loggingAccessPath" value="${escapeHtml(state.loggingAccessPath)}" ${state.loggingAccessLog && !state.loggingAccessInRam ? '' : 'disabled'} />
             </div>
             <div class="settings-field">
               <label>Файл error</label>

@@ -23,6 +23,9 @@ func adGuardDirectDoH(upstreams, fallbacks []string) bool {
 	general := false
 	for index, value := range append(append([]string{}, upstreams...), fallbacks...) {
 		value = cleanYAMLScalar(value)
+		if isLocalLanDnsmasqRoute(value) {
+			continue
+		}
 		if strings.HasPrefix(value, "[/") {
 			end := strings.LastIndex(value, "]")
 			if end < 0 {

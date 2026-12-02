@@ -223,3 +223,77 @@ func TestMaintainLogFilesTrimsExistingRotatedCopy(t *testing.T) {
 		}
 	}
 }
+
+func TestLoggingSettingsTreatsNoneAsDisabled(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	state := &serverState{cfg: appConfig{
+		DataDir:      dataDir,
+		ActiveConfig: filepath.Join(dataDir, "config.json"),
+	}}
+	if err := state.writeActiveConfigRaw(map[string]any{
+		"log": map[string]any{
+			"loglevel": "warning",
+			"access":   "none",
+			"error":    "NONE",
+		},
+	}); err != nil {
+		t.Fatalf("write active config: %v", err)
+	}
+	if err := state.prepareActiveLogFiles(); err != nil {
+		t.Fatalf("prepareActiveLogFiles: %v", err)
+	}
+	read, err := state.readActiveConfig()
+	if err != nil {
+		t.Fatalf("read active config: %v", err)
+	}
+	logConfig, _ := read["log"].(map[string]any)
+	if got := logConfig["access"]; got != "none" {
+		t.Fatalf("prepareActiveLogFiles overwrote access=none with %v", got)
+	}
+	settings := state.loggingSettings()
+	if settings["accessLog"] != false || settings["errorLog"] != false {
+		t.Fatalf("none log paths should be reported disabled: %#v", settings)
+	}
+}
+
+func TestLoggingSettingsManagedRamAccessLog(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	state := &serverState{cfg: appConfig{
+		DataDir:      dataDir,
+		ActiveConfig: filepath.Join(dataDir, "config.json"),
+	}}
+	ramPath := state.ramAccessLogPath()
+	if err := state.writeActiveConfigRaw(map[string]any{
+		"log": map[string]any{
+			"loglevel": "warning",
+			"access":   ramPath,
+		},
+	}); err != nil {
+		t.Fatalf("write active config: %v", err)
+	}
+	if err := state.prepareActiveLogFiles(); err != nil {
+		t.Fatalf("prepareActiveLogFiles: %v", err)
+	}
+	read, err := state.readActiveConfig()
+	if err != nil {
+		t.Fatalf("read active config: %v", err)
+	}
+	logConfig, _ := read["log"].(map[string]any)
+	if got := logConfig["access"]; got != ramPath {
+		t.Fatalf("managed RAM access log was overwritten: got %v want %s", got, ramPath)
+	}
+	settings := state.loggingSettings()
+	if settings["accessLog"] != true || settings["accessLogInRam"] != true || settings["accessPath"] != ramPath {
+		t.Fatalf("unexpected RAM logging settings: %#v", settings)
+	}
+	foundInConfigured := false
+	for _, p := range state.configuredLogPaths() {
+		if p == ramPath {
+			foundInConfigured = true
+			break
+		}
+	}
+	if !foundInConfigured {
+		t.Fatalf("managed RAM log path missing from configuredLogPaths: %#v", state.configuredLogPaths())
+	}
+}

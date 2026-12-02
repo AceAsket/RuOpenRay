@@ -137,3 +137,51 @@ func TestAggregateDevicesIncludesKnownLeases(t *testing.T) {
 		t.Fatalf("known lease should be visible with zero hits: %#v", devices[1])
 	}
 }
+
+func TestParseAdGuardQueryLogV100(t *testing.T) {
+	raw := map[string]any{
+		"data": []any{
+			map[string]any{
+				"time":        "2026-12-02T14:00:05.123Z",
+				"client":      "192.168.50.10",
+				"client_info": map[string]any{"name": "FallbackName"},
+				"question":    map[string]any{"name": "telemetry.ads.example", "type": "A"},
+				"reason":      "FilteredBlackList",
+				"rules":       []any{map[string]any{"text": "||telemetry.ads.example^"}},
+			},
+			map[string]any{
+				"time":     "2026-12-02T14:00:04Z",
+				"client":   "192.168.50.11",
+				"question": map[string]any{"name": "10.50.168.192.in-addr.arpa", "type": "PTR"},
+				"reason":   "NotFilteredNotFound",
+			},
+			map[string]any{
+				"time":        "2026-12-02T14:00:03Z",
+				"client":      "192.168.50.11",
+				"client_info": map[string]any{"name": "LivingRoomTV"},
+				"question":    map[string]any{"name": "allowed.example", "type": "HTTPS"},
+				"reason":      "NotFilteredWhiteList",
+			},
+			map[string]any{
+				"time":     "2026-12-02T14:00:02Z",
+				"client":   "127.0.0.1",
+				"question": map[string]any{"name": "github.com", "type": "A"},
+				"reason":   "NotFilteredNotFound",
+			},
+		},
+	}
+	devices := map[string]string{"192.168.50.10": "WorkLaptop"}
+	events := ParseAdGuardQueryLog(raw, devices, 10)
+	if len(events) != 3 {
+		t.Fatalf("expected 3 non-PTR events, got %d: %#v", len(events), events)
+	}
+	if events[0].Host != "telemetry.ads.example" || events[0].Outbound != "adguard-block" || events[0].SourceDevice != "WorkLaptop" || events[0].Source != "adguard" {
+		t.Fatalf("unexpected blocked event: %#v", events[0])
+	}
+	if events[1].Host != "allowed.example" || events[1].Outbound != "adguard-allow" || events[1].SourceDevice != "LivingRoomTV" {
+		t.Fatalf("unexpected allowed event: %#v", events[1])
+	}
+	if events[2].Host != "github.com" || events[2].Outbound != "adguard" || events[2].SourceIP != "" || events[2].SourceDevice != "router" {
+		t.Fatalf("unexpected router event: %#v", events[2])
+	}
+}

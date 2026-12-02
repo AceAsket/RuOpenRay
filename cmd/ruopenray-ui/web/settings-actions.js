@@ -191,6 +191,7 @@ export function createSettingsActions({
         body: JSON.stringify({
           level: state.loggingLevel,
           accessLog: state.loggingAccessLog,
+          accessLogInRam: Boolean(state.loggingAccessInRam),
           accessPath: state.loggingAccessPath,
           errorLog: state.loggingErrorLog,
           errorPath: state.loggingErrorPath,
