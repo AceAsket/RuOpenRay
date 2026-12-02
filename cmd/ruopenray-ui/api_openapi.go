@@ -224,7 +224,7 @@ func apiEndpoints() []apiEndpoint {
 		{"post", "/import/subscription", "Servers", "Import subscription", "", "GenericObject", "Object"},
 
 		{"get", "/settings/logging", "System", "Get logging settings", "Returns Xray log levels, access/error/DNS flags, RAM access.log flag (accessLogInRam) and rotation policy.", "", "Object"},
-		{"post", "/settings/logging", "System", "Save logging settings", "Updates Xray logging settings including optional managed RAM access.log (/tmp/ruopenray-access.log) and rotation limits.", "GenericObject", "Object"},
+		{"post", "/settings/logging", "System", "Save logging settings", "Updates Xray logging settings including optional managed RAM access.log (/var/run/ruopenray-access.log) and rotation limits.", "GenericObject", "Object"},
 		{"post", "/settings/logging/clear", "System", "Clear log files", "", "", "Object"},
 		{"get", "/settings/service", "System", "Get service settings", "", "", "Object"},
 		{"post", "/settings/service", "System", "Save service settings", "", "GenericObject", "Object"},

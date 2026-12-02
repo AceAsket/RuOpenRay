@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -106,32 +107,43 @@ func mergeInodeSet(dst, src map[string]bool) map[string]bool {
 }
 
 func pidOwnsAnySocket(pid string, targets map[string]bool) bool {
+	return visitProcessSockets(pid, targets, nil)
+}
+
+func visitProcessSockets(pid string, targets, found map[string]bool) bool {
 	fdBase := filepath.Join("/proc", pid, "fd")
+	matched := false
+	visit := func(name string) bool {
+		target, err := os.Readlink(filepath.Join(fdBase, name))
+		if err != nil || !targets[target] {
+			return false
+		}
+		matched = true
+		if found != nil {
+			found[target] = true
+		}
+		return found == nil || len(found) == len(targets)
+	}
 	for fd := 3; fd <= procLowFDScanLimit; fd++ {
-		target, err := os.Readlink(filepath.Join(fdBase, strconv.Itoa(fd)))
-		if err == nil && targets[target] {
+		if visit(strconv.Itoa(fd)) {
 			return true
 		}
 	}
 	dir, err := os.Open(fdBase)
 	if err != nil {
-		return false
+		return matched
 	}
 	defer dir.Close()
 	names, _ := dir.Readdirnames(procFDDirReadCap)
-	if len(names) >= procFDDirReadCap {
-		return false
-	}
 	for _, name := range names {
 		if n, err := strconv.Atoi(name); err == nil && n >= 3 && n <= procLowFDScanLimit {
 			continue
 		}
-		target, err := os.Readlink(filepath.Join(fdBase, name))
-		if err == nil && targets[target] {
+		if visit(name) {
 			return true
 		}
 	}
-	return false
+	return matched
 }
 
 func findSocketOwnersInProc(targets map[string]bool) []string {
@@ -143,18 +155,25 @@ func findSocketOwnersInProc(targets map[string]bool) []string {
 		return nil
 	}
 	owners := []string{}
+	found := map[string]bool{}
 	for _, pid := range pids {
 		// Kernel threads have empty cmdline and never own user sockets.
 		if cmdline, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline")); err != nil || len(cmdline) == 0 {
 			continue
 		}
-		if pidOwnsAnySocket(pid, targets) {
+		if visitProcessSockets(pid, targets, found) {
 			comm := rsystem.ProcComm(pid)
 			if comm == "" {
 				comm = "unknown"
 			}
 			owners = append(owners, pid+"/"+comm)
+			if len(found) == len(targets) {
+				break
+			}
 		}
+	}
+	if len(found) < len(targets) {
+		owners = append(owners, "unknown")
 	}
 	return owners
 }
@@ -165,12 +184,19 @@ func listenPortOwners(port int, includeUDP bool) (bool, []string) {
 	}
 	inodes := mergeInodeSet(nil, readProcNetListenInodes("/proc/net/tcp", port, false))
 	inodes = mergeInodeSet(inodes, readProcNetListenInodes("/proc/net/tcp6", port, false))
-	if includeUDP && len(inodes) == 0 {
-		if procNetUDPCountSafe("/proc/net/sockstat", "UDP") {
-			inodes = mergeInodeSet(inodes, readProcNetListenInodes("/proc/net/udp", port, true))
-		}
-		if procNetUDPCountSafe("/proc/net/sockstat6", "UDP6") {
-			inodes = mergeInodeSet(inodes, readProcNetListenInodes("/proc/net/udp6", port, true))
+	if includeUDP {
+		for _, family := range []struct{ suffix, key, network, host string }{{"", "UDP", "udp4", "0.0.0.0"}, {"6", "UDP6", "udp6", "::"}} {
+			if procNetUDPCountSafe("/proc/net/sockstat"+family.suffix, family.key) {
+				inodes = mergeInodeSet(inodes, readProcNetListenInodes("/proc/net/udp"+family.suffix, port, true))
+				continue
+			}
+			// A full UDP table can stall OpenWrt for seconds. A bind probe
+			// distinguishes an available port from an unidentified owner.
+			conn, err := net.ListenPacket(family.network, net.JoinHostPort(family.host, strconv.Itoa(port)))
+			if err != nil {
+				return true, []string{"unknown"}
+			}
+			conn.Close()
 		}
 	}
 	if len(inodes) == 0 {

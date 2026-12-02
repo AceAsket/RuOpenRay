@@ -615,6 +615,7 @@ function lanDnsSection() {
   const applyDisabled = state.lanDnsSaving || status.available === false || !plan || !xrayReady;
   const current = status.available === false
     ? 'UCI недоступен'
+    : status.mode === 'adguard-redirect' ? `${status.routerLan}:${status.adguardHome?.port || 53} · AdGuard Home`
     : servers.length
       ? servers.join(', ')
       : (status.noresolv ? 'серверы не заданы' : 'системный resolv.conf');

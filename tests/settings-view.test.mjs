@@ -94,10 +94,10 @@ test('Xray journal exposes managed RAM access.log toggle and disables manual pat
     settingsView: 'logging',
     loggingAccessLog: true,
     loggingAccessInRam: true,
-    loggingAccessPath: '/tmp/ruopenray-access.log',
+    loggingAccessPath: '/var/run/ruopenray-access.log',
   });
   assert.match(html, /id="loggingAccessInRam" type="checkbox" checked/);
   assert.match(html, /Хранить access\.log в RAM \(\/tmp\)/);
   assert.match(html, /<b>RAM<\/b>/);
-  assert.match(html, /id="loggingAccessPath" value="\/tmp\/ruopenray-access\.log" disabled/);
+  assert.match(html, /id="loggingAccessPath" value="\/var\/run\/ruopenray-access\.log" disabled/);
 });

@@ -381,7 +381,7 @@ func findAdGuardDNSSection(lines []string) (start, end, dnsIndent, childIndent i
 // both 127.0.0.1 (first, preserving RuOpenRay's loopback checks) and the
 // router's LAN IPv4 address (never 0.0.0.0), resolves local LAN names and PTR
 // records via dnsmasq on 127.0.0.1:53, and mirrors filter_aaaa when enabled.
-func adGuardYAMLSetClientRedirect(body, lanIP, localDomain string, enable, filterAAAA bool) (string, error) {
+func adGuardYAMLSetClientRedirect(body, lanIP, localDomain string, filterAAAA bool) (string, error) {
 	ip := net.ParseIP(strings.TrimSpace(lanIP))
 	if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsUnspecified() {
 		return "", errors.New("Некорректный LAN IPv4 адрес роутера")
@@ -399,13 +399,11 @@ func adGuardYAMLSetClientRedirect(body, lanIP, localDomain string, enable, filte
 			if h == "" || seen[h] {
 				continue
 			}
-			if !enable && h == lanIP {
-				continue
-			}
+
 			next = append(next, h)
 			seen[h] = true
 		}
-		if enable && !seen[lanIP] && !seen["0.0.0.0"] {
+		if !seen[lanIP] && !seen["0.0.0.0"] {
 			next = append(next, lanIP)
 		}
 		return next
@@ -414,7 +412,6 @@ func adGuardYAMLSetClientRedirect(body, lanIP, localDomain string, enable, filte
 		return "", err
 	}
 
-	ptrEmptyAfterDisable := false
 	out, err = adGuardYAMLSetDNSList(out, "local_ptr_upstreams", func(existing []string) []string {
 		next := []string{}
 		seen := map[string]bool{}
@@ -423,34 +420,23 @@ func adGuardYAMLSetClientRedirect(body, lanIP, localDomain string, enable, filte
 			if trimmed == "" || seen[trimmed] {
 				continue
 			}
-			if !enable && (trimmed == adGuardLocalPTRUpstream || trimmed == "127.0.0.1") {
-				continue
-			}
+
 			next = append(next, trimmed)
 			seen[trimmed] = true
 		}
-		if enable && !seen[adGuardLocalPTRUpstream] && !seen["127.0.0.1"] {
+		if !seen[adGuardLocalPTRUpstream] && !seen["127.0.0.1"] {
 			next = append(next, adGuardLocalPTRUpstream)
 		}
-		if !enable && len(next) == 0 {
-			ptrEmptyAfterDisable = true
-		}
+
 		return next
 	})
 	if err != nil {
 		return "", err
 	}
 
-	if enable {
-		out, err = adGuardYAMLSetDNSBool(out, "use_private_ptr_resolvers", true)
-		if err != nil {
-			return "", err
-		}
-	} else if ptrEmptyAfterDisable {
-		out, err = adGuardYAMLSetDNSBool(out, "use_private_ptr_resolvers", false)
-		if err != nil {
-			return "", err
-		}
+	out, err = adGuardYAMLSetDNSBool(out, "use_private_ptr_resolvers", true)
+	if err != nil {
+		return "", err
 	}
 
 	out, err = adGuardYAMLSetDNSList(out, "upstream_dns", func(existing []string) []string {
@@ -462,14 +448,12 @@ func adGuardYAMLSetClientRedirect(body, lanIP, localDomain string, enable, filte
 				continue
 			}
 			if trimmed == lanRoute || trimmed == lanRouteShort {
-				if !enable {
-					continue
-				}
+
 				hasLanRoute = true
 			}
 			next = append(next, trimmed)
 		}
-		if enable && !hasLanRoute {
+		if !hasLanRoute {
 			next = append(next, lanRoute)
 		}
 		return next
@@ -478,7 +462,7 @@ func adGuardYAMLSetClientRedirect(body, lanIP, localDomain string, enable, filte
 		return "", err
 	}
 
-	if enable && filterAAAA {
+	if filterAAAA {
 		out, err = adGuardYAMLSetDNSBool(out, "aaaa_disabled", true)
 		if err != nil {
 			return "", err
@@ -559,7 +543,11 @@ func (s *serverState) adGuardClientRedirectStatus() map[string]any {
 		status["reason"] = "AdGuard Home должен работать на отдельном порту (не :53) для безопасного DNAT."
 		return status
 	}
-	ruleActive := adGuardClientRedirectRuleActive()
+	ruleActive, err := liveAdGuardRedirect()
+	if err != nil {
+		status["reason"] = err.Error()
+		return status
+	}
 	boundLan := adGuardYAMLIsBoundToLAN(string(body), lanIP)
 	ptrConfigured := adGuardYAMLHasPTRConfig(string(body))
 	status["available"] = true
@@ -567,7 +555,8 @@ func (s *serverState) adGuardClientRedirectStatus() map[string]any {
 	status["adguardBoundLan"] = boundLan
 	status["ptrConfigured"] = ptrConfigured
 	status["enabled"] = ruleActive && boundLan
-	status["partial"] = ruleActive != boundLan
+	_, stateErr := os.Stat(s.redirectOwnershipPath())
+	status["partial"] = ruleActive != adGuardClientRedirectRuleActive() || ruleActive && !boundLan || !ruleActive && stateErr == nil
 	return status
 }
 
@@ -581,7 +570,7 @@ func waitAdGuardStopped(timeout time.Duration) {
 	}
 }
 
-func waitAdGuardPortReady(host string, port int, timeout time.Duration) bool {
+func waitDNSPortReady(host string, port int, timeout time.Duration) bool {
 	target := net.JoinHostPort(host, fmt.Sprint(port))
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -622,64 +611,35 @@ func reloadFirewallPreservingRuOpenRay() error {
 	return nil
 }
 
-func applyAdGuardClientFirewallRule(enabled bool, lanIP string, port int) error {
-	prefix := "firewall." + adGuardClientFirewallSection
-	if enabled {
-		cmds := [][]string{
-			{"set", prefix + "=redirect"},
-			{"set", prefix + ".name=" + adGuardClientFirewallComment},
-			{"set", prefix + ".src=lan"},
-			{"set", prefix + ".src_dip=" + lanIP},
-			{"set", prefix + ".src_dport=53"},
-			{"set", prefix + ".dest_port=" + fmt.Sprint(port)},
-			{"set", prefix + ".proto=tcp udp"},
-			{"set", prefix + ".target=DNAT"},
-			{"set", prefix + ".family=ipv4"},
-			{"set", prefix + ".enabled=1"},
-			{"commit", "firewall"},
-		}
-		for _, args := range cmds {
-			if res := runTimeout(5*time.Second, "uci", args...); res["ok"] != true {
-				_ = runTimeout(5*time.Second, "uci", "-q", "revert", "firewall")
-				return fmt.Errorf("Не удалось настроить правило firewall в UCI: %s", strings.TrimSpace(fmt.Sprint(res["stderr"])))
-			}
-		}
-	} else {
-		_ = runTimeout(5*time.Second, "uci", "-q", "delete", prefix)
-		if res := runTimeout(5*time.Second, "uci", "commit", "firewall"); res["ok"] != true {
-			return fmt.Errorf("Не удалось сохранить удаление правила firewall: %s", strings.TrimSpace(fmt.Sprint(res["stderr"])))
-		}
-	}
-	return reloadFirewallPreservingRuOpenRay()
-}
-
 func applyAdGuardYAMLAndRestart(configPath, service string, originalBody, nextBody []byte, mode os.FileMode, lanIP string, port int, checkLanBind bool) error {
-	restore := func() {
-		_ = runTimeout(15*time.Second, service, "stop")
+	restore := func() error {
+		if runTimeout(15*time.Second, service, "stop")["ok"] != true && adGuardHomeProcessText() != "" {
+			return errors.New("Откат: не удалось остановить AdGuard Home")
+		}
 		waitAdGuardStopped(4 * time.Second)
-		_ = writeFileAtomic(configPath, originalBody, mode)
-		_ = runTimeout(15*time.Second, service, "start")
-		_ = waitAdGuardPortReady("127.0.0.1", port, 6*time.Second)
+		if err := writeFileAtomic(configPath, originalBody, mode); err != nil {
+			return fmt.Errorf("Откат YAML: %w", err)
+		}
+		if runTimeout(15*time.Second, service, "start")["ok"] != true || !waitDNSPortReady("127.0.0.1", port, 6*time.Second) {
+			return errors.New("Откат: AdGuard Home не восстановил DNS")
+		}
+		return nil
 	}
 	if res := runTimeout(15*time.Second, service, "stop"); res["ok"] != true {
 		return errors.New("Не удалось остановить AdGuard Home перед обновлением конфигурации")
 	}
 	waitAdGuardStopped(4 * time.Second)
 	if err := writeFileAtomic(configPath, nextBody, mode); err != nil {
-		restore()
-		return fmt.Errorf("Не удалось записать AdGuardHome.yaml: %w", err)
+		return errors.Join(fmt.Errorf("Не удалось записать AdGuardHome.yaml: %w", err), restore())
 	}
 	if res := runTimeout(15*time.Second, service, "start"); res["ok"] != true {
-		restore()
-		return errors.New("AdGuard Home не запустился с новой конфигурацией; выполнен откат")
+		return errors.Join(errors.New("AdGuard Home не запустился с новой конфигурацией"), restore())
 	}
-	if !waitAdGuardPortReady("127.0.0.1", port, 8*time.Second) {
-		restore()
-		return fmt.Errorf("AdGuard Home не открыл локальный порт 127.0.0.1:%d после запуска; выполнен откат", port)
+	if !waitDNSPortReady("127.0.0.1", port, 8*time.Second) {
+		return errors.Join(fmt.Errorf("AdGuard Home не открыл локальный порт 127.0.0.1:%d", port), restore())
 	}
-	if checkLanBind && !waitAdGuardPortReady(lanIP, port, 8*time.Second) {
-		restore()
-		return fmt.Errorf("AdGuard Home не открыл LAN-порт %s:%d; выполнен откат", lanIP, port)
+	if checkLanBind && !waitDNSPortReady(lanIP, port, 8*time.Second) {
+		return errors.Join(fmt.Errorf("AdGuard Home не открыл LAN-порт %s:%d", lanIP, port), restore())
 	}
 	return nil
 }
@@ -714,7 +674,24 @@ func (s *serverState) setAdGuardClientRedirect(enabled bool) (map[string]any, er
 		mode = 0o600
 	}
 
-	nextYAML, err := adGuardYAMLSetClientRedirect(string(originalBody), lanIP, localDomain, enabled, dnsmasqFilterAAAA())
+	if err = checkFirewallDraft(); err != nil {
+		return nil, err
+	}
+	ownership, err := s.readRedirectOwnership(configPath)
+	if err != nil {
+		return nil, err
+	}
+	unmanagedYAML := string(originalBody)
+	if ownership != nil {
+		unmanagedYAML, err = ownership.restore(unmanagedYAML)
+		if err != nil {
+			return nil, err
+		}
+	}
+	nextYAML := unmanagedYAML
+	if enabled {
+		nextYAML, err = adGuardYAMLSetClientRedirect(nextYAML, lanIP, localDomain, dnsmasqFilterAAAA())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -732,20 +709,34 @@ func (s *serverState) setAdGuardClientRedirect(enabled bool) (map[string]any, er
 		}
 	}
 
+	changeYAML := func(from, to []byte, checkLAN bool) error {
+		if string(from) == string(to) {
+			if checkLAN && !waitDNSPortReady(lanIP, port, time.Second) {
+				return errors.New("AdGuard Home не слушает LAN-порт DNS")
+			}
+			return nil
+		}
+		return applyAdGuardYAMLAndRestart(configPath, service, from, to, mode, lanIP, port, checkLAN)
+	}
 	if enabled {
-		if err := applyAdGuardYAMLAndRestart(configPath, service, originalBody, []byte(nextYAML), mode, lanIP, port, true); err != nil {
+		record := captureRedirectOwnership(configPath, unmanagedYAML, nextYAML)
+		if err := s.saveRedirectOwnership(&record); err != nil {
 			return nil, err
 		}
-		if err := applyAdGuardClientFirewallRule(true, lanIP, port); err != nil {
-			_ = applyAdGuardClientFirewallRule(false, lanIP, port)
-			_ = applyAdGuardYAMLAndRestart(configPath, service, []byte(nextYAML), originalBody, mode, lanIP, port, false)
-			return nil, fmt.Errorf("Не удалось включить правило DNAT; выполнен откат: %w", err)
+		if err := changeYAML(originalBody, []byte(nextYAML), true); err != nil {
+			return nil, errors.Join(err, s.saveRedirectOwnership(ownership))
+		}
+		if _, err := applyAdGuardClientFirewallRule(true, lanIP, port); err != nil {
+			if rollback := changeYAML([]byte(nextYAML), originalBody, false); rollback != nil {
+				return nil, errors.Join(err, rollback)
+			}
+			return nil, errors.Join(err, s.saveRedirectOwnership(ownership))
 		}
 	} else {
-		if err := applyAdGuardClientFirewallRule(false, lanIP, port); err != nil {
+		if err := disableAdGuardRedirect(lanIP, port, func() error { return changeYAML(originalBody, []byte(nextYAML), false) }); err != nil {
 			return nil, err
 		}
-		if err := applyAdGuardYAMLAndRestart(configPath, service, originalBody, []byte(nextYAML), mode, lanIP, port, false); err != nil {
+		if err := s.saveRedirectOwnership(nil); err != nil {
 			return nil, err
 		}
 	}
@@ -756,4 +747,15 @@ func (s *serverState) setAdGuardClientRedirect(enabled bool) (map[string]any, er
 		"backup":         backupPath,
 		"clientRedirect": s.adGuardClientRedirectStatus(),
 	}, nil
+}
+
+func disableAdGuardRedirect(lanIP string, port int, restoreYAML func() error) error {
+	undo, err := applyAdGuardClientFirewallRule(false, lanIP, port)
+	if err != nil {
+		return err
+	}
+	if err = restoreYAML(); err != nil {
+		return errors.Join(err, undo())
+	}
+	return nil
 }

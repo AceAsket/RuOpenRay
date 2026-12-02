@@ -263,6 +263,9 @@ func TestLoggingSettingsManagedRamAccessLog(t *testing.T) {
 		ActiveConfig: filepath.Join(dataDir, "config.json"),
 	}}
 	ramPath := state.ramAccessLogPath()
+	if got := state.normalizeManagedLogPath(oldRamAccessLogPath, state.defaultAccessLogPath()); got != ramPath {
+		t.Fatalf("legacy RAM path migrated to %s", got)
+	}
 	if err := state.writeActiveConfigRaw(map[string]any{
 		"log": map[string]any{
 			"loglevel": "warning",

@@ -78,6 +78,12 @@ func (s *serverState) lanDNSUpstreamStatus(plan map[string]any) map[string]any {
 	}
 	adguardTarget := fmt.Sprintf("%s#%d", adguardHost, number(adguard["port"], 0))
 	result["adguardLanActive"] = noresolv && len(servers) == 1 && servers[0] == adguardTarget
+	result["dnsmasqMode"] = mode
+	if redirect, err := liveAdGuardRedirect(); err != nil {
+		result["mode"], result["ok"], result["error"] = "unknown", false, err.Error()
+	} else if redirect {
+		result["mode"], result["adguardLanActive"] = "adguard-redirect", true
+	}
 	if !targetFound && result["adguardLanActive"] == true && adguard["dnsPath"] == "doh-vpn" {
 		result["dnsPortConflict"] = false
 	}
@@ -633,12 +639,56 @@ func (s *serverState) applyLANDNSUpstream(payload map[string]any) map[string]any
 	if runtime.GOOS == "windows" || !commandExists("uci") {
 		return map[string]any{"ok": false, "available": false, "error": "UCI недоступен на этой системе"}
 	}
-	return applyLANDNSUpstreamWith(payload, s.lanDNSUpstreamStatus, s.lanDNSReadiness, s.xrayDNSUpstreamTarget, func(command []string) map[string]any {
+	dryRun := boolPayload(payload, "dryRun", false)
+	redirect, err := liveAdGuardRedirect()
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	removeRedirect := redirect || adGuardClientRedirectRuleActive()
+	if removeRedirect && !dryRun {
+		if restart, ok := payload["restart"].(bool); ok && !restart {
+			return map[string]any{"ok": false, "error": "Для переключения с DNAT на dnsmasq требуется применить настройки с перезапуском dnsmasq."}
+		}
+		if err := checkFirewallDraft(); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+	}
+	result := applyLANDNSUpstreamWith(payload, func(plan map[string]any) map[string]any {
+		status := s.lanDNSUpstreamStatus(plan)
+		if redirect && !dryRun && status["mode"] == "adguard-redirect" {
+			status["mode"] = status["dnsmasqMode"]
+		}
+		return status
+	}, s.lanDNSReadiness, s.xrayDNSUpstreamTarget, func(command []string) map[string]any {
 		if command[0] == "/etc/init.d/dnsmasq" {
 			return runTimeout(15*time.Second, command[0], command[1:]...)
 		}
 		return runTimeout(10*time.Second, command[0], command[1:]...)
 	})
+	if !removeRedirect || dryRun {
+		return result
+	}
+	if result["ok"] != true {
+		if redirect {
+			result["mode"] = "adguard-redirect"
+		}
+		return result
+	}
+	if !waitDNSPortReady(routerLANAddress(), 53, 6*time.Second) {
+		result["ok"], result["error"] = false, "dnsmasq не открыл DNS-порт LAN. Перенаправление в AdGuard сохранено."
+		if redirect {
+			result["mode"] = "adguard-redirect"
+		}
+		return result
+	}
+	_, err = s.setAdGuardClientRedirect(false)
+	status := s.lanDNSUpstreamStatus(mapValue(result["plan"]))
+	if err != nil {
+		status["ok"], status["error"] = false, err.Error()
+	} else if status["mode"] != result["mode"] {
+		status["ok"], status["error"] = false, "Активный маршрут DNS не соответствует выбранному режиму"
+	}
+	return status
 }
 
 func applyLANDNSUpstreamWith(payload map[string]any, statusFn func(map[string]any) map[string]any, readinessFn func() map[string]any, targetFn func() string, commandFn func([]string) map[string]any) map[string]any {
@@ -871,7 +921,7 @@ func suggestedXrayDNSPort() (int, string) {
 			return port, conflictOwner
 		}
 	}
-	return checked[len(checked)-1], conflictOwner
+	return 0, conflictOwner
 }
 
 func setXrayDNSInboundPort(cfg map[string]any, port int) bool {
@@ -901,8 +951,24 @@ func (s *serverState) guardXrayDNSPortBeforeStart() map[string]any {
 		return map[string]any{"ok": true, "skipped": true}
 	}
 	owner := dnsInboundPortOwner(host, port)
+	// Status polling stays bounded on routers with many UDP sockets. Before
+	// actually starting Xray, resolve an occupied port instead of moving a
+	// working Xray listener based on an inconclusive bind probe.
+	if owner == "unknown" {
+		targets := map[string]bool{}
+		for _, suffix := range []string{"", "6"} {
+			mergeInodeSet(targets, readProcNetListenInodes("/proc/net/tcp"+suffix, port, false))
+			mergeInodeSet(targets, readProcNetListenInodes("/proc/net/udp"+suffix, port, true))
+		}
+		if owners := findSocketOwnersInProc(targets); len(owners) > 0 {
+			owner = dnsPortOwnerFromText(strings.Join(owners, "\n"))
+		}
+	}
 	if owner == "" || strings.Contains(owner, "/xray") {
 		return map[string]any{"ok": true, "port": port, "owner": owner}
+	}
+	if owner == "unknown" {
+		return map[string]any{"ok": false, "port": port, "owner": owner, "stderr": "DNS-порт занят, но определить процесс не удалось. Настройки порта сохранены."}
 	}
 	nextPort, _ := suggestedXrayDNSPort()
 	if nextPort == port || nextPort <= 0 || nextPort > 65535 {
