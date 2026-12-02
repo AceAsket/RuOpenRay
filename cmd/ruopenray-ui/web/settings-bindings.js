@@ -75,7 +75,7 @@ export function bindSettingsControls({
   });
   document.querySelector('#loggingAccessInRam')?.addEventListener('change', (event) => {
     const inRam = Boolean(event.target.checked);
-    const ramPath = state.loggingSettings?.ramAccessPath || '/tmp/ruopenray-access.log';
+    const ramPath = state.loggingSettings?.ramAccessPath || '/var/run/ruopenray-access.log';
     const defaultPath = state.loggingSettings?.defaultAccessPath || '/etc/ruopenray-ui/logs/access.log';
     state.loggingSettingsEdits = (state.loggingSettingsEdits || 0) + 1;
     state.loggingAccessInRam = inRam;

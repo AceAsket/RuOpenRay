@@ -292,7 +292,6 @@ func (s *serverState) monitorLogContent() (string, string) {
 	var blocks []string
 	var sourcePaths []string
 	paths := []string{
-		s.ramAccessLogPath(),
 		s.defaultAccessLogPath(),
 		legacyAccessLogPath,
 		filepath.Join(s.cfg.DataDir, "access.log"),
@@ -308,19 +307,9 @@ func (s *serverState) monitorLogContent() (string, string) {
 			paths = append(paths, cleanLogPath(fmt.Sprint(settings["errorPath"]), ""))
 		}
 	}
-	if cfg, err := s.readActiveConfig(); err == nil {
-		if logConfig, ok := cfg["log"].(map[string]any); ok {
-			if raw := fmt.Sprint(logConfig["access"]); !isDisabledLogValue(raw) {
-				paths = append(paths, cleanLogPath(raw, ""))
-			}
-			if raw := fmt.Sprint(logConfig["error"]); !isDisabledLogValue(raw) {
-				paths = append(paths, cleanLogPath(raw, ""))
-			}
-		}
-	}
 	seenPaths := map[string]bool{}
 	for _, path := range paths {
-		if path == "" || seenPaths[path] {
+		if path == "" || seenPaths[path] || checkRAMLogPath(path) != nil {
 			continue
 		}
 		seenPaths[path] = true

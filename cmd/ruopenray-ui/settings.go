@@ -71,7 +71,8 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 const (
 	legacyAccessLogPath       = "/var/log/xray/access.log"
 	legacyErrorLogPath        = "/var/log/xray/error.log"
-	managedRamAccessLogPath   = "/tmp/ruopenray-access.log"
+	managedRamAccessLogPath   = "/var/run/ruopenray-access.log"
+	oldRamAccessLogPath       = "/tmp/ruopenray-access.log"
 	debugLogMaintenanceEvery  = time.Minute
 	infoLogMaintenanceEvery   = 5 * time.Minute
 	normalLogMaintenanceEvery = 15 * time.Minute
@@ -83,7 +84,7 @@ func (s *serverState) defaultAccessLogPath() string {
 
 func (s *serverState) ramAccessLogPath() string {
 	if runtime.GOOS == "windows" {
-		return filepath.Join(os.TempDir(), "ruopenray-access.log")
+		return filepath.Join(s.cfg.DataDir, "run", "ruopenray-access.log")
 	}
 	return managedRamAccessLogPath
 }
@@ -93,7 +94,7 @@ func (s *serverState) isManagedRamLogPath(path string) bool {
 	if trimmed == "" || trimmed == "<nil>" {
 		return false
 	}
-	return filepath.Clean(trimmed) == filepath.Clean(s.ramAccessLogPath())
+	return filepath.Clean(trimmed) == filepath.Clean(s.ramAccessLogPath()) || filepath.ToSlash(filepath.Clean(trimmed)) == oldRamAccessLogPath
 }
 
 func isDisabledLogValue(raw string) bool {
@@ -429,6 +430,9 @@ func ensureLogFileDir(path string) error {
 	if path == "" || path == "<nil>" {
 		return nil
 	}
+	if path == managedRamAccessLogPath {
+		return checkRAMLogPath(path)
+	}
 	return os.MkdirAll(filepath.Dir(path), 0o755)
 }
 
@@ -481,6 +485,9 @@ func intSetting(settings map[string]any, key string, fallback int) int {
 }
 
 func fileSize(path string) int64 {
+	if checkRAMLogPath(path) != nil {
+		return 0
+	}
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return 0
@@ -647,9 +654,7 @@ func (s *serverState) saveLoggingSettings(payload map[string]any) map[string]any
 func (s *serverState) configuredLogPaths() []string {
 	settings := s.loggingSettings()
 	paths := []string{
-		s.normalizeManagedLogPath(fmt.Sprint(settings["accessPath"]), s.defaultAccessLogPath()),
 		s.normalizeManagedLogPath(fmt.Sprint(settings["errorPath"]), s.defaultErrorLogPath()),
-		s.ramAccessLogPath(),
 		s.defaultAccessLogPath(),
 		s.defaultErrorLogPath(),
 		legacyAccessLogPath,
@@ -657,10 +662,13 @@ func (s *serverState) configuredLogPaths() []string {
 		filepath.Join(s.cfg.DataDir, "access.log"),
 		filepath.Join(s.cfg.DataDir, "error.log"),
 	}
+	if settings["accessLog"] == true {
+		paths = append(paths, s.normalizeManagedLogPath(fmt.Sprint(settings["accessPath"]), s.defaultAccessLogPath()))
+	}
 	seen := map[string]bool{}
 	unique := []string{}
 	for _, item := range paths {
-		if item == "" || seen[item] {
+		if item == "" || seen[item] || checkRAMLogPath(item) != nil {
 			continue
 		}
 		seen[item] = true

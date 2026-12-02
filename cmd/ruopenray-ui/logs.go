@@ -72,7 +72,10 @@ func (s *serverState) readLogsUncached(query url.Values) string {
 	}
 	if kind == "access" || kind == "all" {
 		settings := s.loggingSettings()
-		paths = append(paths, s.normalizeManagedLogPath(fmt.Sprint(settings["accessPath"]), s.defaultAccessLogPath()), s.ramAccessLogPath(), s.defaultAccessLogPath(), legacyAccessLogPath, filepath.Join(s.cfg.DataDir, "access.log"))
+		if settings["accessLog"] == true {
+			paths = append(paths, s.normalizeManagedLogPath(fmt.Sprint(settings["accessPath"]), s.defaultAccessLogPath()))
+		}
+		paths = append(paths, s.defaultAccessLogPath(), legacyAccessLogPath, filepath.Join(s.cfg.DataDir, "access.log"))
 		paths = append(paths, xrayDeletedLogFDPaths("access.log")...)
 	}
 	if kind == "error" || kind == "all" || kind == "system" {
@@ -82,7 +85,7 @@ func (s *serverState) readLogsUncached(query url.Values) string {
 	}
 	seen := map[string]bool{}
 	for _, path := range paths {
-		if seen[path] {
+		if seen[path] || checkRAMLogPath(path) != nil {
 			continue
 		}
 		seen[path] = true

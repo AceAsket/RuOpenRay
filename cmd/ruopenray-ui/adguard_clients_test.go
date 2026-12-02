@@ -36,7 +36,7 @@ func TestAdGuardYAMLSetClientRedirectEnableAndDisable(t *testing.T) {
 		"",
 	}, "\n")
 
-	enabledYAML, err := adGuardYAMLSetClientRedirect(initial, "192.168.50.1", "lan", true, true)
+	enabledYAML, err := adGuardYAMLSetClientRedirect(initial, "192.168.50.1", "lan", true)
 	if err != nil {
 		t.Fatalf("enable failed: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestAdGuardYAMLSetClientRedirectEnableAndDisable(t *testing.T) {
 	}
 
 	// Idempotent second enable must not duplicate entries.
-	enabledAgain, err := adGuardYAMLSetClientRedirect(enabledYAML, "192.168.50.1", "lan", true, true)
+	enabledAgain, err := adGuardYAMLSetClientRedirect(enabledYAML, "192.168.50.1", "lan", true)
 	if err != nil {
 		t.Fatalf("second enable failed: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestAdGuardYAMLSetClientRedirectEnableAndDisable(t *testing.T) {
 	}
 
 	// Disable restores loopback-only bind_hosts and cleans up managed PTR/lan entries.
-	disabledYAML, err := adGuardYAMLSetClientRedirect(enabledAgain, "192.168.50.1", "lan", false, false)
+	disabledYAML, err := captureRedirectOwnership("", initial, enabledYAML).restore(enabledAgain)
 	if err != nil {
 		t.Fatalf("disable failed: %v", err)
 	}
@@ -112,9 +112,30 @@ func TestAdGuardYAMLSetClientRedirectEnableAndDisable(t *testing.T) {
 func TestAdGuardYAMLSetClientRedirectRejectsUnsafeIPs(t *testing.T) {
 	base := "dns:\n  bind_hosts:\n    - 127.0.0.1\n  port: 10536\n"
 	for _, bad := range []string{"", "127.0.0.1", "0.0.0.0", "::1", "not-an-ip"} {
-		if _, err := adGuardYAMLSetClientRedirect(base, bad, "lan", true, false); err == nil {
+		if _, err := adGuardYAMLSetClientRedirect(base, bad, "lan", false); err == nil {
 			t.Fatalf("expected error for unsafe lanIP %q", bad)
 		}
+	}
+}
+
+func TestRedirectPreservesExistingDNSSettingsAndLaterEdits(t *testing.T) {
+	initial := "dns:\n  bind_hosts: [127.0.0.1, 192.168.50.1]\n  aaaa_disabled: false\n  use_private_ptr_resolvers: true\n  local_ptr_upstreams: ['127.0.0.1:53']\n  upstream_dns: ['https://1.1.1.1/dns-query']\n"
+	on, err := adGuardYAMLSetClientRedirect(initial, "192.168.50.1", "lan", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := captureRedirectOwnership("fixture", initial, on)
+	off, err := record.restore(on)
+	if err != nil || off != initial {
+		t.Fatalf("round trip: %v\n%s", err, off)
+	}
+	edited, err := adGuardYAMLSetDNSList(on, "upstream_dns", func(items []string) []string { return append(items, "https://9.9.9.9/dns-query") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err = record.restore(edited)
+	if err != nil || !strings.Contains(off, "9.9.9.9") || strings.Contains(off, "[/lan/]") {
+		t.Fatalf("concurrent edit: %v\n%s", err, off)
 	}
 }
 

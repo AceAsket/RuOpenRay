@@ -89,6 +89,7 @@ export function createConfigStateHelpers(state, { onDraftChange } = {}) {
     if (force || !state.lanDnsEdited) {
       const plannedMode = status.plan?.mode;
       if (plannedMode) state.lanDnsMode = plannedMode;
+      else if (status.mode === 'adguard-redirect') state.lanDnsMode = status.dnsmasqMode || 'system';
       else if (status.mode && status.mode !== 'manual' && status.mode !== 'unknown') state.lanDnsMode = status.mode;
       if (Array.isArray(status.servers) && status.servers.length && status.mode === 'upstream') {
         state.lanDnsUpstream = status.servers[0];
@@ -104,6 +105,7 @@ export function createConfigStateHelpers(state, { onDraftChange } = {}) {
   
   function lanDnsModeLabel(mode) {
     return ({
+      'adguard-redirect': 'Напрямую в AdGuard Home (DNAT)',
       xray: 'DNS через Xray',
       upstream: 'Внешний DNS / Pi-hole / AdGuard',
       system: 'Как в OpenWrt',
