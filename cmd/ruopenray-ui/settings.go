@@ -71,6 +71,7 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 const (
 	legacyAccessLogPath       = "/var/log/xray/access.log"
 	legacyErrorLogPath        = "/var/log/xray/error.log"
+	managedRamAccessLogPath   = "/tmp/ruopenray-access.log"
 	debugLogMaintenanceEvery  = time.Minute
 	infoLogMaintenanceEvery   = 5 * time.Minute
 	normalLogMaintenanceEvery = 15 * time.Minute
@@ -78,6 +79,26 @@ const (
 
 func (s *serverState) defaultAccessLogPath() string {
 	return filepath.Join(s.cfg.DataDir, "logs", "access.log")
+}
+
+func (s *serverState) ramAccessLogPath() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.TempDir(), "ruopenray-access.log")
+	}
+	return managedRamAccessLogPath
+}
+
+func (s *serverState) isManagedRamLogPath(path string) bool {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || trimmed == "<nil>" {
+		return false
+	}
+	return filepath.Clean(trimmed) == filepath.Clean(s.ramAccessLogPath())
+}
+
+func isDisabledLogValue(raw string) bool {
+	clean := strings.ToLower(strings.TrimSpace(raw))
+	return clean == "" || clean == "<nil>" || clean == "none"
 }
 
 func (s *serverState) defaultErrorLogPath() string {
@@ -380,7 +401,13 @@ func isVolatileLogPath(path string) bool {
 }
 
 func (s *serverState) normalizeManagedLogPath(value string, fallback string) string {
+	if isDisabledLogValue(value) {
+		return fallback
+	}
 	path := cleanLogPath(value, fallback)
+	if s.isManagedRamLogPath(path) {
+		return filepath.Clean(s.ramAccessLogPath())
+	}
 	if isVolatileLogPath(path) {
 		return fallback
 	}
@@ -431,7 +458,7 @@ func (s *serverState) prepareConfigLogFiles(cfg map[string]any) (bool, error) {
 		"error":  s.defaultErrorLogPath(),
 	} {
 		raw := strings.TrimSpace(fmt.Sprint(logConfig[key]))
-		if raw == "" || raw == "<nil>" {
+		if isDisabledLogValue(raw) {
 			continue
 		}
 		path := s.normalizeManagedLogPath(raw, fallback)
@@ -473,29 +500,39 @@ func (s *serverState) loggingSettings() map[string]any {
 	runtimeSettings := s.readLoggingRuntimeSettings()
 	accessRaw := strings.TrimSpace(fmt.Sprint(logConfig["access"]))
 	errorRaw := strings.TrimSpace(fmt.Sprint(logConfig["error"]))
+	accessEnabled := !isDisabledLogValue(accessRaw)
+	errorEnabled := !isDisabledLogValue(errorRaw)
 	accessPath := s.normalizeManagedLogPath(accessRaw, s.defaultAccessLogPath())
 	errorPath := s.normalizeManagedLogPath(errorRaw, s.defaultErrorLogPath())
+	accessInRam := accessEnabled && s.isManagedRamLogPath(accessPath)
+	if !accessEnabled && boolPayload(runtimeSettings, "accessLogInRam", false) {
+		accessInRam = true
+		accessPath = s.ramAccessLogPath()
+	}
 	configLevel := validLogLevel(fmt.Sprint(logConfig["loglevel"]))
 	level := configLevel
 	if savedLevel, ok := runtimeSettings["level"]; ok {
 		level = validLogLevel(fmt.Sprint(savedLevel))
 	}
 	return map[string]any{
-		"ok":               true,
-		"level":            level,
-		"appliedLevel":     configLevel,
-		"levelPending":     level != configLevel,
-		"accessLog":        accessRaw != "" && accessRaw != "<nil>",
-		"accessPath":       accessPath,
-		"accessSize":       fileSize(accessPath),
-		"errorLog":         errorRaw != "" && errorRaw != "<nil>",
-		"errorPath":        errorPath,
-		"errorSize":        fileSize(errorPath),
-		"dnsLog":           boolPayload(logConfig, "dnsLog", false),
-		"maxSizeMb":        intSetting(runtimeSettings, "maxSizeMb", 2),
-		"rotateCopies":     intSetting(runtimeSettings, "rotateCopies", 1),
-		"clearOnRestart":   boolPayload(runtimeSettings, "clearOnRestart", false),
-		"maintenanceEvery": logMaintenanceLabel(configLevel),
+		"ok":                true,
+		"level":             level,
+		"appliedLevel":      configLevel,
+		"levelPending":      level != configLevel,
+		"accessLog":         accessEnabled,
+		"accessPath":        accessPath,
+		"accessLogInRam":    accessInRam,
+		"ramAccessPath":     s.ramAccessLogPath(),
+		"defaultAccessPath": s.defaultAccessLogPath(),
+		"accessSize":        fileSize(accessPath),
+		"errorLog":          errorEnabled,
+		"errorPath":         errorPath,
+		"errorSize":         fileSize(errorPath),
+		"dnsLog":            boolPayload(logConfig, "dnsLog", false),
+		"maxSizeMb":         intSetting(runtimeSettings, "maxSizeMb", 2),
+		"rotateCopies":      intSetting(runtimeSettings, "rotateCopies", 1),
+		"clearOnRestart":    boolPayload(runtimeSettings, "clearOnRestart", false),
+		"maintenanceEvery":  logMaintenanceLabel(configLevel),
 	}
 }
 
@@ -509,10 +546,25 @@ func (s *serverState) saveLoggingSettings(payload map[string]any) map[string]any
 		logConfig = map[string]any{}
 	}
 	level := validLogLevel(fmt.Sprint(payload["level"]))
-	accessPath := s.normalizeManagedLogPath(fmt.Sprint(payload["accessPath"]), s.defaultAccessLogPath())
-	errorPath := s.normalizeManagedLogPath(fmt.Sprint(payload["errorPath"]), s.defaultErrorLogPath())
 	accessLog := boolPayload(payload, "accessLog", false)
 	errorLog := boolPayload(payload, "errorLog", false)
+	rawAccessPath := fmt.Sprint(payload["accessPath"])
+	var accessPath string
+	var accessLogInRam bool
+	if _, hasRam := payload["accessLogInRam"]; hasRam {
+		accessLogInRam = boolPayload(payload, "accessLogInRam", false)
+		if accessLogInRam {
+			accessPath = s.ramAccessLogPath()
+		} else if s.isManagedRamLogPath(rawAccessPath) {
+			accessPath = s.defaultAccessLogPath()
+		} else {
+			accessPath = s.normalizeManagedLogPath(rawAccessPath, s.defaultAccessLogPath())
+		}
+	} else {
+		accessPath = s.normalizeManagedLogPath(rawAccessPath, s.defaultAccessLogPath())
+		accessLogInRam = s.isManagedRamLogPath(accessPath)
+	}
+	errorPath := s.normalizeManagedLogPath(fmt.Sprint(payload["errorPath"]), s.defaultErrorLogPath())
 	logConfig["loglevel"] = level
 	if accessLog {
 		logConfig["access"] = accessPath
@@ -520,7 +572,7 @@ func (s *serverState) saveLoggingSettings(payload map[string]any) map[string]any
 			return map[string]any{"ok": false, "stderr": err.Error()}
 		}
 	} else {
-		delete(logConfig, "access")
+		logConfig["access"] = "none"
 	}
 	if errorLog {
 		logConfig["error"] = errorPath
@@ -552,6 +604,7 @@ func (s *serverState) saveLoggingSettings(payload map[string]any) map[string]any
 	runtimeSettings["maxSizeMb"] = maxSizeMb
 	runtimeSettings["rotateCopies"] = rotateCopies
 	runtimeSettings["clearOnRestart"] = boolPayload(payload, "clearOnRestart", false)
+	runtimeSettings["accessLogInRam"] = accessLogInRam
 
 	test := s.validateConfig(cfg)
 	if test["ok"] != true {
@@ -596,6 +649,7 @@ func (s *serverState) configuredLogPaths() []string {
 	paths := []string{
 		s.normalizeManagedLogPath(fmt.Sprint(settings["accessPath"]), s.defaultAccessLogPath()),
 		s.normalizeManagedLogPath(fmt.Sprint(settings["errorPath"]), s.defaultErrorLogPath()),
+		s.ramAccessLogPath(),
 		s.defaultAccessLogPath(),
 		s.defaultErrorLogPath(),
 		legacyAccessLogPath,

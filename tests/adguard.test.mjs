@@ -128,3 +128,47 @@ test('DNS logging action refreshes real state and reports a failed restart inste
   assert.equal(requests[2].body.enabled, false);
   assert.equal(state.message, 'dnsmasq parser включен');
 });
+
+test('AdGuard real-client DNAT card renders states and triggers client-redirect action', async () => {
+  const offHtml = adguardSection({
+    adguardStatus: {
+      configured: true,
+      ok: true,
+      clientRedirect: { available: true, enabled: false, lanIp: '192.168.50.1', port: 10536, localDomain: 'lan' },
+    },
+  }, escapeHtml);
+  assert.match(offHtml, /Реальные клиенты в AdGuard Home/);
+  assert.match(offHtml, /192\.168\.50\.1:10536/);
+  assert.match(offHtml, /data-action="adguardClientRedirect" >Включить реальные IP клиентов/);
+
+  const onHtml = adguardSection({
+    adguardStatus: {
+      configured: true,
+      ok: true,
+      clientRedirect: { available: true, enabled: true, lanIp: '192.168.50.1', port: 10536, localDomain: 'lan' },
+    },
+  }, escapeHtml);
+  assert.match(onHtml, /Выключить реальные IP клиентов/);
+
+  const unavailHtml = adguardSection({
+    adguardStatus: {
+      clientRedirect: { available: false, enabled: false, reason: '<script>no uci</script>' },
+    },
+  }, escapeHtml);
+  assert.match(unavailHtml, /data-action="adguardClientRedirect" disabled/);
+  assert.doesNotMatch(unavailHtml, /<script>/);
+
+  const calls = [];
+  const state = { adguardStatus: { clientRedirect: { available: true, enabled: false } } };
+  const actions = createAdguardActions({
+    state,
+    render() {},
+    syncLanDnsStatus() {},
+    request: async (path, opts) => {
+      calls.push({ path, payload: opts?.body ? JSON.parse(opts.body) : null });
+      return { ok: true };
+    },
+  });
+  await actions.adguardClientRedirect();
+  assert.deepEqual(calls[0], { path: '/api/dns/adguard', payload: { action: 'client-redirect', enabled: true } });
+});

@@ -43,8 +43,9 @@ func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 	var events []domainmon.Event
 	source := "stopped"
 	sourcePath := ""
+	adguardInfo := map[string]any{"configured": false, "available": false, "count": 0, "blocked": 0}
 	if status.Running {
-		events, source, sourcePath = s.domainMonitorEvents(devices, limit)
+		events, source, sourcePath, adguardInfo = s.domainMonitorEvents(devices, limit)
 	}
 	if events == nil {
 		events = []domainmon.Event{}
@@ -68,6 +69,7 @@ func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 		"available":  status.Available,
 		"hint":       status.Hint,
 		"dnsmasq":    s.dnsmasqMonitorInfo(),
+		"adguard":    adguardInfo,
 		"updatedAt":  time.Now().Format(time.RFC3339),
 		"events":     events,
 		"domains":    aggregates,
@@ -76,20 +78,101 @@ func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 	}
 }
 
-func (s *serverState) domainMonitorEvents(devices map[string]string, limit int) ([]domainmon.Event, string, string) {
+func (s *serverState) adGuardMonitorEvents(devices map[string]string, limit int) ([]domainmon.Event, map[string]any) {
+	info := map[string]any{"configured": false, "available": false, "count": 0, "blocked": 0}
+	cfg, err := s.loadAdGuardSettings()
+	if err != nil || strings.TrimSpace(cfg.URL) == "" {
+		return nil, info
+	}
+	info["configured"] = true
+	fetchLimit := limit
+	if fetchLimit < 100 {
+		fetchLimit = 100
+	}
+	if fetchLimit > 250 {
+		fetchLimit = 250
+	}
+
+	s.adguardQueryLogMu.Lock()
+	cachedRaw := s.adguardQueryLogRaw
+	cachedErr := s.adguardQueryLogErr
+	cacheFresh := s.adguardQueryLogURL == cfg.URL && time.Since(s.adguardQueryLogAt) < 3*time.Second
+	s.adguardQueryLogMu.Unlock()
+
+	var raw map[string]any
+	var fetchErr string
+	if cacheFresh && (cachedRaw != nil || cachedErr != "") {
+		raw = cachedRaw
+		fetchErr = cachedErr
+	} else {
+		var fetched map[string]any
+		callErr := adGuardCallTimeout(cfg, fmt.Sprintf("querylog?limit=%d", fetchLimit), nil, &fetched, 2*time.Second)
+		if callErr != nil {
+			fetchErr = callErr.Error()
+		} else {
+			raw = fetched
+		}
+		s.adguardQueryLogMu.Lock()
+		s.adguardQueryLogURL = cfg.URL
+		s.adguardQueryLogAt = time.Now()
+		s.adguardQueryLogRaw = raw
+		s.adguardQueryLogErr = fetchErr
+		s.adguardQueryLogMu.Unlock()
+	}
+
+	if fetchErr != "" {
+		info["error"] = fetchErr
+		return nil, info
+	}
+	events := domainmon.ParseAdGuardQueryLog(raw, devices, fetchLimit)
+	blocked := 0
+	for _, ev := range events {
+		if ev.Outbound == "adguard-block" {
+			blocked++
+		}
+	}
+	info["available"] = true
+	info["count"] = len(events)
+	info["blocked"] = blocked
+	return events, info
+}
+
+func (s *serverState) domainMonitorEvents(devices map[string]string, limit int) ([]domainmon.Event, string, string, map[string]any) {
 	content, path := s.monitorLogContent()
 	events := domainmon.ParseXrayDomainLines(content, devices)
+	sources := []string{}
+	if len(events) > 0 || path != "" {
+		sources = append(sources, "xray-access")
+	}
 	dnsmasqContent, dnsmasqPath := s.dnsmasqLogContent()
 	dnsmasqEvents := domainmon.ParseDnsmasqLines(dnsmasqContent, devices)
 	if len(dnsmasqEvents) > 0 {
 		events = append(events, dnsmasqEvents...)
+		sources = append(sources, "dnsmasq")
 		if path != "" {
 			path += ", "
 		}
 		path += dnsmasqPath
-		return domainmon.TrimEvents(events, limit), "xray-access+dnsmasq", path
 	}
-	return domainmon.TrimEvents(events, limit), "xray-access", path
+	adguardEvents, adguardInfo := s.adGuardMonitorEvents(devices, limit)
+	if len(adguardEvents) > 0 {
+		events = append(events, adguardEvents...)
+		sources = append(sources, "adguard")
+		if path != "" {
+			path += ", "
+		}
+		path += "adguard:querylog"
+	}
+	if len(sources) == 0 {
+		sources = append(sources, "xray-access")
+	}
+	sort.SliceStable(events, func(i, j int) bool {
+		if events[i].Timestamp == events[j].Timestamp {
+			return i < j
+		}
+		return events[i].Timestamp < events[j].Timestamp
+	})
+	return domainmon.TrimEvents(events, limit), strings.Join(sources, "+"), path, adguardInfo
 }
 
 type domainMonitorRuntime struct {
@@ -126,7 +209,7 @@ func (s *serverState) setDomainMonitorEnabled(enabled bool) error {
 
 func (s *serverState) domainMonitorRuntime() domainMonitorRuntime {
 	enabled := s.domainMonitorEnabled()
-	hint := "Режим наблюдения: RuOpenRay читает access/error/DNS-логи Xray и logread роутера."
+	hint := "Режим наблюдения: RuOpenRay читает access/error/DNS-логи Xray, logread роутера и журнал AdGuard Home."
 	return domainMonitorRuntime{
 		Running: enabled, Enabled: enabled, External: false, Available: true, Service: "", Hint: hint,
 	}
@@ -209,6 +292,7 @@ func (s *serverState) monitorLogContent() (string, string) {
 	var blocks []string
 	var sourcePaths []string
 	paths := []string{
+		s.ramAccessLogPath(),
 		s.defaultAccessLogPath(),
 		legacyAccessLogPath,
 		filepath.Join(s.cfg.DataDir, "access.log"),
@@ -217,13 +301,21 @@ func (s *serverState) monitorLogContent() (string, string) {
 		filepath.Join(s.cfg.DataDir, "error.log"),
 	}
 	if settings := s.loggingSettings(); settings != nil {
-		paths = append(paths, cleanLogPath(fmt.Sprint(settings["accessPath"]), ""))
-		paths = append(paths, cleanLogPath(fmt.Sprint(settings["errorPath"]), ""))
+		if settings["accessLog"] == true {
+			paths = append(paths, cleanLogPath(fmt.Sprint(settings["accessPath"]), ""))
+		}
+		if settings["errorLog"] == true {
+			paths = append(paths, cleanLogPath(fmt.Sprint(settings["errorPath"]), ""))
+		}
 	}
 	if cfg, err := s.readActiveConfig(); err == nil {
 		if logConfig, ok := cfg["log"].(map[string]any); ok {
-			paths = append(paths, cleanLogPath(fmt.Sprint(logConfig["access"]), ""))
-			paths = append(paths, cleanLogPath(fmt.Sprint(logConfig["error"]), ""))
+			if raw := fmt.Sprint(logConfig["access"]); !isDisabledLogValue(raw) {
+				paths = append(paths, cleanLogPath(raw, ""))
+			}
+			if raw := fmt.Sprint(logConfig["error"]); !isDisabledLogValue(raw) {
+				paths = append(paths, cleanLogPath(raw, ""))
+			}
 		}
 	}
 	seenPaths := map[string]bool{}

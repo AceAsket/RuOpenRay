@@ -145,6 +145,7 @@ const busyLabels = {
   adguardFilterRemove: 'Удаляю список AdGuard',
   adguardConfigure: 'Подключаю AdGuard',
   adguardProtection: 'Меняю фильтрацию',
+  adguardClientRedirect: 'Настраиваю клиентов AdGuard',
   adguardSync: 'Синхронизирую DNS',
   adguardCheck: 'Проверяю домен',
   adguardExceptionAdd: 'Добавляю исключение',

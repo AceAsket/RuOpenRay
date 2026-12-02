@@ -88,3 +88,16 @@ test('Local proxy help explains Xray without product comparisons', () => {
   assert.match(html, /Маршрутизация приложений/);
   assert.doesNotMatch(html, /v2rayA/i);
 });
+
+test('Xray journal exposes managed RAM access.log toggle and disables manual path when RAM is active', () => {
+  const html = renderSettings({
+    settingsView: 'logging',
+    loggingAccessLog: true,
+    loggingAccessInRam: true,
+    loggingAccessPath: '/tmp/ruopenray-access.log',
+  });
+  assert.match(html, /id="loggingAccessInRam" type="checkbox" checked/);
+  assert.match(html, /Хранить access\.log в RAM \(\/tmp\)/);
+  assert.match(html, /<b>RAM<\/b>/);
+  assert.match(html, /id="loggingAccessPath" value="\/tmp\/ruopenray-access\.log" disabled/);
+});

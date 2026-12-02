@@ -418,6 +418,7 @@ export function createInitialState() {
   loggingSettings: null,
   loggingLevel: 'warning',
   loggingAccessLog: false,
+  loggingAccessInRam: false,
   loggingAccessPath: '/etc/ruopenray-ui/logs/access.log',
   loggingErrorLog: false,
   loggingErrorPath: '/etc/ruopenray-ui/logs/error.log',

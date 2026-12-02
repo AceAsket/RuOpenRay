@@ -62,6 +62,7 @@ export function createConfigStateHelpers(state, { onDraftChange } = {}) {
     state.loggingSettings = settings;
     state.loggingLevel = settings.level || 'warning';
     state.loggingAccessLog = Boolean(settings.accessLog);
+    state.loggingAccessInRam = Boolean(settings.accessLogInRam);
     state.loggingAccessPath = settings.accessPath || '/etc/ruopenray-ui/logs/access.log';
     state.loggingErrorLog = Boolean(settings.errorLog);
     state.loggingErrorPath = settings.errorPath || '/etc/ruopenray-ui/logs/error.log';

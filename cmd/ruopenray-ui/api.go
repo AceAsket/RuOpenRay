@@ -679,7 +679,11 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, err)
 			return
 		}
+		action := trimmedPayloadString(payload, "action")
 		result, err := s.adGuardAction(payload)
+		if action != "" && action != "check" && action != "upstream-check" {
+			s.recordAudit(r, "adguard-"+action, err == nil, "")
+		}
 		respond(w, result, err)
 	case path == "/dns/diagnostics" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.dnsDiagnostics())

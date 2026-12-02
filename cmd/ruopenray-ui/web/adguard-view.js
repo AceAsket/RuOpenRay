@@ -33,6 +33,31 @@ export function adguardAdminUrl(apiUrl, pageUrl = globalThis.location?.href) {
   }
 }
 
+function adguardClientRedirectSection(state, escapeHtml) {
+  const redirect = state.adguardStatus?.clientRedirect;
+  if (!redirect || typeof redirect !== 'object') return '';
+  const available = redirect.available === true;
+  const enabled = redirect.enabled === true;
+  const partial = redirect.partial === true;
+  const busy = String(state.busyAction || '').startsWith('adguard');
+  const chipClass = enabled ? 'ok' : (partial || !available ? 'warn' : '');
+  const chipLabel = enabled ? 'Включено' : partial ? 'Частично' : available ? 'Выключено' : 'Недоступно';
+  const lanIp = redirect.lanIp || '';
+  const port = Number(redirect.port || 0);
+  const localDomain = redirect.localDomain || 'lan';
+  return `<section class="adguard-dns-clients" aria-label="Реальные IP клиентов в AdGuard Home">
+    <div class="panel-title"><div><h3>Реальные клиенты в AdGuard Home</h3><span>Перенаправление LAN DNS (:53 → :${port || 10536}) для разбивки по устройствам в самом AdGuard.</span></div>
+      <strong class="status-chip ${chipClass}">${chipLabel}</strong></div>
+    <p class="muted">Добавляет LAN-интерфейс роутера${lanIp ? ` (${escapeHtml(lanIp)}:${port || 10536})` : ''} в <code>bind_hosts</code> AdGuard Home (WAN остаётся закрыт), настраивает обратный PTR и домен <code>.${escapeHtml(localDomain)}</code> через dnsmasq и включает UCI-правило DNAT для LAN-клиентов. Xray TPROXY не затрагивается.</p>
+    ${!available && redirect.reason ? `<p class="settings-warning">${escapeHtml(redirect.reason)}</p>` : ''}
+    ${partial ? '<p class="settings-warning">Конфигурация AdGuard и правило firewall частично расходятся. Нажмите кнопку ниже, чтобы привести состояние в порядок.</p>' : ''}
+    <p class="muted">Перед применением выполняется проверка <code>AdGuardHome --check-config</code> и резервная копия; при ошибке настройки откатываются автоматически. Возможна пауза DNS на 1–2 секунды.</p>
+    <div class="split-actions">
+      <button class="btn ${enabled ? 'secondary' : 'primary'}" data-action="adguardClientRedirect" ${!available || busy ? 'disabled' : ''}>${state.busyAction === 'adguardClientRedirect' ? 'Применяю…' : enabled ? 'Выключить реальные IP клиентов' : 'Включить реальные IP клиентов'}</button>
+    </div>
+  </section>`;
+}
+
 function dnsClientJournal(state) {
   const monitor = state.domainMonitor;
   const known = typeof monitor?.dnsmasq?.logqueries === 'boolean';
@@ -72,6 +97,7 @@ export function adguardSection(state, escapeHtml, pageUrl = globalThis.location?
     </div>
     <p class="muted">Активных списков: ${Number(status.filters) || 0}. Версия: ${escapeHtml(status.version || '—')}.</p>
     <button class="btn ${status.protectionEnabled ? 'secondary' : 'primary'}" data-action="adguardProtection" ${disabled ? 'disabled' : ''}>${status.protectionEnabled ? 'Выключить фильтрацию' : 'Включить фильтрацию'}</button>` : '<p class="muted">Подключите установленный на роутере AdGuard Home. Это не меняет DNS устройств и не устанавливает новый сервис.</p>'}
+    ${adguardClientRedirectSection(state, escapeHtml)}
     ${dnsClientJournal(state)}
     ${adguardFiltersSection(state, escapeHtml)}
     ${adguardUpstreamsSection(state, escapeHtml)}

@@ -442,7 +442,7 @@ func (s *serverState) adGuardIntegrationStatus() map[string]any {
 	s.adguardMu.Lock()
 	defer s.adguardMu.Unlock()
 	cfg, err := s.loadAdGuardSettings()
-	result := map[string]any{"ok": err == nil, "configured": cfg.URL != "", "enabled": cfg.Enabled, "url": cfg.URL, "username": cfg.Username, "bootstrapDns": cfg.BootstrapDNS, "domains": cfg.Domains}
+	result := map[string]any{"ok": err == nil, "configured": cfg.URL != "", "enabled": cfg.Enabled, "url": cfg.URL, "username": cfg.Username, "bootstrapDns": cfg.BootstrapDNS, "domains": cfg.Domains, "clientRedirect": s.adGuardClientRedirectStatus()}
 	if err != nil {
 		result["error"] = err.Error()
 		return result
@@ -595,6 +595,13 @@ func (s *serverState) adGuardAction(payload map[string]any) (map[string]any, err
 			return nil, err
 		}
 		return map[string]any{"ok": true, "domains": domains}, nil
+	}
+	if action == "client-redirect" {
+		enabled, ok := payload["enabled"].(bool)
+		if !ok {
+			return nil, errors.New("Укажите enabled: true или false")
+		}
+		return s.setAdGuardClientRedirect(enabled)
 	}
 	if cfg.URL == "" {
 		return nil, errors.New("Сначала подключите локальный API AdGuard Home")

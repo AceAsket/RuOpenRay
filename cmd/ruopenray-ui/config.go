@@ -100,6 +100,12 @@ type serverState struct {
 	failoverLastOK           bool
 	notifyMu                 sync.Mutex
 	notifyLastSent           map[string]time.Time
+
+	adguardQueryLogMu  sync.Mutex
+	adguardQueryLogAt  time.Time
+	adguardQueryLogRaw map[string]any
+	adguardQueryLogURL string
+	adguardQueryLogErr string
 }
 
 type sessionMeta struct {

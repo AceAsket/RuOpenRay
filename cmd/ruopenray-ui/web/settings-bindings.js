@@ -73,6 +73,19 @@ export function bindSettingsControls({
     if (basic) basic.textContent = githubInstallCommand(false, { masked });
     if (withXray) withXray.textContent = githubInstallCommand(true, { masked });
   });
+  document.querySelector('#loggingAccessInRam')?.addEventListener('change', (event) => {
+    const inRam = Boolean(event.target.checked);
+    const ramPath = state.loggingSettings?.ramAccessPath || '/tmp/ruopenray-access.log';
+    const defaultPath = state.loggingSettings?.defaultAccessPath || '/etc/ruopenray-ui/logs/access.log';
+    state.loggingSettingsEdits = (state.loggingSettingsEdits || 0) + 1;
+    state.loggingAccessInRam = inRam;
+    if (inRam) {
+      state.loggingAccessPath = ramPath;
+    } else if (!state.loggingAccessPath || state.loggingAccessPath === ramPath) {
+      state.loggingAccessPath = defaultPath;
+    }
+    render();
+  });
   const loggingToggles = ['loggingAccessLog', 'loggingErrorLog', 'loggingDnsLog', 'loggingClearOnRestart', 'loggingRestart'];
   const loggingInputs = ['loggingAccessPath', 'loggingErrorPath', 'loggingMaxSizeMb', 'loggingRotateCopies'];
   for (const field of [...loggingToggles, ...loggingInputs]) {

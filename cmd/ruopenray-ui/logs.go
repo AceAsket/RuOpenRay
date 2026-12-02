@@ -72,7 +72,7 @@ func (s *serverState) readLogsUncached(query url.Values) string {
 	}
 	if kind == "access" || kind == "all" {
 		settings := s.loggingSettings()
-		paths = append(paths, s.normalizeManagedLogPath(fmt.Sprint(settings["accessPath"]), s.defaultAccessLogPath()), s.defaultAccessLogPath(), legacyAccessLogPath, filepath.Join(s.cfg.DataDir, "access.log"))
+		paths = append(paths, s.normalizeManagedLogPath(fmt.Sprint(settings["accessPath"]), s.defaultAccessLogPath()), s.ramAccessLogPath(), s.defaultAccessLogPath(), legacyAccessLogPath, filepath.Join(s.cfg.DataDir, "access.log"))
 		paths = append(paths, xrayDeletedLogFDPaths("access.log")...)
 	}
 	if kind == "error" || kind == "all" || kind == "system" {

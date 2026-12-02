@@ -90,6 +90,15 @@ export function createAdguardActions({ state, request, render, syncLanDnsStatus,
       } finally { state.adguardPassword = ''; }
     },
     adguardProtection: () => action({ action: 'protection', enabled: !state.adguardStatus?.protectionEnabled }, 'Состояние фильтрации изменено'),
+    adguardClientRedirect: () => {
+      const nextEnabled = !state.adguardStatus?.clientRedirect?.enabled;
+      return action(
+        { action: 'client-redirect', enabled: nextEnabled },
+        nextEnabled
+          ? 'Реальные IP клиентов в AdGuard Home включены (DNAT LAN :53 → AdGuard)'
+          : 'Прямое перенаправление клиентов отключено; возвращена схема dnsmasq → AdGuard'
+      );
+    },
     adguardSync: () => action({ action: 'sync' }, 'DNS для VPN-серверов синхронизирован'),
     adguardCheck: () => action({ action: 'check', domain: state.adguardDomain }, 'Проверка фильтра выполнена'),
     adguardExceptionAdd: () => action({ action: 'exception', domain: state.adguardDomain }, 'Домен добавлен в исключения'),

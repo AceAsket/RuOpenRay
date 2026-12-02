@@ -214,6 +214,13 @@ export function createDiagnosticsModel({
   function monitorSourceLabel() {
     const monitor = currentDomainMonitor();
     if (!monitor) return 'нет данных';
+    const raw = String(monitor.source || '');
+    const parts = [];
+    if (raw.includes('xray')) parts.push('Xray');
+    if (raw.includes('dnsmasq')) parts.push('dnsmasq');
+    if (raw.includes('adguard')) parts.push('AdGuard');
+    if (parts.length > 1) return parts.join(' + ');
+    if (parts.length === 1 && parts[0] === 'AdGuard') return 'AdGuard DNS';
     return 'Xray access';
   }
   
