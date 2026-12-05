@@ -73,6 +73,7 @@ func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 		"updatedAt":  time.Now().Format(time.RFC3339),
 		"events":     events,
 		"domains":    aggregates,
+		"anomalies":  domainmon.Anomalies(aggregates),
 		"devices":    domainmon.AggregateDevicesWithKnown(events, knownDevices),
 		"stats":      stats,
 	}

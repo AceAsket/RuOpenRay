@@ -33,6 +33,7 @@ export function bindRoutingControls({
   openRoutingRuleEditor,
   duplicateRoutingRule = () => {},
   setBitTorrentPolicy = () => {},
+  explainRouteRemote = null,
   openRouteBalancerDialog,
   removeRouteBalancer,
   setFirewallBypassMode,
@@ -977,7 +978,12 @@ export function bindRoutingControls({
   document.querySelector('[data-route-explain]')?.addEventListener('click', () => {
     state.routeExplainInput = document.querySelector('#routeExplainInput')?.value || '';
     state.routeExplainContext = Object.fromEntries([...document.querySelectorAll('[data-route-explain-context]')].map((input) => [input.dataset.routeExplainContext, input.value.trim()]));
+    state.routeExplainRemote = null;
     state.openDetails = { ...state.openDetails, 'routing:explain': true };
+    if (typeof explainRouteRemote === 'function' && state.routeExplainInput.trim()) {
+      explainRouteRemote(state.routeExplainInput, state.routeExplainContext);
+      return;
+    }
     render();
   });
   document.querySelector('#routePresetEditTitle')?.addEventListener('input', (event) => {

@@ -315,6 +315,9 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/routing/disabled" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, s.saveDisabledRouteRules(payload))
+	case path == "/routing/explain" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		writeJSON(w, 200, s.explainRoutePayload(payload))
 	case path == "/routing/names" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.routeNamesReport())
 	case path == "/routing/names" && r.Method == http.MethodPost:

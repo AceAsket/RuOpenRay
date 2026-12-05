@@ -39,6 +39,15 @@ export function bindImportControls({ state, render }) {
     state.subscriptionUrl = event.target.value;
     state.subscriptionPreview = null;
   });
+  document.querySelector('#subscriptionUserAgent')?.addEventListener('input', (event) => {
+    state.subscriptionUserAgent = event.target.value;
+    state.subscriptionPreview = null;
+  });
+  document.querySelector('#subscriptionSendHwid')?.addEventListener('change', (event) => {
+    state.subscriptionSendHwid = event.target.checked;
+    state.subscriptionPreview = null;
+    render();
+  });
   document.querySelector('#subscriptionAuthEnabled')?.addEventListener('change', (event) => {
     state.subscriptionAuthEnabled = event.target.checked;
     state.subscriptionPreview = null;

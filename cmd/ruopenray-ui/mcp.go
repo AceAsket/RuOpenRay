@@ -66,6 +66,23 @@ func mcpToolDefinitions() []mcpToolDef {
 			Description: "Return flash/RAM storage usage and log retention report.",
 			InputSchema: emptySchema,
 		},
+		{
+			Name:        "explain_route",
+			Description: "Trace which Xray routing rule matches a domain or IP (including Go regexp, geosite/geoip DAT files, and later shadowed rules).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"target":   map[string]any{"type": "string", "description": "Domain, URL, or IP address to trace."},
+					"network":  map[string]any{"type": "string", "enum": []string{"tcp", "udp"}},
+					"port":     map[string]any{"type": "integer", "minimum": 1, "maximum": 65535},
+					"source":   map[string]any{"type": "string", "description": "Optional LAN client IP."},
+					"inbound":  map[string]any{"type": "string", "description": "Optional inbound tag."},
+					"protocol": map[string]any{"type": "string", "description": "Optional sniffed protocol (e.g. bittorrent)."},
+				},
+				"required":             []string{"target"},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -202,6 +219,8 @@ func (s *serverState) mcpRunTool(name string, args map[string]any) (any, error) 
 		return s.analyzeConfig(cfg), nil
 	case "get_storage_report":
 		return s.storageReport(), nil
+	case "explain_route":
+		return s.explainRoutePayload(args), nil
 	default:
 		return nil, fmt.Errorf("unknown read-only MCP tool: %s", name)
 	}

@@ -252,11 +252,36 @@ export function createImportActions({
       syncConfig(mergeOutboundsIntoConfig(state.config, [stableOutbound]));
       await request('/api/subscriptions/pool', {
         method: 'POST',
-        body: JSON.stringify({ tag: stableTag, url: subscriptionUrl, outbounds, active: 0 })
+        body: JSON.stringify({
+          tag: stableTag,
+          url: subscriptionUrl,
+          userAgent: state.subscriptionUserAgent || '',
+          sendHwid: state.subscriptionSendHwid !== false,
+          format: state.subscriptionPreview?.format || '',
+          profileTitle: state.subscriptionPreview?.profileTitle || '',
+          userInfo: state.subscriptionPreview?.userInfo || null,
+          warnings: state.subscriptionPreview?.warnings || [],
+          outbounds,
+          active: 0
+        })
       });
       await persistInferredServerMeta([stableOutbound]);
     } else {
-      syncConfig(mergeOutboundsIntoConfig(state.config, outbounds));
+      const merged = mergeOutboundsIntoConfig(state.config, outbounds);
+      if (Array.isArray(state.subscriptionPreview?.balancers) && state.subscriptionPreview.balancers.length) {
+        merged.routing = merged.routing && typeof merged.routing === 'object' ? merged.routing : {};
+        const incoming = state.subscriptionPreview.balancers;
+        const incomingTags = new Set(incoming.map((b) => b?.tag).filter(Boolean));
+        const existing = Array.isArray(merged.routing.balancers) ? merged.routing.balancers.filter((b) => !incomingTags.has(b?.tag)) : [];
+        merged.routing.balancers = [...existing, ...JSON.parse(JSON.stringify(incoming))];
+      }
+      if (state.subscriptionPreview?.observatory && !merged.observatory) {
+        merged.observatory = JSON.parse(JSON.stringify(state.subscriptionPreview.observatory));
+      }
+      if (state.subscriptionPreview?.burstObservatory && !merged.burstObservatory) {
+        merged.burstObservatory = JSON.parse(JSON.stringify(state.subscriptionPreview.burstObservatory));
+      }
+      syncConfig(merged);
       await persistInferredServerMeta(outbounds);
     }
     if (makeActive && stableTag) setActiveProxyDraft(stableTag);
@@ -290,7 +315,11 @@ export function createImportActions({
   async function previewSubscription() {
     const result = await request('/api/import/preview', {
       method: 'POST',
-      body: JSON.stringify({ url: subscriptionUrlWithAuth() })
+      body: JSON.stringify({
+        url: subscriptionUrlWithAuth(),
+        userAgent: state.subscriptionUserAgent || '',
+        sendHwid: state.subscriptionSendHwid !== false,
+      })
     });
     if (result?.ok === false) throw new Error(result.error || 'Не удалось загрузить подписку');
     state.subscriptionPreview = result;
@@ -303,7 +332,12 @@ export function createImportActions({
     if (!state.subscriptionPreview?.outbounds?.length) return;
     const result = await request('/api/import/subscription', {
       method: 'POST',
-      body: JSON.stringify({ url: subscriptionUrlWithAuth(), profileName: state.profileName })
+      body: JSON.stringify({
+        url: subscriptionUrlWithAuth(),
+        userAgent: state.subscriptionUserAgent || '',
+        sendHwid: state.subscriptionSendHwid !== false,
+        profileName: state.profileName
+      })
     });
     if (result?.ok === false) throw new Error(result.error || 'Не удалось импортировать подписку');
     state.subscriptionUrl = '';

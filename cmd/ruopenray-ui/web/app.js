@@ -2928,6 +2928,30 @@ function bind() {
     openRoutingRuleEditor,
     duplicateRoutingRule,
     setBitTorrentPolicy,
+    explainRouteRemote: async (target, context = {}) => {
+      state.routeExplainLoading = true;
+      state.routeExplainRemote = null;
+      render();
+      try {
+        state.routeExplainRemote = await request('/api/routing/explain', {
+          method: 'POST',
+          body: JSON.stringify({
+            target,
+            network: context.network || '',
+            port: context.port || '',
+            source: context.source || '',
+            inbound: context.inbound || '',
+            protocol: context.protocol || '',
+            config: state.config || {},
+          }),
+        });
+      } catch (error) {
+        state.routeExplainRemote = { ok: false, error: error.message || 'Не удалось выполнить route_explain' };
+      } finally {
+        state.routeExplainLoading = false;
+        render();
+      }
+    },
     openRouteBalancerDialog,
     removeRouteBalancer,
     setFirewallBypassMode,

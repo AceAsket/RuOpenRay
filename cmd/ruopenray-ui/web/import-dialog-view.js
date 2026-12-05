@@ -1,6 +1,7 @@
 import { countryPickerView } from './server-location-view.js';
 import { proxyDisplayName } from './proxy-label.js';
 import { modalNoticeView } from './notice-view.js';
+import { byteSize } from './formatters.js';
 
 export function createImportDialogView({
   state,
@@ -98,8 +99,18 @@ function importDialog(kind) {
         isSubscription
           ? `
             <div class="form-row">
-              <label>URL подписки</label>
+              <label>URL подписки (Base64/ссылки, Xray JSON или Clash YAML)</label>
               <input id="subscriptionUrl" placeholder="https://..." value="${escapeHtml(state.subscriptionUrl)}" />
+            </div>
+            <div class="route-form subscription-headers-fields">
+              <div class="form-row">
+                <label>User-Agent (необязательно)</label>
+                <input id="subscriptionUserAgent" placeholder="По умолчанию: RuOpenRay (или happ/2.0, Throne/1.4.6)" value="${escapeHtml(state.subscriptionUserAgent || '')}" />
+              </div>
+              <label class="settings-check compact ${state.subscriptionSendHwid !== false ? 'active' : ''}">
+                <input id="subscriptionSendHwid" type="checkbox" ${state.subscriptionSendHwid !== false ? 'checked' : ''} />
+                <span><strong>Отправлять стабильный HWID</strong><em>Передаёт постоянный x-hwid роутера, чтобы провайдер не плодил дубли устройств.</em></span>
+              </label>
             </div>
             <label class="settings-check compact ${state.subscriptionAuthEnabled ? 'active' : ''}">
               <input id="subscriptionAuthEnabled" type="checkbox" ${state.subscriptionAuthEnabled ? 'checked' : ''} />
@@ -136,7 +147,11 @@ function importDialog(kind) {
               <button class="btn secondary" data-action="importSubscription">Отдельным профилем</button>
             </div>
             ${state.subscriptionPreview?.report ? `<div class="preview-list" role="status">
-              <strong>Записей: ${state.subscriptionPreview.report.total}; распознано: ${state.subscriptionPreview.report.accepted}; пропущено: ${state.subscriptionPreview.report.skipped}</strong>
+              <strong>Записей: ${state.subscriptionPreview.report.total}; распознано: ${state.subscriptionPreview.report.accepted}; пропущено: ${state.subscriptionPreview.report.skipped}${state.subscriptionPreview.format ? ` · формат ${escapeHtml(state.subscriptionPreview.format)}` : ''}</strong>
+              ${state.subscriptionPreview.profileTitle ? `<p>Профиль: <b>${escapeHtml(state.subscriptionPreview.profileTitle)}</b></p>` : ''}
+              ${state.subscriptionPreview.userInfo ? `<p>Трафик: ${escapeHtml(byteSize(state.subscriptionPreview.userInfo.used || 0))}${state.subscriptionPreview.userInfo.total ? ` / ${escapeHtml(byteSize(state.subscriptionPreview.userInfo.total))} (${state.subscriptionPreview.userInfo.usedPercent || 0}%)` : ''}${state.subscriptionPreview.userInfo.expire ? ` · до ${escapeHtml(new Date(state.subscriptionPreview.userInfo.expire * 1000).toLocaleDateString('ru-RU'))}` : ''}</p>` : ''}
+              ${state.subscriptionPreview.balancers?.length ? `<p>Найдено балансировщиков Xray: ${state.subscriptionPreview.balancers.length}${state.subscriptionPreview.observatory || state.subscriptionPreview.burstObservatory ? ' (+ observatory)' : ''}</p>` : ''}
+              ${(state.subscriptionPreview.warnings || []).map((warn) => `<p class="warn">${escapeHtml(warn)}</p>`).join('')}
               ${state.subscriptionPreview.report.skipped > state.subscriptionPreview.report.issues.length ? '<p>Показаны первые 100 ошибок.</p>' : ''}
               ${state.subscriptionPreview.report.issues.map((issue) => `<p>Запись ${issue.entry}: ${escapeHtml(issue.message)}</p>`).join('')}
             </div>` : ''}

@@ -109,6 +109,7 @@ export function createDiagnosticsModel({
   function domainMonitorMatchesFilter(item = {}, filter = state.domainMonitorFilter) {
     const host = domainMonitorHost(item);
     const protocols = domainMonitorProtocols(item).map((value) => value.toLowerCase());
+    if (filter === 'anomalies') return Boolean(item.anomaly);
     if (filter === 'domains') return Boolean(host && !isIpLiteral(host));
     if (filter === 'ip') return Boolean(host && isIpLiteral(host));
     if (filter === 'dns') return protocols.includes('dns') || String(item.source || '').toLowerCase().includes('dns');
@@ -173,6 +174,7 @@ export function createDiagnosticsModel({
     const count = (filter) => rows.filter((item) => domainMonitorMatchesDevice(item) && domainMonitorMatchesFilter(item, filter)).length;
     return {
       all: rows.filter((item) => domainMonitorMatchesDevice(item)).length,
+      anomalies: count('anomalies'),
       domains: count('domains'),
       ip: count('ip'),
       dns: count('dns'),

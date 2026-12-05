@@ -15,6 +15,7 @@ func apiMutatesState(path string) bool {
 	switch path {
 	case "/logout",
 		"/mcp",
+		"/routing/explain",
 		"/config/test", "/config/analyze", "/config/routing-api",
 		"/firewall/preview",
 		"/diagnostics/http-probe", "/diagnostics/domain-probe", "/diagnostics/tls-stability", "/diagnostics/dpi-probe",

@@ -10,13 +10,26 @@ import (
 )
 
 type Pool struct {
-	Tag              string           `json:"tag"`
-	URL              string           `json:"url"`
-	Active           int              `json:"active"`
-	ActiveMissing    bool             `json:"activeMissing,omitempty"`
-	MissingCandidate map[string]any   `json:"missingCandidate,omitempty"`
-	UpdatedAt        string           `json:"updatedAt"`
-	Candidates       []map[string]any `json:"candidates"`
+	Tag              string                      `json:"tag"`
+	URL              string                      `json:"url"`
+	UserAgent        string                      `json:"userAgent,omitempty"`
+	SendHWID         *bool                       `json:"sendHwid,omitempty"`
+	Format           string                      `json:"format,omitempty"`
+	ProfileTitle     string                      `json:"profileTitle,omitempty"`
+	UserInfo         *proxy.SubscriptionUserInfo `json:"userInfo,omitempty"`
+	Warnings         []string                    `json:"warnings,omitempty"`
+	Active           int                         `json:"active"`
+	ActiveMissing    bool                        `json:"activeMissing,omitempty"`
+	MissingCandidate map[string]any              `json:"missingCandidate,omitempty"`
+	UpdatedAt        string                      `json:"updatedAt"`
+	Candidates       []map[string]any            `json:"candidates"`
+}
+
+func PoolSendHWID(pool Pool) bool {
+	if pool.SendHWID == nil {
+		return true
+	}
+	return *pool.SendHWID
 }
 
 type Store struct {
@@ -73,11 +86,28 @@ func PublicPool(pool Pool) map[string]any {
 	if pool.ActiveMissing && pool.MissingCandidate != nil {
 		missing = proxy.OutboundSummary(pool.MissingCandidate)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"tag": pool.Tag, "url": MaskURL(pool.URL), "active": pool.Active, "updatedAt": pool.UpdatedAt,
 		"count": len(pool.Candidates), "activeCandidate": active, "activeMissing": pool.ActiveMissing,
 		"missingCandidate": missing, "candidates": candidates,
+		"sendHwid": PoolSendHWID(pool),
 	}
+	if pool.UserAgent != "" {
+		out["userAgent"] = pool.UserAgent
+	}
+	if pool.Format != "" {
+		out["format"] = pool.Format
+	}
+	if pool.ProfileTitle != "" {
+		out["profileTitle"] = pool.ProfileTitle
+	}
+	if pool.UserInfo != nil {
+		out["userInfo"] = pool.UserInfo
+	}
+	if len(pool.Warnings) > 0 {
+		out["warnings"] = pool.Warnings
+	}
+	return out
 }
 
 func PublicPools(store Store) []map[string]any {

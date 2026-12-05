@@ -1079,3 +1079,91 @@ body[data-theme] .route-quick-policy-copy small {
 body[data-theme] .route-action-btn.copy {
   font-size: 14px;
 }
+
+/* Route explain verdict & Domain Monitor anomalies */
+body[data-theme] .route-explain-verdict {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  margin: 12px 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+body[data-theme] .route-explain-verdict.ok {
+  border-color: var(--ok, #16a34a);
+}
+
+body[data-theme] .route-explain-verdict.warn {
+  border-color: var(--warn, #d97706);
+}
+
+body[data-theme] .route-explain-shadowed ul {
+  margin: 6px 0 0 18px;
+  padding: 0;
+}
+
+body[data-theme] .domain-monitor-item.is-anomaly {
+  border-color: var(--warn, #d97706);
+  box-shadow: inset 3px 0 0 var(--warn, #d97706);
+}
+
+body[data-theme] .domain-monitor-item.anomaly-error-storm {
+  border-color: var(--bad, #dc2626);
+  box-shadow: inset 3px 0 0 var(--bad, #dc2626);
+}
+
+body[data-theme] .domain-anomaly-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--warn, #d97706);
+  vertical-align: middle;
+}
+
+body[data-theme] .domain-monitor-item.anomaly-error-storm .domain-anomaly-badge {
+  background: var(--bad, #dc2626);
+}
+
+body[data-theme] .domain-anomaly-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+body[data-theme] .subscription-quota-bar {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+body[data-theme] .subscription-quota-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+
+body[data-theme] .subscription-quota-track i {
+  display: block;
+  height: 100%;
+  background: var(--accent, #2563eb);
+  border-radius: 999px;
+}
+
+body[data-theme] .subscription-quota-track.warn i {
+  background: var(--warn, #d97706);
+}
+
+body[data-theme] .subscription-quota-track.bad i {
+  background: var(--bad, #dc2626);
+}
