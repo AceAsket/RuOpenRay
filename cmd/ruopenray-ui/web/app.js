@@ -2401,11 +2401,17 @@ function render() {
     ? `Доступно обновление Xray: ${xrayUpdate.current || xrayVersionLabel || 'текущая версия'} → ${xrayUpdateTarget}`
     : (state.status?.core?.available ? 'Версия и обновление Xray' : 'Установить Xray');
   const serviceBusy = ['start', 'stop', 'restart'].includes(state.busyAction);
-  const xrayStatusText = statusLoaded
+  const xrayStatusDetail = statusLoaded
     ? running
       ? `Xray${xrayVersionLabel ? ` ${xrayVersionLabel}` : ''} · работает${xrayOwner}${xrayUptime > 0 ? ` · ${fmtUptime(xrayUptime)}` : ''}`
       : `Xray${xrayVersionLabel ? ` ${xrayVersionLabel}` : ''} · остановлен`
     : 'Проверяем Xray';
+  const xrayStatusText = statusLoaded
+    ? running
+      ? `Xray${xrayVersionLabel ? ` ${xrayVersionLabel}` : ''}`
+      : `Xray · стоп`
+    : 'Xray…';
+  const xrayPillTitle = `${xrayStatusDetail} — ${xrayVersionTitle}`;
   const activeProfile = activeProfileName();
   const hasApplySteps = pendingApplyProgressVisible();
   const hasApplyFallback = mainApplyFallbackVisible();
@@ -2419,7 +2425,7 @@ function render() {
     || Boolean(state.status?.b4?.active)
   );
   const serviceModeButton = showRuOpenRayStop
-    ? `<button class="service-mode-stop ${ruOpenRayModeBusy ? 'is-busy' : ''}" data-action="stopRuOpenRayMode" title="Остановить режим RuOpenRay: снять перехват и остановить управляемый Xray" ${state.firewallSaving || ruOpenRayModeBusy ? 'disabled' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10"></path><path d="M6.35 5.35a8 8 0 1 0 11.3 0"></path></svg><span>Остановить RuOpenRay</span></button>`
+    ? `<button class="service-mode-stop ${ruOpenRayModeBusy ? 'is-busy' : ''}" data-action="stopRuOpenRayMode" title="Остановить режим RuOpenRay: снять перехват и остановить управляемый Xray" aria-label="Остановить RuOpenRay" ${state.firewallSaving || ruOpenRayModeBusy ? 'disabled' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10"></path><path d="M6.35 5.35a8 8 0 1 0 11.3 0"></path></svg><span class="service-mode-stop-label">Стоп</span></button>`
     : '';
   const xrayServiceButtons = [
     !statusLoaded
@@ -2495,7 +2501,7 @@ function render() {
             ${showTopActionPill ? `<span class="pill action-pill"><i></i>${escapeHtml(state.busyLabel || 'Выполняю действие')}</span>` : ''}
             <div class="topbar-meta">
             ${appVersionPill()}
-            <button class="pill xray-version-pill ${xrayUpdate.hasUpdate ? 'has-update' : ''}" type="button" data-action="${state.status?.core?.available ? 'openCoreDialog' : 'openInstallWizard'}" title="${escapeHtml(xrayVersionTitle)}" aria-label="${escapeHtml(xrayVersionTitle)}" ${statusLoaded ? '' : 'disabled'}><i class="dot ${xrayUpdate.hasUpdate ? 'warn' : running ? 'ok' : ''}"></i><span>${escapeHtml(xrayStatusText)}</span>${xrayUpdate.hasUpdate ? '<span class="xray-update-indicator" aria-hidden="true">↑</span>' : ''}</button>
+            <button class="pill xray-version-pill ${xrayUpdate.hasUpdate ? 'has-update' : ''}" type="button" data-action="${state.status?.core?.available ? 'openCoreDialog' : 'openInstallWizard'}" title="${escapeHtml(xrayPillTitle)}" aria-label="${escapeHtml(xrayPillTitle)}" ${statusLoaded ? '' : 'disabled'}><i class="dot ${xrayUpdate.hasUpdate ? 'warn' : running ? 'ok' : ''}"></i><span>${escapeHtml(xrayStatusText)}</span>${xrayUpdate.hasUpdate ? '<span class="xray-update-indicator" aria-hidden="true">↑</span>' : ''}</button>
             <button class="pill profile-pill" data-tab-jump="profiles" type="button" title="Выбрать профиль"><svg class="profile-pill-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.25"></circle><path d="M5.75 19c.75-3.25 3-5 6.25-5s5.5 1.75 6.25 5"></path></svg><span>${escapeHtml(activeProfile)}</span></button>
             </div>
             ${serviceButtons ? `<div class="service-controls" aria-label="Управление сервисом Xray">${serviceButtons}</div>` : ''}
