@@ -133,11 +133,14 @@ func amneziaRoutePlan() map[string]any {
 
 func (s *serverState) amneziaXrayIntegrationStatus() map[string]any {
 	result := map[string]any{
-		"configPath":       s.cfg.ActiveConfig,
-		"proxyOutbounds":   0,
-		"balancers":        0,
-		"rules":            0,
-		"transparentReady": false,
+		"configPath":           s.cfg.ActiveConfig,
+		"proxyOutbounds":       0,
+		"balancers":            0,
+		"rules":                0,
+		"transparentReady":     false,
+		"outAmneziaExists":     false,
+		"outAmneziaMark":       0,
+		"outAmneziaLegacyMark": false,
 	}
 	body, err := os.ReadFile(s.cfg.ActiveConfig)
 	if err != nil {
@@ -156,6 +159,16 @@ func (s *serverState) amneziaXrayIntegrationStatus() map[string]any {
 		item, _ := outbound.(map[string]any)
 		tag := strings.TrimSpace(fmt.Sprint(item["tag"]))
 		protocol := strings.TrimSpace(fmt.Sprint(item["protocol"]))
+		if tag == "out-amnezia" {
+			result["outAmneziaExists"] = true
+			stream, _ := item["streamSettings"].(map[string]any)
+			sockopt, _ := stream["sockopt"].(map[string]any)
+			mark := int(numberAny(sockopt["mark"]))
+			result["outAmneziaMark"] = mark
+			if mark != 0x52000000 {
+				result["outAmneziaLegacyMark"] = true
+			}
+		}
 		if tag != "" && !systemTags[tag] && !systemProtocols[protocol] {
 			proxyOutbounds += 1
 		}
@@ -2551,6 +2564,11 @@ func amneziaWarnings(status map[string]any) []string {
 	}
 	if status["available"] == true && len(amneziaInterfaceNames(status["interfaces"])) == 0 {
 		warnings = append(warnings, "Конфиги или команды AmneziaWG найдены, но активный awg/wg интерфейс не обнаружен.")
+	}
+	xrayInt, _ := status["xrayIntegration"].(map[string]any)
+	if boolMap(xrayInt, "outAmneziaLegacyMark") {
+		mark := int(numberAny(xrayInt["outAmneziaMark"]))
+		warnings = append(warnings, fmt.Sprintf("Выход out-amnezia в активном конфиге Xray использует метку %d (0x%x), а таблица маршрутов AmneziaWG %s ждёт %s. Обновите out-amnezia и примените черновик.", mark, mark, amneziaRouteTable, amneziaFwMark))
 	}
 	return warnings
 }

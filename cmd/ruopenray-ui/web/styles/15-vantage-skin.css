@@ -1690,3 +1690,106 @@ body[data-theme] .subscription-candidate .server-chip {
     gap: 1px;
   }
 }
+
+/* ----------------------------------------------------------- 9. Edge Sparklines & Offline QR Cards */
+
+body[data-theme] .dash-hero .metric-stat.has-spark {
+  padding-bottom: 24px;
+}
+
+body[data-theme] .metric-edge-spark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 20px;
+  display: block;
+  pointer-events: none;
+}
+
+body[data-theme] .metric-edge-spark .spark-area {
+  fill: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+body[data-theme] .metric-edge-spark .spark-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+body[data-theme] .metric-stat.tone-warn .metric-edge-spark .spark-area {
+  fill: color-mix(in srgb, var(--warning) 20%, transparent);
+}
+
+body[data-theme] .metric-stat.tone-warn .metric-edge-spark .spark-line {
+  stroke: var(--warning);
+}
+
+body[data-theme] .metric-stat.tone-danger .metric-edge-spark .spark-area {
+  fill: color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
+body[data-theme] .metric-stat.tone-danger .metric-edge-spark .spark-line {
+  stroke: var(--danger);
+}
+
+/* Server Mode inline offline QR code layout */
+body[data-theme] .server-mode-export-layout.has-qr {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+body[data-theme] .server-mode-export-fields {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body[data-theme] .server-mode-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--s2);
+  text-align: center;
+}
+
+body[data-theme] .server-mode-qr-card .qr-svg {
+  width: 160px;
+  height: 160px;
+  display: block;
+  border-radius: var(--r);
+  border: 1px solid rgba(20, 23, 26, 0.08);
+}
+
+body[data-theme] .server-mode-qr-card span {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+body[data-theme] .amnezia-warning-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  body[data-theme] .server-mode-export-layout.has-qr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body[data-theme] .server-mode-qr-card .qr-svg {
+    width: 184px;
+    height: 184px;
+  }
+}

@@ -1,4 +1,5 @@
 import { proxyDisplayName } from './proxy-label.js';
+import { renderQRSvg } from './qrcode.js';
 
 export function createServerModeView({ state, escapeHtml }) {
   const array = (value) => Array.isArray(value) ? value : [];
@@ -507,23 +508,30 @@ export function createServerModeView({ state, escapeHtml }) {
     if (!data) return '';
     const warnings = array(data.warnings);
     const outboundJson = JSON.stringify(data.outbound || {}, null, 2);
+    const qrSvg = data.uri ? renderQRSvg(data.uri, { label: 'QR-код VLESS-ссылки' }) : '';
     return `<section class="server-mode-export">
       <div class="server-mode-export-head">
         <div>
           <h3>Экспорт клиента</h3>
-          <p>${data.ok === false ? escapeHtml(data.error || 'Не удалось собрать профиль клиента.') : 'VLESS ссылка скопирована в буфер, JSON можно скачать для ручной настройки Xray.'}</p>
+          <p>${data.ok === false ? escapeHtml(data.error || 'Не удалось собрать профиль клиента.') : 'VLESS ссылка скопирована в буфер, QR-код можно сразу отсканировать на телефоне.'}</p>
         </div>
         <button class="btn secondary compact" type="button" data-action="downloadServerModeClientExport" ${data.outbound ? '' : 'disabled'}>Скачать JSON</button>
       </div>
       ${warnings.length ? `<div class="server-mode-export-warnings">${warnings.map((item) => `<span>${escapeHtml(item)}</span>`).join('')}</div>` : ''}
-      ${data.uri ? `<label class="server-mode-export-field"><span>VLESS URI</span><textarea class="input" readonly rows="3">${escapeHtml(data.uri)}</textarea></label>` : ''}
-      ${data.outbound ? `<label class="server-mode-export-field"><span>Xray outbound JSON</span><textarea class="input" readonly rows="8">${escapeHtml(outboundJson)}</textarea></label>` : ''}
+      <div class="server-mode-export-layout ${qrSvg ? 'has-qr' : ''}">
+        ${qrSvg ? `<div class="server-mode-qr-card" data-sensitive>${qrSvg}<span>Сканируйте в v2rayNG / Happ / Hiddify</span></div>` : ''}
+        <div class="server-mode-export-fields">
+          ${data.uri ? `<label class="server-mode-export-field"><span>VLESS URI</span><textarea class="input" readonly rows="3">${escapeHtml(data.uri)}</textarea></label>` : ''}
+          ${data.outbound ? `<label class="server-mode-export-field"><span>Xray outbound JSON</span><textarea class="input" readonly rows="8">${escapeHtml(outboundJson)}</textarea></label>` : ''}
+        </div>
+      </div>
     </section>`;
   }
 
   function awgClientExportPanel() {
     const data = state.serverModeAWGClientExport;
     if (!data?.text) return '';
+    const qrSvg = renderQRSvg(data.text, { label: 'QR-код AmneziaWG client.conf' });
     return `<section class="server-mode-export server-mode-awg-client-export">
       <div class="server-mode-export-head">
         <div>
@@ -533,7 +541,12 @@ export function createServerModeView({ state, escapeHtml }) {
         <button class="btn secondary compact" type="button" data-action="downloadServerModeAWGClientExport">Скачать client.conf</button>
       </div>
       <div class="notice warn compact"><strong>Сохраните файл сейчас</strong><span>После обновления страницы приватный ключ клиента восстановить нельзя — потребуется создать новую пару.</span></div>
-      <label class="server-mode-export-field"><span>Конфигурация клиента</span><textarea class="input" readonly rows="16">${escapeHtml(data.text)}</textarea></label>
+      <div class="server-mode-export-layout ${qrSvg ? 'has-qr' : ''}">
+        ${qrSvg ? `<div class="server-mode-qr-card" data-sensitive>${qrSvg}<span>Сканируйте в приложении AmneziaWG</span></div>` : ''}
+        <div class="server-mode-export-fields">
+          <label class="server-mode-export-field"><span>Конфигурация клиента</span><textarea class="input" readonly rows="14">${escapeHtml(data.text)}</textarea></label>
+        </div>
+      </div>
     </section>`;
   }
 
