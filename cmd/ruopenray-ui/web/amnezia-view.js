@@ -406,9 +406,11 @@ export function createAmneziaView({ state, escapeHtml }) {
   function warningsView(status = {}) {
     const warnings = array(status.warnings);
     if (!warnings.length) return '';
-    return `<details class="amnezia-warning-summary">
+    const legacyMark = Boolean(status.xrayIntegration?.outAmneziaLegacyMark);
+    return `<details class="amnezia-warning-summary" ${legacyMark ? 'open' : ''}>
       <summary><strong>Запуск требует внимания</strong><span>${escapeHtml(`${warnings.length} ${warnings.length === 1 ? 'пункт' : 'пункта'} для проверки`)}</span></summary>
       <ul>${warnings.map((warning) => `<li>${escapeHtml(warning)}</li>`).join('')}</ul>
+      ${legacyMark ? '<div class="amnezia-warning-actions"><button class="btn secondary compact" type="button" data-action="prepareAmneziaXrayOutboundDraft">Обновить out-amnezia → 0x52000000</button></div>' : ''}
     </details>`;
   }
 

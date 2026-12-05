@@ -176,7 +176,18 @@ export function createRuntimeController({
   }
   
   function recordTrafficSample(status = state.status) {
-    const traffic = status?.system?.traffic || {};
+    const sys = status?.system || {};
+    const cpuVal = Number(sys.cpu?.percent);
+    const memVal = Number(sys.memory?.usedPercent);
+    if (Number.isFinite(cpuVal) || Number.isFinite(memVal)) {
+      const prevSys = Array.isArray(state.systemHistory) ? state.systemHistory : [];
+      state.systemHistory = [...prevSys, {
+        at: Date.now(),
+        cpu: Number.isFinite(cpuVal) ? Math.max(0, Math.min(100, cpuVal)) : null,
+        mem: Number.isFinite(memVal) ? Math.max(0, Math.min(100, memVal)) : null
+      }].slice(-36);
+    }
+    const traffic = sys.traffic || {};
     if (!traffic.interface && traffic.rxRate === undefined && traffic.txRate === undefined) return;
     const previous = state.trafficHistory[state.trafficHistory.length - 1];
     const sample = {

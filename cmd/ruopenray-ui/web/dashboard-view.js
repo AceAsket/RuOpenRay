@@ -372,10 +372,13 @@ function dashboardSystemStats(system = {}) {
   const cpuPct = Number(cpu.percent);
   const memPct = Number(memory.usedPercent);
   const diskPct = parseFloat(String(disk.usedPercent || '').replace('%', ''));
+  const sysSamples = Array.isArray(state.systemHistory) ? state.systemHistory : [];
+  const cpuSeries = sysSamples.map((s) => s.cpu).filter((v) => Number.isFinite(v));
+  const memSeries = sysSamples.map((s) => s.mem).filter((v) => Number.isFinite(v));
   return `
     <div class="router-health-metrics">
-      ${metricStat('chip', 'CPU', cpuValue, cpuDetail, Number.isFinite(cpuPct) ? cpuPct : null)}
-      ${metricStat('memory', 'RAM', memoryValue, memoryDetail, Number.isFinite(memPct) ? memPct : null)}
+      ${metricStat('chip', 'CPU', cpuValue, cpuDetail, Number.isFinite(cpuPct) ? cpuPct : null, '', cpuSeries, 100)}
+      ${metricStat('memory', 'RAM', memoryValue, memoryDetail, Number.isFinite(memPct) ? memPct : null, '', memSeries, 100)}
       ${metricStat('uptime', 'Аптайм', fmtUptime(uptime), 'роутер работает', uptime > 0 ? 100 : null, 'ok')}
       ${metricStat('storage', 'Место', diskValue, diskDetail, disk.ok === false || !Number.isFinite(diskPct) ? null : diskPct)}
       ${metricStat('sessions', 'TCP/UDP', sessionsValue, sessionsDetail)}
@@ -771,23 +774,45 @@ function metricIcon(kind) {
   return icons[kind] || icons.chip;
 }
 
-function metricStat(kind, label, value, detail, meterPercent = null, explicitTone = '') {
+function metricEdgeSparkline(values, maxVal = 0) {
+  if (!Array.isArray(values) || values.length < 2) return '';
+  const width = 120;
+  const height = 20;
+  const ceiling = Math.max(maxVal || 0, ...values, 1);
+  const step = width / (values.length - 1);
+  const pts = values.map((val, idx) => {
+    const x = Math.round(idx * step * 10) / 10;
+    const clamped = Math.max(0, Math.min(ceiling, Number(val) || 0));
+    const y = Math.round((height - 2 - (clamped / ceiling) * (height - 4)) * 10) / 10;
+    return `${x},${y}`;
+  });
+  const line = `M${pts.join(' L')}`;
+  const area = `${line} L${width},${height} L0,${height} Z`;
+  return `<svg class="metric-edge-spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area" d="${area}"/><path class="spark-line" d="${line}"/></svg>`;
+}
+
+function metricStat(kind, label, value, detail, meterPercent = null, explicitTone = '', sparkSeries = null, sparkMax = 0) {
   const pct = Number.isFinite(meterPercent) ? Math.max(0, Math.min(100, Math.round(meterPercent))) : null;
   const tone = explicitTone || (pct === null ? '' : pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : 'ok');
-  return `<span class="metric-stat ${tone ? `tone-${tone}` : ''}">
+  const spark = metricEdgeSparkline(sparkSeries, sparkMax);
+  return `<span class="metric-stat ${tone ? `tone-${tone}` : ''} ${spark ? 'has-spark' : ''}">
     <span class="metric-icon">${metricIcon(kind)}</span>
     <div>
       <span>${escapeHtml(label)}</span>
       <strong>${escapeHtml(value)}</strong>
       <small>${escapeHtml(detail)}</small>
     </div>
-    ${pct !== null ? `<i class="metric-edge-bar" aria-hidden="true"><em style="width:${pct}%"></em></i>` : ''}
+    ${spark || (pct !== null ? `<i class="metric-edge-bar" aria-hidden="true"><em style="width:${pct}%"></em></i>` : '')}
   </span>`;
 }
 
 function trafficMetricStat(traffic = {}) {
   const iface = traffic.interface || 'WAN';
-  return `<span class="metric-stat traffic-metric">
+  const rxSeries = (Array.isArray(state.trafficHistory) ? state.trafficHistory : [])
+    .slice(-24)
+    .map((s) => Math.max(0, numberValue(s?.rxRate)));
+  const spark = metricEdgeSparkline(rxSeries, 1024);
+  return `<span class="metric-stat traffic-metric ${spark ? 'has-spark' : ''}">
     <span class="metric-icon">${metricIcon('traffic')}</span>
     <div>
       <span>Трафик · ${escapeHtml(iface)}</span>
@@ -796,6 +821,7 @@ function trafficMetricStat(traffic = {}) {
       <strong title="Отправлено">${escapeHtml(byteSize(traffic.txBytes))} ↑</strong>
       <small>${escapeHtml(byteRate(traffic.txRate))} отдача</small>
     </div>
+    ${spark}
   </span>`;
 }
 

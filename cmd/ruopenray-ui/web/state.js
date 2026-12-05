@@ -255,6 +255,7 @@ export function createInitialState() {
   logIntervalSec: '2',
   dashboardLogsOpen: false,
   trafficHistory: [],
+  systemHistory: [],
   xrayTrafficHistory: [],
   xrayStatsResetAt: globalThis.localStorage?.getItem(xrayStatsResetAtStorageKey) || '',
   logTimer: null,

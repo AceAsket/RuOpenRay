@@ -637,3 +637,34 @@ AllowedIPs = 0.0.0.0/0`
 		t.Fatalf("expected flag-injection host to be rejected, got %#v", pingRes)
 	}
 }
+
+func TestAmneziaLegacyMarkDetection(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	legacyCfg := `{"outbounds":[{"tag":"out-amnezia","protocol":"freedom","streamSettings":{"sockopt":{"mark":20992}}}]}`
+	if err := os.WriteFile(cfgPath, []byte(legacyCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := &serverState{}
+	state.cfg.ActiveConfig = cfgPath
+	xrayInt := state.amneziaXrayIntegrationStatus()
+	if xrayInt["outAmneziaExists"] != true || xrayInt["outAmneziaLegacyMark"] != true || xrayInt["outAmneziaMark"] != 20992 {
+		t.Fatalf("expected legacy mark detection, got %#v", xrayInt)
+	}
+	warns := amneziaWarnings(map[string]any{"xrayIntegration": xrayInt})
+	if len(warns) != 1 || !strings.Contains(warns[0], "0x52000000") {
+		t.Fatalf("expected legacy mark warning, got %#v", warns)
+	}
+
+	modernCfg := `{"outbounds":[{"tag":"out-amnezia","protocol":"freedom","streamSettings":{"sockopt":{"mark":1375731712}}}]}`
+	if err := os.WriteFile(cfgPath, []byte(modernCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	xrayInt = state.amneziaXrayIntegrationStatus()
+	if xrayInt["outAmneziaExists"] != true || xrayInt["outAmneziaLegacyMark"] != false {
+		t.Fatalf("modern 0x52000000 mark must not be flagged legacy: %#v", xrayInt)
+	}
+	if warns := amneziaWarnings(map[string]any{"xrayIntegration": xrayInt}); len(warns) != 0 {
+		t.Fatalf("unexpected warnings for modern mark: %#v", warns)
+	}
+}
