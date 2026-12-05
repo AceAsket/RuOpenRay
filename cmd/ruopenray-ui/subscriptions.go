@@ -106,9 +106,24 @@ func (s *serverState) saveSubscriptionPool(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	active := rsubscription.NormalizeActive(number(payload["active"], 0), len(candidates))
+	sendHWID := boolPayload(payload, "sendHwid", true)
+	var userInfo *rproxy.SubscriptionUserInfo
+	if rawInfo, ok := payload["userInfo"].(map[string]any); ok && len(rawInfo) > 0 {
+		rawBytes, _ := json.Marshal(rawInfo)
+		var parsed rproxy.SubscriptionUserInfo
+		if json.Unmarshal(rawBytes, &parsed) == nil {
+			userInfo = &parsed
+		}
+	}
 	pool := rsubscription.Pool{
 		Tag:           tag,
 		URL:           strings.TrimSpace(fmt.Sprint(payload["url"])),
+		UserAgent:     trimmedPayloadString(payload, "userAgent"),
+		SendHWID:      &sendHWID,
+		Format:        trimmedPayloadString(payload, "format"),
+		ProfileTitle:  trimmedPayloadString(payload, "profileTitle"),
+		UserInfo:      userInfo,
+		Warnings:      stringList(payload["warnings"]),
 		Active:        active,
 		ActiveMissing: false,
 		UpdatedAt:     time.Now().Format(time.RFC3339),
@@ -432,16 +447,19 @@ func (s *serverState) exportSubscriptionCandidates(w http.ResponseWriter, r *htt
 	writeJSON(w, 200, map[string]any{"ok": true, "tag": pool.Tag, "count": len(outbounds), "outbounds": outbounds, "items": items})
 }
 
-func subscriptionOutboundsFromURL(rawURL string) ([]map[string]any, int, error) {
-	links, err := subscriptionLinks(rawURL)
+func (s *serverState) subscriptionPayloadFromURL(rawURL string, userAgent string, sendHWID bool) (subscriptionFetchResult, error) {
+	hwid := ""
+	if sendHWID {
+		hwid = s.stableSubscriptionHWID()
+	}
+	fetched, err := fetchSubscriptionPayload(rawURL, subscriptionFetchOptions{UserAgent: userAgent, SendHWID: sendHWID, HWID: hwid})
 	if err != nil {
-		return nil, 0, err
+		return subscriptionFetchResult{}, err
 	}
-	outbounds, report := rproxy.ParseSubscriptionEntries(links)
-	if report.Skipped > 0 {
-		return nil, len(links), fmt.Errorf("Обновление отменено: пропущено %d из %d записей (запись %d: %s). Рабочие серверы сохранены; подробности доступны в предпросмотре импорта", report.Skipped, report.Total, report.Issues[0].Entry, report.Issues[0].Message)
+	if fetched.Payload.Report.Skipped > 0 {
+		return fetched, fmt.Errorf("Обновление отменено: пропущено %d из %d записей (запись %d: %s). Рабочие серверы сохранены; подробности доступны в предпросмотре импорта", fetched.Payload.Report.Skipped, fetched.Payload.Report.Total, fetched.Payload.Report.Issues[0].Entry, fetched.Payload.Report.Issues[0].Message)
 	}
-	return outbounds, len(links), nil
+	return fetched, nil
 }
 
 func sameSubscriptionCandidate(a map[string]any, b map[string]any) bool {
@@ -484,10 +502,12 @@ func (s *serverState) refreshSubscriptionPoolInStore(store rsubscription.Store, 
 	if rawURL == "" || rawURL == "<nil>" {
 		return store, map[string]any{"ok": false, "status": 400, "tag": pool.Tag, "error": "У подписки нет URL для обновления"}
 	}
-	candidates, links, err := subscriptionOutboundsFromURL(rawURL)
+	fetched, err := s.subscriptionPayloadFromURL(rawURL, pool.UserAgent, rsubscription.PoolSendHWID(pool))
 	if err != nil {
 		return store, map[string]any{"ok": false, "status": 500, "tag": pool.Tag, "error": err.Error()}
 	}
+	candidates := fetched.Payload.Outbounds
+	links := fetched.Payload.Report.Total
 	if len(candidates) == 0 {
 		return store, map[string]any{"ok": false, "status": 400, "tag": pool.Tag, "error": "В подписке не найдены поддерживаемые серверы", "links": links}
 	}
@@ -495,6 +515,14 @@ func (s *serverState) refreshSubscriptionPoolInStore(store rsubscription.Store, 
 	previousActive := store.Pools[poolIndex]
 	preserve := preserveSubscriptionActive(previousActive, candidates)
 	pool.URL = rawURL
+	pool.Format = fetched.Payload.Format
+	if fetched.ProfileTitle != "" {
+		pool.ProfileTitle = fetched.ProfileTitle
+	}
+	if fetched.UserInfo != nil {
+		pool.UserInfo = fetched.UserInfo
+	}
+	pool.Warnings = fetched.Payload.Warnings
 	pool.Candidates = candidates
 	pool.Active = preserve.active
 	pool.ActiveMissing = !preserve.preserved && preserve.missingCandidate != nil

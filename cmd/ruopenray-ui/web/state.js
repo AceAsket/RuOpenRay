@@ -230,6 +230,8 @@ export function createInitialState() {
   importCountrySearch: '',
   importPreview: null,
   subscriptionUrl: '',
+  subscriptionUserAgent: '',
+  subscriptionSendHwid: true,
   subscriptionAuthEnabled: false,
   subscriptionAuthUser: '',
   subscriptionAuthPassword: '',

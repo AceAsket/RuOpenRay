@@ -449,14 +449,54 @@ func (s *serverState) importLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "outbound": outbound, "profile": savedName})
 }
 
-func subscriptionLinks(rawURL string) ([]string, error) {
+type subscriptionFetchOptions struct {
+	UserAgent string
+	SendHWID  bool
+	HWID      string
+}
+
+type subscriptionFetchResult struct {
+	RawBody      string
+	Payload      rproxy.SubscriptionPayloadResult
+	UserInfo     *rproxy.SubscriptionUserInfo
+	ProfileTitle string
+}
+
+func (s *serverState) stableSubscriptionHWID() string {
+	if s.cfg.DataDir != "" {
+		hwidPath := filepath.Join(s.cfg.DataDir, "subscription-hwid.txt")
+		if raw, err := os.ReadFile(hwidPath); err == nil {
+			if clean := strings.TrimSpace(string(raw)); len(clean) >= 12 {
+				return clean
+			}
+		}
+		hwid := deriveRouterHWID()
+		_ = os.MkdirAll(s.cfg.DataDir, 0o700)
+		_ = writeFileAtomic(hwidPath, []byte(hwid+"\n"), 0o600)
+		return hwid
+	}
+	return deriveRouterHWID()
+}
+
+func deriveRouterHWID() string {
+	for _, path := range []string{"/etc/machine-id", "/sys/class/net/br-lan/address", "/sys/class/net/eth0/address"} {
+		if raw, err := os.ReadFile(path); err == nil {
+			if clean := strings.TrimSpace(string(raw)); clean != "" {
+				return strings.ToUpper(sha256Hex("ruopenray-hwid:" + clean)[:16])
+			}
+		}
+	}
+	return strings.ToUpper(sha256Hex("ruopenray-hwid:" + randomToken())[:16])
+}
+
+func fetchSubscriptionPayload(rawURL string, opts subscriptionFetchOptions) (subscriptionFetchResult, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if _, err := validateExternalURL(rawURL, false); err != nil {
-		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
+		return subscriptionFetchResult{}, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
+		return subscriptionFetchResult{}, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
 	}
 	user := parsed.User
 	if user != nil {
@@ -464,7 +504,18 @@ func subscriptionLinks(rawURL string) ([]string, error) {
 	}
 	req, err := http.NewRequest(http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
+		return subscriptionFetchResult{}, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
+	}
+	ua := strings.TrimSpace(opts.UserAgent)
+	if ua == "" {
+		ua = "RuOpenRay/" + appVersion
+	}
+	req.Header.Set("User-Agent", ua)
+	if opts.SendHWID && strings.TrimSpace(opts.HWID) != "" {
+		req.Header.Set("x-hwid", strings.TrimSpace(opts.HWID))
+		req.Header.Set("x-device-os", "OpenWrt")
+		req.Header.Set("x-ver-os", appVersion)
+		req.Header.Set("x-device-model", "OpenWrt-Router")
 	}
 	if user != nil {
 		username := user.Username()
@@ -475,33 +526,85 @@ func subscriptionLinks(rawURL string) ([]string, error) {
 	defer cleanup()
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
+		return subscriptionFetchResult{}, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("subscription HTTP %d", resp.StatusCode)
+		return subscriptionFetchResult{}, fmt.Errorf("subscription HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024+1))
 	if err != nil || len(body) > 2*1024*1024 {
-		return nil, fmt.Errorf("подписка не прочитана полностью или превышает 2 МиБ")
+		return subscriptionFetchResult{}, fmt.Errorf("подписка не прочитана полностью или превышает 2 МиБ")
 	}
-	return rproxy.SubscriptionEntries(string(body)), nil
+	return subscriptionFetchResult{
+		RawBody:      string(body),
+		Payload:      rproxy.ParseSubscriptionPayload(string(body)),
+		UserInfo:     rproxy.ParseSubscriptionUserInfo(resp.Header.Get("Subscription-Userinfo")),
+		ProfileTitle: rproxy.DecodeProfileTitle(resp.Header.Get("Profile-Title")),
+	}, nil
+}
+
+func subscriptionLinks(rawURL string) ([]string, error) {
+	res, err := fetchSubscriptionPayload(rawURL, subscriptionFetchOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return rproxy.SubscriptionEntries(res.RawBody), nil
+}
+
+func (s *serverState) subscriptionFetchOpts(payload map[string]any, fallbackUA string, fallbackSendHWID bool) subscriptionFetchOptions {
+	ua := trimmedPayloadString(payload, "userAgent")
+	if ua == "" {
+		ua = strings.TrimSpace(fallbackUA)
+	}
+	sendHWID := boolPayload(payload, "sendHwid", fallbackSendHWID)
+	hwid := ""
+	if sendHWID {
+		hwid = s.stableSubscriptionHWID()
+	}
+	return subscriptionFetchOptions{UserAgent: ua, SendHWID: sendHWID, HWID: hwid}
 }
 
 func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 	payload, _ := readJSON(w, r)
 	if rawURL := strings.TrimSpace(fmt.Sprint(payload["url"])); rawURL != "" && rawURL != "<nil>" {
-		links, err := subscriptionLinks(rawURL)
+		fetched, err := fetchSubscriptionPayload(rawURL, s.subscriptionFetchOpts(payload, "", true))
 		if err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 		var items []map[string]any
-		outbounds, report := rproxy.ParseSubscriptionEntries(links)
-		for _, outbound := range outbounds {
+		for _, outbound := range fetched.Payload.Outbounds {
 			items = append(items, rproxy.OutboundSummary(outbound))
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "source": "subscription", "links": len(links), "items": items, "outbounds": outbounds, "report": report})
+		resp := map[string]any{
+			"ok":        true,
+			"source":    "subscription",
+			"format":    fetched.Payload.Format,
+			"links":     fetched.Payload.Report.Total,
+			"items":     items,
+			"outbounds": fetched.Payload.Outbounds,
+			"report":    fetched.Payload.Report,
+		}
+		if len(fetched.Payload.Balancers) > 0 {
+			resp["balancers"] = fetched.Payload.Balancers
+		}
+		if fetched.Payload.Observatory != nil {
+			resp["observatory"] = fetched.Payload.Observatory
+		}
+		if fetched.Payload.BurstObservatory != nil {
+			resp["burstObservatory"] = fetched.Payload.BurstObservatory
+		}
+		if len(fetched.Payload.Warnings) > 0 {
+			resp["warnings"] = fetched.Payload.Warnings
+		}
+		if fetched.UserInfo != nil {
+			resp["userInfo"] = fetched.UserInfo
+		}
+		if fetched.ProfileTitle != "" {
+			resp["profileTitle"] = fetched.ProfileTitle
+		}
+		writeJSON(w, 200, resp)
 		return
 	}
 	outbound, err := rproxy.ParseShareLink(fmt.Sprint(payload["link"]))
@@ -517,7 +620,7 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 
 func (s *serverState) importSubscription(w http.ResponseWriter, r *http.Request) {
 	payload, _ := readJSON(w, r)
-	links, err := subscriptionLinks(fmt.Sprint(payload["url"]))
+	fetched, err := fetchSubscriptionPayload(fmt.Sprint(payload["url"]), s.subscriptionFetchOpts(payload, "", true))
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -529,24 +632,63 @@ func (s *serverState) importSubscription(w http.ResponseWriter, r *http.Request)
 	}
 	outbounds := asArray(cfg["outbounds"])
 	var imported []map[string]any
-	parsed, report := rproxy.ParseSubscriptionEntries(links)
-	for _, outbound := range parsed {
+	for _, outbound := range fetched.Payload.Outbounds {
 		outbounds = removeOutboundByTag(outbounds, fmt.Sprint(outbound["tag"]))
 		outbounds = append([]any{outbound}, outbounds...)
 		imported = append(imported, rproxy.OutboundSummary(outbound))
 	}
 	if len(imported) == 0 {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "В подписке не найдены поддерживаемые ссылки; проверьте отчёт импорта", "report": report})
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "В подписке не найдены поддерживаемые серверы; проверьте отчёт импорта", "report": fetched.Payload.Report})
 		return
 	}
 	cfg["outbounds"] = outbounds
-	name := profileNameFallback(fmt.Sprint(payload["profileName"]), fmt.Sprint(imported[0]["tag"]), profileNameFromURL(fmt.Sprint(payload["url"])), "subscription")
+	mergeImportedSubscriptionRouting(cfg, fetched.Payload)
+	name := profileNameFallback(fmt.Sprint(payload["profileName"]), fetched.ProfileTitle, fmt.Sprint(imported[0]["tag"]), profileNameFromURL(fmt.Sprint(payload["url"])), "subscription")
 	savedName, err := s.saveProfileConfig(name, cfg)
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "profile": savedName, "imported": imported, "report": report})
+	resp := map[string]any{"ok": true, "profile": savedName, "format": fetched.Payload.Format, "imported": imported, "report": fetched.Payload.Report}
+	if len(fetched.Payload.Warnings) > 0 {
+		resp["warnings"] = fetched.Payload.Warnings
+	}
+	if fetched.UserInfo != nil {
+		resp["userInfo"] = fetched.UserInfo
+	}
+	writeJSON(w, 200, resp)
+}
+
+func mergeImportedSubscriptionRouting(cfg map[string]any, parsed rproxy.SubscriptionPayloadResult) {
+	if len(parsed.Balancers) > 0 {
+		routing, _ := cfg["routing"].(map[string]any)
+		if routing == nil {
+			routing = map[string]any{}
+			cfg["routing"] = routing
+		}
+		existing := asArray(routing["balancers"])
+		replaced := map[string]bool{}
+		for _, bal := range parsed.Balancers {
+			replaced[fmt.Sprint(bal["tag"])] = true
+		}
+		next := []any{}
+		for _, item := range existing {
+			if obj, ok := item.(map[string]any); ok && replaced[fmt.Sprint(obj["tag"])] {
+				continue
+			}
+			next = append(next, item)
+		}
+		for _, bal := range parsed.Balancers {
+			next = append(next, bal)
+		}
+		routing["balancers"] = next
+	}
+	if parsed.Observatory != nil && cfg["observatory"] == nil {
+		cfg["observatory"] = parsed.Observatory
+	}
+	if parsed.BurstObservatory != nil && cfg["burstObservatory"] == nil {
+		cfg["burstObservatory"] = parsed.BurstObservatory
+	}
 }
 
 func asArray(value any) []any {

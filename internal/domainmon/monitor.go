@@ -45,17 +45,22 @@ type Device struct {
 }
 
 type Aggregate struct {
-	Host       string   `json:"host"`
-	Hits       int      `json:"hits"`
-	TCP        int      `json:"tcp"`
-	UDP        int      `json:"udp"`
-	FirstSeen  string   `json:"firstSeen"`
-	LastSeen   string   `json:"lastSeen"`
-	LastSeenTs int64    `json:"lastSeenTs"`
-	Protocols  []string `json:"protocols"`
-	Outbounds  []string `json:"outbounds"`
-	Devices    []Device `json:"devices"`
-	Samples    []Event  `json:"samples"`
+	Host          string   `json:"host"`
+	Hits          int      `json:"hits"`
+	TCP           int      `json:"tcp"`
+	UDP           int      `json:"udp"`
+	Errors        int      `json:"errors,omitempty"`
+	BurstRate     float64  `json:"burstRate,omitempty"`
+	Anomaly       string   `json:"anomaly,omitempty"`
+	AnomalyScore  int      `json:"anomalyScore,omitempty"`
+	AnomalyDetail string   `json:"anomalyDetail,omitempty"`
+	FirstSeen     string   `json:"firstSeen"`
+	LastSeen      string   `json:"lastSeen"`
+	LastSeenTs    int64    `json:"lastSeenTs"`
+	Protocols     []string `json:"protocols"`
+	Outbounds     []string `json:"outbounds"`
+	Devices       []Device `json:"devices"`
+	Samples       []Event  `json:"samples"`
 
 	deviceHits map[string]*Device
 	protocols  map[string]bool
@@ -403,6 +408,9 @@ func AggregateDomainEvents(events []Event) []Aggregate {
 		if event.Protocol == "UDP" {
 			item.UDP++
 		}
+		if isAnomalyErrorEvent(event) {
+			item.Errors++
+		}
 		if event.Protocol != "" {
 			item.protocols[event.Protocol] = true
 		}
@@ -436,6 +444,7 @@ func AggregateDomainEvents(events []Event) []Aggregate {
 			item.Devices = append(item.Devices, *device)
 		}
 		sort.SliceStable(item.Devices, func(i, j int) bool { return item.Devices[i].Hits > item.Devices[j].Hits })
+		classifyAggregateAnomaly(item)
 		item.deviceHits = nil
 		item.protocols = nil
 		item.outbounds = nil
@@ -518,11 +527,123 @@ func Stats(events []Event, domains []Aggregate) map[string]any {
 	}
 	topDomain := ""
 	topHits := 0
+	anomalies := 0
+	for _, domain := range domains {
+		if domain.Anomaly != "" {
+			anomalies++
+		}
+	}
 	if len(domains) > 0 {
 		topDomain = domains[0].Host
 		topHits = domains[0].Hits
 	}
-	return map[string]any{"total": len(events), "tcp": tcp, "udp": udp, "uniqueDomains": len(domains), "topDomain": topDomain, "topHits": topHits}
+	return map[string]any{"total": len(events), "tcp": tcp, "udp": udp, "uniqueDomains": len(domains), "anomalies": anomalies, "topDomain": topDomain, "topHits": topHits}
+}
+
+func Anomalies(domains []Aggregate) []Aggregate {
+	out := []Aggregate{}
+	for _, item := range domains {
+		if item.Anomaly != "" {
+			out = append(out, item)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].AnomalyScore != out[j].AnomalyScore {
+			return out[i].AnomalyScore > out[j].AnomalyScore
+		}
+		return out[i].Hits > out[j].Hits
+	})
+	if len(out) > 32 {
+		out = out[:32]
+	}
+	return out
+}
+
+func isAnomalyErrorEvent(event Event) bool {
+	if event.Source == "adguard" {
+		return false
+	}
+	lower := strings.ToLower(event.Raw)
+	for _, marker := range []string{"rejected", "failed to", "i/o timeout", "context canceled", "connection reset", "unexpected eof", "broken pipe", "refused"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyAggregateAnomaly(item *Aggregate) {
+	if item == nil || item.Hits <= 0 {
+		return
+	}
+	netHits := item.TCP + item.UDP
+	spanSec := 0.0
+	if item.firstTs > 0 && item.LastSeenTs > item.firstTs {
+		spanSec = float64(item.LastSeenTs-item.firstTs) / float64(time.Second)
+	}
+	if netHits >= 10 {
+		windowMin := spanSec / 60.0
+		if windowMin < 0.25 {
+			windowMin = 0.25
+		}
+		rate := float64(netHits) / windowMin
+		item.BurstRate = float64(int(rate*10+0.5)) / 10
+	}
+
+	routeOutbounds := []string{}
+	for _, out := range item.Outbounds {
+		if out == "" || out == "dns-out" || strings.HasPrefix(out, "adguard") {
+			continue
+		}
+		routeOutbounds = append(routeOutbounds, out)
+	}
+
+	errRatio := float64(item.Errors) / float64(item.Hits)
+	switch {
+	case item.Errors >= 10 || (item.Errors >= 3 && errRatio >= 0.30):
+		pct := int(errRatio*100 + 0.5)
+		item.Anomaly = "error-storm"
+		item.AnomalyScore = 100 + item.Errors
+		item.AnomalyDetail = fmtInt(item.Errors) + " ошибок/обрывов из " + fmtInt(item.Hits) + " (" + fmtInt(pct) + "%)"
+	case netHits >= 25 && (spanSec == 0 || spanSec <= 120):
+		item.Anomaly = "retry-storm"
+		item.AnomalyScore = 80 + netHits
+		spanLabel := "короткое окно"
+		if spanSec >= 1 {
+			spanLabel = fmtInt(int(spanSec+0.5)) + " с"
+		}
+		item.AnomalyDetail = "Шторм повторов: " + fmtInt(netHits) + " подключений за " + spanLabel + " (возможен обрыв или ротация IP)"
+	case len(routeOutbounds) >= 2 && item.Hits >= 4:
+		item.Anomaly = "outbound-flap"
+		item.AnomalyScore = 60 + len(routeOutbounds)*5
+		item.AnomalyDetail = "Прыгает между выходами: " + strings.Join(routeOutbounds, ", ")
+	case item.Errors >= 2:
+		item.Anomaly = "errors"
+		item.AnomalyScore = 40 + item.Errors
+		item.AnomalyDetail = "Замечены ошибки/отказы: " + fmtInt(item.Errors) + " из " + fmtInt(item.Hits)
+	}
+}
+
+func fmtInt(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	buf := [20]byte{}
+	pos := len(buf)
+	for v > 0 {
+		pos--
+		buf[pos] = byte('0' + v%10)
+		v /= 10
+	}
+	if neg {
+		pos--
+		buf[pos] = '-'
+	}
+	return string(buf[pos:])
 }
 
 func parseB4SNITimestamp(value string, now time.Time) time.Time {

@@ -1,0 +1,100 @@
+package proxy
+
+import (
+	"encoding/base64"
+	"testing"
+)
+
+func TestParseXrayJSONSubscriptionAndFallbackGuard(t *testing.T) {
+	raw := `{
+		"observatory": {"subjectSelector": ["de-"], "probeUrl": "https://www.gstatic.com/generate_204"},
+		"outbounds": [
+			{
+				"tag": "🇩🇪 DE-XHTTP",
+				"protocol": "vless",
+				"settings": {"vnext": [{"address": "de.example.com", "port": 443, "users": [{"id": "11111111-1111-1111-1111-111111111111"}]}]},
+				"streamSettings": {"network": "XHTTP", "XHTTPSettings": {"path": "/x"}}
+			},
+			{"tag": "direct-out", "protocol": "freedom"}
+		],
+		"routing": {
+			"balancers": [
+				{"tag": "auto-ping", "selector": ["DE-XHTTP"], "strategy": {"type": "leastPing"}, "fallbackTag": "direct-out"}
+			]
+		}
+	}`
+	res := ParseSubscriptionPayload(raw)
+	if res.Format != "xray_json" {
+		t.Fatalf("format = %q, want xray_json", res.Format)
+	}
+	if len(res.Outbounds) != 1 || res.Report.Accepted != 1 || res.Report.Skipped != 0 {
+		t.Fatalf("unexpected outbounds/report: %+v", res)
+	}
+	stream, _ := res.Outbounds[0]["streamSettings"].(map[string]any)
+	if stream["network"] != "xhttp" || stream["xhttpSettings"] == nil || stream["XHTTPSettings"] != nil {
+		t.Fatalf("expected case-normalized xhttpSettings, got %#v", stream)
+	}
+	if res.Observatory == nil {
+		t.Fatal("expected observatory to be extracted")
+	}
+	if len(res.Balancers) != 1 || res.Balancers[0]["fallbackTag"] != "block" {
+		t.Fatalf("expected fallbackTag rewritten to block, got %#v", res.Balancers)
+	}
+	if len(res.Warnings) == 0 {
+		t.Fatal("expected leak protection warning when rewriting fallbackTag")
+	}
+}
+
+func TestParseClashYAMLSubscriptionBlockAndFlow(t *testing.T) {
+	raw := `
+mixed-port: 7890
+proxies:
+  - {name: "🇩🇪 DE Reality", type: vless, server: de.example.com, port: 443, uuid: 11111111-1111-1111-1111-111111111111, network: tcp, flow: xtls-rprx-vision, servername: yahoo.com, client-fingerprint: chrome, reality-opts: {public-key: PUBKEY123, short-id: abcd}}
+  - name: "NL Trojan"
+    type: trojan
+    server: nl.example.com
+    port: 443
+    password: secret
+    sni: nl.example.com
+    network: ws
+    ws-opts:
+      path: /ws
+  - {name: "Bad Insecure", type: trojan, server: bad.example.com, port: 443, password: x, skip-cert-verify: true}
+proxy-groups:
+  - name: Auto
+    type: url-test
+`
+	res := ParseSubscriptionPayload(raw)
+	if res.Format != "clash_yaml" {
+		t.Fatalf("format = %q, want clash_yaml", res.Format)
+	}
+	if res.Report.Total != 3 || res.Report.Accepted != 2 || res.Report.Skipped != 1 {
+		t.Fatalf("unexpected report: %+v", res.Report)
+	}
+	first := res.Outbounds[0]
+	if first["protocol"] != "vless" || first["country"] != "DE" {
+		t.Fatalf("unexpected first outbound: %#v", first)
+	}
+	stream, _ := first["streamSettings"].(map[string]any)
+	if stream["security"] != "reality" {
+		t.Fatalf("expected reality security, got %#v", stream)
+	}
+	second := res.Outbounds[1]
+	if second["protocol"] != "trojan" {
+		t.Fatalf("unexpected second outbound: %#v", second)
+	}
+}
+
+func TestParseSubscriptionUserInfoAndProfileTitle(t *testing.T) {
+	info := ParseSubscriptionUserInfo("upload=1073741824; download=2147483648; total=10737418240; expire=1893456000")
+	if info == nil || info.Used != 3221225472 || info.UsedPercent != 30 || info.Expire != 1893456000 {
+		t.Fatalf("unexpected userinfo: %+v", info)
+	}
+	if ParseSubscriptionUserInfo("") != nil {
+		t.Fatal("empty header should return nil")
+	}
+	b64Title := "base64:" + base64.StdEncoding.EncodeToString([]byte("CloudOne Sub"))
+	if got := DecodeProfileTitle(b64Title); got != "CloudOne Sub" {
+		t.Fatalf("DecodeProfileTitle = %q, want CloudOne Sub", got)
+	}
+}

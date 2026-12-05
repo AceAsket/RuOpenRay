@@ -5,6 +5,7 @@ import { countryFlagMarkup, countryNames, serverLocation } from './server-locati
 import { fragmentOutboundDetail, isFragmentOutboundTag, serviceOutboundLabel } from './outbound-tags.js';
 import { proxyDisplayName } from './proxy-label.js';
 import { humanServerValidationReason, serverValidationIssue } from './server-validation-state.js';
+import { byteSize } from './formatters.js';
 
 export function createServersView(deps) {
   const {
@@ -211,17 +212,37 @@ function subscriptionPoolCard(pool) {
       : 'активный сервер не выбран';
   const missingText = [missingName, [missing?.address, missing?.port].filter(Boolean).join(':')].filter(Boolean).join(' · ');
   const canConnect = Boolean(active?.tag) && !activeMissing;
+  const quota = pool?.userInfo || null;
+  const quotaPct = Number(quota?.usedPercent || 0);
+  const quotaExpired = Boolean(quota?.expire && quota.expire * 1000 < Date.now());
+  const quotaTone = quotaExpired || quotaPct >= 95 ? 'bad' : quotaPct >= 80 ? 'warn' : '';
+  const quotaText = quota
+    ? [
+      quota.total > 0 ? `${byteSize(quota.used || 0)} / ${byteSize(quota.total)} (${quotaPct}%)` : byteSize(quota.used || 0),
+      quota.expire ? `${quotaExpired ? 'истекла' : 'до'} ${new Date(quota.expire * 1000).toLocaleDateString('ru-RU')}` : ''
+    ].filter(Boolean).join(' · ')
+    : '';
+  const poolBadges = [
+    pool?.format && pool.format !== 'links' ? pool.format : '',
+    pool?.userAgent ? `UA: ${pool.userAgent}` : '',
+    pool?.sendHwid === false ? 'без HWID' : ''
+  ].filter(Boolean);
   return `<article class="server-row subscription-pool-row">
     <div class="server-identity">
       <span class="server-protocol">pool</span>
       <div class="server-main">
-        <strong>${escapeHtml(proxyDisplayName(tag || 'subscription', state.serverMeta?.[tag]))}</strong>
+        <strong>${escapeHtml(proxyDisplayName(tag || 'subscription', state.serverMeta?.[tag]))}${pool?.profileTitle ? ` <small class="muted">(${escapeHtml(pool.profileTitle)})</small>` : ''}</strong>
         <span>${escapeHtml(pool?.url || 'subscription URL')}</span>
+        ${poolBadges.length ? `<small>${escapeHtml(poolBadges.join(' · '))}</small>` : ''}
       </div>
     </div>
     <div class="server-health">
       <span class="check-badge ok">${escapeHtml(`${pool?.count || 0} кандидатов`)}</span>
       <small>${escapeHtml(activeText)}</small>
+      ${quotaText ? `<div class="subscription-quota-bar">
+        <small>${escapeHtml(quotaText)}</small>
+        ${quota?.total > 0 ? `<div class="subscription-quota-track ${quotaTone}"><i style="width:${Math.min(100, Math.max(0, quotaPct))}%"></i></div>` : ''}
+      </div>` : ''}
     </div>
     <div class="server-actions">
       ${serverActionButton({ label: 'Обновить список серверов подписки', icon: 'refresh', attrs: `data-action="refreshSubscription" data-subscription-refresh="${escapeHtml(tag)}"` })}

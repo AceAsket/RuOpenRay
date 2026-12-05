@@ -250,6 +250,7 @@ function domainMonitorFilterBar() {
   const counts = domainMonitorFilterCounts();
   const filters = [
     ['domains', 'Домены', counts.domains],
+    ['anomalies', 'Проблемные', counts.anomalies],
     ['ip', 'IP', counts.ip],
     ['dns', 'DNS', counts.dns],
     ['tcp', 'TCP', counts.tcp],
@@ -257,8 +258,13 @@ function domainMonitorFilterBar() {
     ['all', 'Все', counts.all]
   ];
   return `
+    ${counts.anomalies > 0 && state.domainMonitorFilter !== 'anomalies' ? `<div class="settings-warning compact domain-anomaly-banner">
+      <strong>Найдены проблемные хосты (${counts.anomalies})</strong>
+      <span>Обнаружены частые обрывы, штормы повторов или переключение между выходами.</span>
+      <button type="button" class="btn secondary compact" data-domain-filter="anomalies">Показать проблемные</button>
+    </div>` : ''}
     <div class="domain-monitor-filters" role="group" aria-label="Фильтр событий монитора">
-      ${filters.map(([value, label, count]) => `<button type="button" class="${state.domainMonitorFilter === value ? 'active' : ''}" data-domain-filter="${value}" aria-pressed="${state.domainMonitorFilter === value}">
+      ${filters.map(([value, label, count]) => `<button type="button" class="${state.domainMonitorFilter === value ? 'active' : ''}${value === 'anomalies' && count > 0 ? ' is-anomaly-filter' : ''}" data-domain-filter="${value}" aria-pressed="${state.domainMonitorFilter === value}">
         <span class="domain-monitor-filter-label">${label}</span>
         <strong class="domain-monitor-filter-count">${Number(count || 0).toLocaleString('ru-RU')}</strong>
       </button>`).join('')}
@@ -446,10 +452,11 @@ function domainMonitorItemHtml(item, { event = false } = {}) {
   const kind = domainMonitorKind(host);
   const hits = event ? 1 : Number(item.hits || 0);
   const time = event ? item.time : item.lastSeen;
-  return `<article class="domain-monitor-item ${kind.tone}">
+  const anomaly = !event && item.anomaly ? item.anomaly : '';
+  return `<article class="domain-monitor-item ${kind.tone}${anomaly ? ` is-anomaly anomaly-${escapeHtml(anomaly)}` : ''}">
     <div class="domain-monitor-kind">${kind.label}</div>
     <div class="domain-monitor-main">
-      <strong>${escapeHtml(host)}</strong>
+      <strong>${escapeHtml(host)}${anomaly ? ` <span class="domain-anomaly-badge" title="${escapeHtml(item.anomalyDetail || anomaly)}">${escapeHtml(item.anomalyDetail || 'Аномалия')}</span>` : ''}</strong>
       <small>${escapeHtml(domainMonitorDeviceLine(item))}</small>
       <div class="domain-monitor-device-filter-chips">${domainMonitorDeviceFilterChips(item)}</div>
     </div>

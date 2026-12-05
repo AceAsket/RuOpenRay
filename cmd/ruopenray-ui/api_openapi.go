@@ -143,6 +143,7 @@ func apiEndpoints() []apiEndpoint {
 
 		{"get", "/routing/disabled", "Routing", "List disabled route rules", "", "", "Object"},
 		{"post", "/routing/disabled", "Routing", "Save disabled route rules", "", "GenericObject", "Object"},
+		{"post", "/routing/explain", "Routing", "Explain routing rule match", "Evaluates routing rules top-to-bottom for a domain or IP, including Go regexp, geosite/geoip/ext DAT lookups, uncertain earlier rules, and later shadowed matches.", "GenericObject", "Object"},
 		{"get", "/routing/names", "Routing", "Get route names/groups", "", "", "Object"},
 		{"post", "/routing/names", "Routing", "Save route names/groups", "", "GenericObject", "Object"},
 		{"get", "/routing/presets", "Routing", "List route scenarios", "Returns built-in/local/Git scenarios with icons and source metadata.", "", "Object"},

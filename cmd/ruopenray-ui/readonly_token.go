@@ -90,7 +90,7 @@ func (s *serverState) validReadOnlyToken(token string) bool {
 }
 
 func isReadOnlyAllowedRequest(method, path string) bool {
-	if path == "/mcp" && method == http.MethodPost {
+	if (path == "/mcp" || path == "/routing/explain") && method == http.MethodPost {
 		return true
 	}
 	return method == http.MethodGet && isReadOnlyAllowedPath(path)

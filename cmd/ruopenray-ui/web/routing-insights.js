@@ -186,22 +186,51 @@ export function explainRoute(config, raw, context = {}) {
 }
 
 export function routeExplanationView(state, escapeHtml) {
-  const result = state.routeExplainInput ? explainRoute(state.config || {}, state.routeExplainInput, state.routeExplainContext || {}) : null;
-  const label = (target) => target.replace(/^outbound:/, '').replace(/^balancer:/, 'Балансировщик · ');
+  const remote = state.routeExplainRemote || null;
+  const localResult = !remote && state.routeExplainInput ? explainRoute(state.config || {}, state.routeExplainInput, state.routeExplainContext || {}) : null;
+  const label = (target) => String(target || '').replace(/^outbound:/, '').replace(/^balancer:/, 'Балансировщик · ');
   const context = state.routeExplainContext || {};
+  const busy = Boolean(state.routeExplainLoading);
+  let body = '';
+  if (remote) {
+    if (remote.ok === false || remote.error) {
+      body = `<p role="alert">${escapeHtml(remote.error || 'Не удалось проверить маршрут')}</p>`;
+    } else {
+      const matched = remote.matched;
+      const shadowed = Array.isArray(remote.shadowedMatches) ? remote.shadowedMatches : [];
+      const uncertain = Array.isArray(remote.uncertainEarlier) ? remote.uncertainEarlier : [];
+      const trace = Array.isArray(remote.trace) ? remote.trace : [];
+      const matchedBy = Array.isArray(matched?.matchedBy) && matched.matchedBy.length ? ` · совпало по: ${matched.matchedBy.join(', ')}` : '';
+      body = `
+        <div class="route-explain-verdict ${matched ? (remote.uncertain ? 'warn' : 'ok') : 'warn'}">
+          <strong>${remote.uncertain ? 'Выше есть правила, которым не хватает контекста (устройство/порт/DNS).' : matched ? `Сработало правило №${matched.ruleNumber} → ${escapeHtml(label(matched.destination))}` : `Совпадений нет · по умолчанию → ${escapeHtml(remote.fallback || 'первый outbound не задан')}`}</strong>
+          <span>${matched ? `${remote.uncertain ? `Первое точное совпадение: №${matched.ruleNumber} → ${escapeHtml(label(matched.destination))}` : 'Точная проверка на роутере (Go regexp + geosite/geoip DAT)'}${escapeHtml(matchedBy)}` : `Проверено правил: ${Number(remote.rulesScanned || 0)}`}</span>
+        </div>
+        <small>Номера включают служебные правила. Стратегия DNS: ${escapeHtml(remote.strategy || 'AsIs')}. Балансировщик выбирает конкретный сервер во время соединения.</small>
+        ${shadowed.length ? `<div class="settings-warning compact route-explain-shadowed">
+          <strong>Перекрытые правила ниже (${shadowed.length})</strong>
+          <span>Эти правила тоже подходят под ${escapeHtml(remote.domain || remote.ip || remote.target || '')}, но не сработают, потому что выше уже сработало правило №${matched?.ruleNumber || '?'}:</span>
+          <ul>${shadowed.slice(0, 8).map((row) => `<li>№${row.ruleNumber} → ${escapeHtml(label(row.destination))}${row.matchedBy?.length ? ` (${escapeHtml(row.matchedBy.join(', '))})` : ''}</li>`).join('')}</ul>
+        </div>` : ''}
+        ${uncertain.length || trace.length ? `<ol class="route-explain-trace">${trace.map((row) => `<li>№${row.ruleNumber}: ${row.status === 'match' ? `совпадает (${escapeHtml((row.matchedBy || []).join(', '))})` : `нужны данные: ${escapeHtml((row.missing || []).join(', '))}`} → ${escapeHtml(label(row.destination))}</li>`).join('')}</ol>` : ''}
+      `;
+    }
+  } else if (localResult) {
+    body = localResult.error ? `<p role="alert">${escapeHtml(localResult.error)}</p>` : `
+      <p><strong>${localResult.uncertain ? 'Маршрут нельзя определить однозначно: выше есть правила, для которых не хватает данных.' : localResult.selected ? 'Найдено первое совпадение.' : 'Совпадений нет.'}</strong></p>
+      <p>${localResult.selected ? `${localResult.uncertain ? 'Первое подтверждённое совпадение' : 'Правило'} №${localResult.selected.index + 1} → ${escapeHtml(label(localResult.selected.destination))}` : `${localResult.uncertain ? 'Если неопределённые правила не совпадут' : 'По умолчанию'} → ${escapeHtml(localResult.fallback || 'первый outbound не задан')}`}</p>
+      <small>Номера включают служебные правила. Стратегия DNS: ${escapeHtml(localResult.strategy)}. Балансировщик выбирает конкретный сервер во время соединения.</small>
+      <ol class="route-explain-trace">${localResult.trace.map((row) => `<li>№${row.index + 1}${row.dnsPass ? ' (повтор с DNS)' : ''}: ${row.status === 'match' ? 'совпадает' : row.status === 'miss' ? 'не совпадает' : `нужны данные: ${escapeHtml(row.missing.join(', '))}`} → ${escapeHtml(label(row.destination))}</li>`).join('')}</ol>`;
+  }
   return `<details class="panel route-explanation" data-details-key="routing:explain">
-    <summary>Почему выбран этот маршрут?</summary>
-    <p class="muted">Анализ черновика Xray сверху вниз. DNS-запросы не выполняются. AWG policy routing, firewall и фактический sniffing здесь не моделируются.</p>
-    <label class="form-row">Домен или IP<input id="routeExplainInput" value="${escapeHtml(state.routeExplainInput || '')}" placeholder="example.com или 192.0.2.1" /></label>
+    <summary>Почему выбран этот маршрут? (route_explain)</summary>
+    <p class="muted">Анализ черновика Xray сверху вниз с проверкой Go regexp, geosite/geoip DAT-файлов на роутере и поиском перекрытых правил ниже.</p>
+    <label class="form-row">Домен, URL или IP<input id="routeExplainInput" value="${escapeHtml(state.routeExplainInput || '')}" placeholder="example.com, https://nexusmods.com или 192.0.2.1" /></label>
     <div class="form-grid">
       <label class="form-row">Протокол<select data-route-explain-context="network"><option value="">Неизвестен</option>${['tcp', 'udp'].map((v) => `<option ${context.network === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-      ${[['port', 'Порт назначения'], ['source', 'IP устройства'], ['inbound', 'Входящий тег (inbound)']].map(([key, title]) => `<label class="form-row">${title}<input data-route-explain-context="${key}" value="${escapeHtml(context[key] || '')}" /></label>`).join('')}
+      ${[['port', 'Порт назначения'], ['source', 'IP устройства'], ['inbound', 'Входящий тег (inbound)'], ['protocol', 'Sniffing protocol']].map(([key, title]) => `<label class="form-row">${title}<input data-route-explain-context="${key}" value="${escapeHtml(context[key] || '')}" placeholder="${key === 'protocol' ? 'bittorrent' : ''}" /></label>`).join('')}
     </div>
-    <button type="button" class="btn secondary" data-route-explain>Показать маршрут</button>
-    ${result ? result.error ? `<p role="alert">${escapeHtml(result.error)}</p>` : `
-      <p><strong>${result.uncertain ? 'Маршрут нельзя определить однозначно: выше есть правила, для которых не хватает данных.' : result.selected ? 'Найдено первое совпадение.' : 'Совпадений нет.'}</strong></p>
-      <p>${result.selected ? `${result.uncertain ? 'Первое подтверждённое совпадение' : 'Правило'} №${result.selected.index + 1} → ${escapeHtml(label(result.selected.destination))}` : `${result.uncertain ? 'Если неопределённые правила не совпадут' : 'По умолчанию'} → ${escapeHtml(result.fallback || 'первый outbound не задан')}`}</p>
-      <small>Номера включают служебные правила. Стратегия DNS: ${escapeHtml(result.strategy)}. Балансировщик выбирает конкретный сервер во время соединения.</small>
-      <ol class="route-explain-trace">${result.trace.map((row) => `<li>№${row.index + 1}${row.dnsPass ? ' (повтор с DNS)' : ''}: ${row.status === 'match' ? 'совпадает' : row.status === 'miss' ? 'не совпадает' : `нужны данные: ${escapeHtml(row.missing.join(', '))}`} → ${escapeHtml(label(row.destination))}</li>`).join('')}</ol>` : ''}
+    <button type="button" class="btn secondary ${busy ? 'is-busy' : ''}" data-route-explain ${busy ? 'disabled' : ''}>${busy ? 'Проверяю на роутере...' : 'Показать маршрут'}</button>
+    ${body}
   </details>`;
 }

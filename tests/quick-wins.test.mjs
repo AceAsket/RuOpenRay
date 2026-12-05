@@ -168,3 +168,51 @@ test('firewall serviceBypass round-trips through status hydration and payload ex
   const payload = fw.firewallPayload();
   assert.deepEqual(payload.serviceBypass, ['192.168.50.50/tcp/8090', '192.168.50.50/udp/8090', 'udp/51820']);
 });
+
+test('routeExplanationView renders server-side matched rule and shadowed matches', async () => {
+  const { routeExplanationView } = await import('../cmd/ruopenray-ui/web/routing-insights.js');
+  const html = routeExplanationView({
+    routeExplainInput: 'cdn42.nexus-cdn.com',
+    routeExplainRemote: {
+      ok: true,
+      domain: 'cdn42.nexus-cdn.com',
+      strategy: 'AsIs',
+      rulesScanned: 10,
+      matched: { ruleNumber: 2, destination: 'outbound:de-server', matchedBy: ['regexp:^cdn[0-9]+'] },
+      shadowedMatches: [{ ruleNumber: 7, destination: 'outbound:cloudone', matchedBy: ['domain:nexus-cdn.com'] }],
+      uncertain: false,
+      uncertainEarlier: [],
+      trace: [],
+    },
+  }, (v) => String(v ?? ''));
+  assert.match(html, /Сработало правило №2/);
+  assert.match(html, /Перекрытые правила ниже \(1\)/);
+  assert.match(html, /№7/);
+});
+
+test('diagnostics model filters anomalies cleanly', async () => {
+  const { createDiagnosticsModel } = await import('../cmd/ruopenray-ui/web/diagnostics-model.js');
+  const state = {
+    domainMonitor: {
+      domains: [
+        { host: 'ok.example.com', hits: 3, protocols: ['TCP'] },
+        { host: 'bad.example.com', hits: 40, protocols: ['TCP'], anomaly: 'retry-storm', anomalyDetail: 'Шторм повторов' },
+      ],
+    },
+    domainMonitorFilter: 'anomalies',
+    domainMonitorQuery: '',
+    domainMonitorSort: 'hits',
+    domainMonitorDeviceFilter: '',
+  };
+  const dm = createDiagnosticsModel({
+    state,
+    routeRules: () => [],
+    describeRouteRule: () => ({}),
+    isIpLiteral: () => false,
+  });
+  const counts = dm.domainMonitorFilterCounts();
+  assert.equal(counts.anomalies, 1);
+  const rows = dm.monitoredDomains();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].host, 'bad.example.com');
+});
