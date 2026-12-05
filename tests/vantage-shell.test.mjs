@@ -105,5 +105,23 @@ test('unified Vantage-inspired shell uses single topbar and imports 15-vantage-s
   assert.doesNotMatch(appJs, /<header class="device-header">/, 'duplicate device-header removed');
   assert.match(appJs, /data-action="openCommandPalette"/, 'topbar includes Ctrl+K trigger');
   assert.match(appJs, /data-action="toggleSidebar"/, 'sidebar includes collapse/expand toggle');
+  assert.match(appJs, /bindRowMenusAndFoldableHelp/, 'row overflow menus and foldable hints bound');
   assert.match(stylesCss, /15-vantage-skin\.css/, 'styles.css imports 15-vantage-skin.css');
+});
+
+test('Phase 3 declutters dashboard KPIs and tucks secondary row actions into overflow menus', () => {
+  const dashJs = readFileSync(new URL('../cmd/ruopenray-ui/web/dashboard-view.js', import.meta.url), 'utf8');
+  const routingActionsJs = readFileSync(new URL('../cmd/ruopenray-ui/web/routing-actions.js', import.meta.url), 'utf8');
+  const serversViewJs = readFileSync(new URL('../cmd/ruopenray-ui/web/servers-view.js', import.meta.url), 'utf8');
+
+  assert.match(dashJs, /class="dashboard-status-banner/, 'dashboard renders top status banner');
+  assert.match(dashJs, /class="metric-edge-bar"/, 'dashboard KPI cards render flush edge bars');
+
+  assert.match(routingActionsJs, /<details class="row-more-menu">/, 'routing rows use overflow menu');
+  assert.match(routingActionsJs, /data-route-duplicate="\$\{index\}"/, 'routing duplicate action preserved');
+  assert.match(routingActionsJs, /data-route-delete="\$\{index\}"/, 'routing delete action preserved');
+
+  assert.match(serversViewJs, /<details class="row-more-menu">/, 'server cards use overflow menu');
+  assert.match(serversViewJs, /data-server-edit="\$\{index\}"/, 'server edit action preserved');
+  assert.match(serversViewJs, /data-outbound-delete="\$\{index\}"/, 'server delete action preserved');
 });
