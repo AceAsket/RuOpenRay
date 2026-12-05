@@ -1018,3 +1018,64 @@ body[data-theme] .b4-domain-chip-remove:hover:not(:disabled) {
   background: var(--line-soft);
   color: var(--text);
 }
+
+/* Privacy Mode (Alt+P) */
+body[data-theme] .device-privacy-toggle {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+}
+
+body[data-privacy="on"] .device-header-context small,
+body[data-privacy="on"] .server-identity small,
+body[data-privacy="on"] .server-option-main small,
+body[data-privacy="on"] .subscription-candidate-main small,
+body[data-privacy="on"] .domain-monitor-device-chip,
+body[data-privacy="on"] .firewall-device em,
+body[data-privacy="on"] .device-row-meta,
+body[data-privacy="on"] .console,
+body[data-privacy="on"] .mini-console,
+body[data-privacy="on"] [data-sensitive],
+body[data-privacy="on"] input[id*="Url"],
+body[data-privacy="on"] input[id*="url"],
+body[data-privacy="on"] input[id*="Token"],
+body[data-privacy="on"] input[id*="token"],
+body[data-privacy="on"] textarea[id*="Raw"],
+body[data-privacy="on"] textarea[id*="Json"],
+body[data-privacy="on"] textarea[id*="Config"] {
+  filter: blur(5px);
+  user-select: none;
+  transition: filter 0.15s ease;
+}
+
+/* BitTorrent 1-click quick policy strip */
+body[data-theme] .route-quick-policy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin: 0 0 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+body[data-theme] .route-quick-policy-copy {
+  display: grid;
+  gap: 2px;
+}
+
+body[data-theme] .route-quick-policy-copy strong {
+  font-size: 13px;
+}
+
+body[data-theme] .route-quick-policy-copy small {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+body[data-theme] .route-action-btn.copy {
+  font-size: 14px;
+}

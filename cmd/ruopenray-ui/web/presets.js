@@ -38,6 +38,7 @@ export const routeKinds = {
   source: 'Устройство LAN',
   port: 'Порт',
   inboundTag: 'Входящий поток',
+  protocol: 'Протокол',
   default: 'Остальной трафик'
 };
 
@@ -58,6 +59,7 @@ export const routePlaceholders = {
   source: '192.168.50.157',
   port: '443 или 50000-65535',
   inboundTag: 'transparent_ipv4',
+  protocol: 'bittorrent',
   default: ''
 };
 

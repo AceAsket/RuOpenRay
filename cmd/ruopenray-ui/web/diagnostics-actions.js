@@ -61,6 +61,32 @@ export function createDiagnosticsActions({
       const firewallBefore = await request('/api/firewall/status');
       const firewallReady = Boolean(firewallBefore.active && firewallBefore.persistent && (firewallBefore.routerMode !== 'tproxy' || (firewallBefore.ipRule && firewallBefore.ipRoute)));
       pushStep(firewallReady, 'nftables и policy routing', `${firewallBefore.routerMode || 'unknown'} · active=${Boolean(firewallBefore.active)} · persistent=${Boolean(firewallBefore.persistent)}`);
+
+      const flow = firewallBefore.flowOffloading || {};
+      const flowConflict = Boolean(flow.active && (firewallBefore.routerMode || 'tproxy') === 'tproxy');
+      pushStep(
+        !flowConflict,
+        'Flow Offloading (OpenWrt)',
+        flowConflict
+          ? `Активен ${flow.hardware ? 'аппаратный' : 'программный'} Flow Offloading (${flow.source || 'fw4'}): ускоренные соединения обходят TPROXY и счётчики. Отключите его в LuCI → Firewall → Routing/NAT Offloading.`
+          : flow.active
+            ? `Включён Flow Offloading (${flow.source || 'fw4'}), режим не TPROXY.`
+            : 'Конфликтующий Flow Offloading не обнаружен.',
+        flowConflict ? 'warn' : ''
+      );
+
+      const sysStatus = state.status?.system ? state.status : await request('/api/status').catch(() => state.status || {});
+      const mem = sysStatus?.system?.memory || {};
+      if (mem.total > 0) {
+        const zramHint = mem.zramActive ? ' · zram-swap активен' : mem.swapTotal > 0 ? ` · swap ${byteSize(mem.swapTotal)}` : '';
+        if (mem.zramRecommended) {
+          pushStep(false, 'Память и zram-swap', `ОЗУ ${byteSize(mem.total)} (≤ 256 МиБ) без swap/zram: при нагрузке Xray возможен OOM, рекомендуется установить zram-swap.`, 'warn');
+        } else if (Number(mem.usedPercent || 0) >= 90) {
+          pushStep(false, 'Память и zram-swap', `Высокая загрузка ОЗУ: ${mem.usedPercent}% (свободно ${byteSize(mem.available || 0)} из ${byteSize(mem.total)})${zramHint}`, 'warn');
+        } else {
+          pushStep(true, 'Память и zram-swap', `Свободно ${byteSize(mem.available || 0)} из ${byteSize(mem.total)} (${mem.usedPercent || 0}% занято)${zramHint}`);
+        }
+      }
   
       const statsBefore = await request('/api/xray/stats').catch(() => null);
       const beforeBytes = nftBytes(firewallBefore);

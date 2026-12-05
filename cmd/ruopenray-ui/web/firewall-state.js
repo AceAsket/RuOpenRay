@@ -8,6 +8,7 @@ export function firewallDraftFromStatus(status) {
   const killSwitchDeviceMode = normalizeChoice(status.killSwitchDeviceMode, ['all', 'selected', 'exclude'], 'all');
   const killSwitchDomainMode = normalizeChoice(status.killSwitchDomainMode, ['dns-block', 'nftset'], 'dns-block');
   const ports = normalizeStringList(status.ports);
+  const serviceBypass = normalizeStringList(status.serviceBypass);
   const killSwitchDomains = normalizeStringList(status.killSwitchDomains);
   const killSwitchIps = normalizeStringList(status.killSwitchIps);
 
@@ -20,6 +21,7 @@ export function firewallDraftFromStatus(status) {
     firewallKillSwitchSelectedDevices: normalizeStringList(status.killSwitchDevices),
     firewallPortMode: portMode,
     firewallPorts: portMode === 'all' ? '' : ports.join(','),
+    firewallServiceBypass: serviceBypass.join('\n'),
     firewallBlockQuic: Boolean(status.blockQuic),
     firewallDnsIntercept: Boolean(status.dnsIntercept),
     firewallKillSwitchEnabled: Boolean(status.killSwitch),
@@ -47,6 +49,7 @@ export function applyFirewallDraftToState(state, draft) {
     firewallKillSwitchSelectedDevices: draft.firewallKillSwitchSelectedDevices,
     firewallPortMode: draft.firewallPortMode,
     firewallPorts: draft.firewallPorts,
+    firewallServiceBypass: draft.firewallServiceBypass || '',
     firewallBlockQuic: draft.firewallBlockQuic,
     firewallDnsIntercept: draft.firewallDnsIntercept,
     firewallKillSwitchEnabled: draft.firewallKillSwitchEnabled,

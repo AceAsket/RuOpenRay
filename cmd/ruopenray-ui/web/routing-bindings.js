@@ -31,6 +31,8 @@ export function bindRoutingControls({
   renameRoutingRuleGroup,
   openRoutingRuleGroupEditor,
   openRoutingRuleEditor,
+  duplicateRoutingRule = () => {},
+  setBitTorrentPolicy = () => {},
   openRouteBalancerDialog,
   removeRouteBalancer,
   setFirewallBypassMode,
@@ -234,6 +236,12 @@ export function bindRoutingControls({
   });
   document.querySelectorAll('[data-route-edit]').forEach((button) => {
     button.addEventListener('click', () => openRoutingRuleEditor(Number(button.dataset.routeEdit)));
+  });
+  document.querySelectorAll('[data-route-duplicate]').forEach((button) => {
+    button.addEventListener('click', () => duplicateRoutingRule(Number(button.dataset.routeDuplicate)));
+  });
+  document.querySelectorAll('[data-bittorrent-policy]').forEach((button) => {
+    button.addEventListener('click', () => setBitTorrentPolicy(button.dataset.bittorrentPolicy));
   });
   document.querySelectorAll('[data-route-balancer-edit]').forEach((button) => {
     button.addEventListener('click', () => openRouteBalancerDialog(Number(button.dataset.routeBalancerEdit)));
@@ -735,6 +743,10 @@ export function bindRoutingControls({
   document.querySelector('#firewallPorts')?.addEventListener('input', (event) => {
     state.firewallSafetyAccepted = false;
     state.firewallPorts = event.target.value;
+  });
+  document.querySelector('#firewallServiceBypass')?.addEventListener('input', (event) => {
+    state.firewallSafetyAccepted = false;
+    state.firewallServiceBypass = event.target.value;
   });
   document.querySelectorAll('[data-firewall-port-mode]').forEach((button) => {
     button.addEventListener('click', () => setFirewallPortMode(button.dataset.firewallPortMode));

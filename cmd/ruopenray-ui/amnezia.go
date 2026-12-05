@@ -1079,7 +1079,7 @@ func amneziaFirewallPayloadFromStatus(status map[string]any) map[string]any {
 		"blockQuic", "dnsIntercept", "transparentPort", "lanInterface",
 		"killSwitch", "killSwitchDeviceMode", "killSwitchDevices", "killSwitchDomainMode",
 		"killSwitchIps", "killSwitchDomains", "directIps", "proxyIps", "routerBypassIps",
-		"dnatReplyBypass", "directDomains", "proxyDomains", "amneziaPolicyDomains",
+		"dnatReplyBypass", "serviceBypass", "directDomains", "proxyDomains", "amneziaPolicyDomains",
 	}
 	for _, key := range keys {
 		if value, ok := status[key]; ok {

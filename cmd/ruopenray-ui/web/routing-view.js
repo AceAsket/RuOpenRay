@@ -21,6 +21,7 @@ export function createRoutingView(deps) {
     managedRoutingRuleItems,
     routeSectionDefinitions,
     orderedRouteList,
+    bitTorrentPolicy = () => 'off',
     describeRouteRule,
     routeRuleName,
     routeCategoryForRule,
@@ -160,6 +161,20 @@ function routingRulesPanel() {
       <label class="route-default-last-option"><input type="checkbox" data-route-default-last ${state.routeDefaultLast !== false ? 'checked' : ''} />
         <span>Остальной трафик всегда внизу<small>При изменении черновика общие правила остаются после сайтов, адресов и устройств. Отключите для ручного порядка.</small></span>
       </label>
+      ${(() => {
+        const btMode = bitTorrentPolicy();
+        return `<div class="route-quick-policy-bar" role="group" aria-label="Политика BitTorrent">
+          <div class="route-quick-policy-copy">
+            <strong>BitTorrent (P2P)</strong>
+            <small>Правило Xray <code>protocol: ["bittorrent"]</code> — не забивает VPN-канал и защищает VPS от жалоб. Требует сниффер Xray.</small>
+          </div>
+          <div class="segmented compact">
+            <button type="button" class="${btMode === 'off' ? 'active' : ''}" data-bittorrent-policy="off">По общим правилам</button>
+            <button type="button" class="${btMode === 'direct' ? 'active' : ''}" data-bittorrent-policy="direct">Напрямую</button>
+            <button type="button" class="${btMode === 'block' ? 'active' : ''}" data-bittorrent-policy="block">Блокировать</button>
+          </div>
+        </div>`;
+      })()}
       ${selectedRuleCount ? `<div class="route-selection-tools" role="region" aria-label="Действия с выбранными правилами">
         <strong aria-live="polite">Выбрано: ${selectedRuleCount}</strong>
         <button class="btn" data-action="openSelectedRouteTargetReplaceDialog">Сменить сервер</button>
@@ -696,6 +711,11 @@ function firewallPanel() {
           <input id="firewallDnsIntercept" type="checkbox" ${state.firewallDnsIntercept ? 'checked' : ''} />
           <span><strong>Перехватывать DNS</strong><em>UDP/TCP 53 отправляется в Xray DNS, даже если основные порты только 80/443.</em></span>
         </label>
+        <div class="intercept-setting-card wide">
+          <span class="intercept-label">Исключения локальных служб (мимо перехвата)</span>
+          <textarea id="firewallServiceBypass" rows="3" spellcheck="false" placeholder="192.168.50.50/tcp/8090&#10;tcp/8090&#10;192.168.50.50/udp/20000-20199">${escapeHtml(state.firewallServiceBypass || '')}</textarea>
+          <small>По одной записи на строку: <code>IP/proto/порт</code> или <code>proto/порт</code> (например, TorrServer, Asterisk, игровые серверы в LAN). Пробросы DNAT из OpenWrt добавляются автоматически.</small>
+        </div>
       </div>
       <div class="firewall-device-list">
         ${deviceChoices.length ? deviceChoices.slice(0, 16).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">

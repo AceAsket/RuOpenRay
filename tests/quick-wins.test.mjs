@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createRoutingActions } from '../cmd/ruopenray-ui/web/routing-actions.js';
+import { createRoutingModel } from '../cmd/ruopenray-ui/web/routing-model.js';
+import { createFirewallModel } from '../cmd/ruopenray-ui/web/firewall-model.js';
+import { firewallDraftFromStatus } from '../cmd/ruopenray-ui/web/firewall-state.js';
+import { routeKinds } from '../cmd/ruopenray-ui/web/presets.js';
+import { loadPrivacyMode, savePrivacyMode } from '../cmd/ruopenray-ui/web/storage.js';
+
+function makeRoutingHarness(initialRules = []) {
+  const state = {
+    config: {
+      outbounds: [
+        { tag: 'proxy', protocol: 'vless' },
+        { tag: 'direct', protocol: 'freedom' },
+        { tag: 'block', protocol: 'blackhole' },
+      ],
+      routing: { rules: initialRules },
+    },
+    routeNames: {},
+    disabledRouteRules: [],
+    selectedRouteRuleIndexes: [],
+    serverMeta: {},
+    subscriptionPools: [],
+    routeDefaultLast: true,
+    message: '',
+  };
+  const model = createRoutingModel({
+    state,
+    managedRouteTags: { 'dns-out': 'DNS', 'ruopenray-api': 'API' },
+    routeBundles: {},
+    routeKinds,
+    routePresets: {},
+    proxyOutbounds: () => state.config.outbounds.filter((o) => o.protocol === 'vless'),
+    checkForTag: () => null,
+    checkLabel: () => '',
+    outboundAddress: () => '',
+    persistRouteNames: () => {},
+  });
+  const actions = createRoutingActions({
+    state,
+    render: () => {},
+    escapeHtml: (v) => String(v ?? ''),
+    routeKinds,
+    routePresets: {},
+    routeBundles: {},
+    hiddenBuiltinRoutePresetKeys: new Set(),
+    parseRoutingDsl: () => ({ rules: [], warnings: [] }),
+    isDslDefaultRule: () => false,
+    dslPreviewStats: () => ({}),
+    dslPreviewView: () => '',
+    routeRules: model.routeRules,
+    setRoutingDraft: (next) => { state.config.routing.rules = next; },
+    activeProxyTag: () => 'proxy',
+    balancerOptions: model.balancerOptions,
+    splitRouteValues: model.splitRouteValues,
+    routeTarget: model.routeTarget,
+    routeRuleKey: model.routeRuleKey,
+    readableRouteTag: model.readableRouteTag,
+    encodedRouteTarget: model.encodedRouteTarget,
+    isRuOpenRayManagedRoute: model.isRuOpenRayManagedRoute,
+    routeRuleName: model.routeRuleName,
+    setRouteRuleName: model.setRouteRuleName,
+    copyRouteRuleName: model.copyRouteRuleName,
+    describeRouteRule: model.describeRouteRule,
+    routeTargetFlagMarkup: model.routeTargetFlagMarkup,
+    routeTargetStatus: model.routeTargetStatus,
+    routeSectionDefinitions: model.routeSectionDefinitions,
+    routeCategoryForRule: model.routeCategoryForRule,
+    routeRuleSource: model.routeRuleSource,
+    routeTargetOptions: model.routeTargetOptions,
+    saveRouteNames: () => {},
+    saveDisabledRouteRules: () => {},
+  });
+  return { state, model, actions };
+}
+
+test('duplicateRoutingRule clones rule right below original without ruleTag', () => {
+  const { state, actions } = makeRoutingHarness([
+    { type: 'field', inboundTag: ['ruopenray-api'], outboundTag: 'ruopenray-api' },
+    { type: 'field', ruleTag: 'ruopenray-rule:abc', domain: ['domain:example.com'], outboundTag: 'proxy' },
+  ]);
+  actions.duplicateRoutingRule(0);
+  assert.equal(state.config.routing.rules.length, 2, 'managed rule must not duplicate');
+
+  actions.duplicateRoutingRule(1);
+  assert.equal(state.config.routing.rules.length, 3);
+  assert.deepEqual(state.config.routing.rules[2].domain, ['domain:example.com']);
+  assert.equal(state.config.routing.rules[2].ruleTag, undefined);
+});
+
+test('setBitTorrentPolicy switches between off, direct, and block cleanly', () => {
+  const { state, model, actions } = makeRoutingHarness([
+    { type: 'field', inboundTag: ['ruopenray-api'], outboundTag: 'ruopenray-api' },
+    { type: 'field', domain: ['domain:example.com'], outboundTag: 'proxy' },
+  ]);
+  assert.equal(actions.bitTorrentPolicy(), 'off');
+
+  actions.setBitTorrentPolicy('direct');
+  assert.equal(actions.bitTorrentPolicy(), 'direct');
+  assert.deepEqual(state.config.routing.rules[1], { type: 'field', protocol: ['bittorrent'], outboundTag: 'direct' });
+  assert.equal(model.describeRouteRule(state.config.routing.rules[1]).kind, 'Протокол');
+
+  actions.setBitTorrentPolicy('block');
+  assert.equal(actions.bitTorrentPolicy(), 'block');
+  assert.equal(state.config.routing.rules.filter((r) => Array.isArray(r.protocol)).length, 1);
+  assert.equal(state.config.routing.rules[1].outboundTag, 'block');
+
+  actions.setBitTorrentPolicy('off');
+  assert.equal(actions.bitTorrentPolicy(), 'off');
+  assert.equal(state.config.routing.rules.length, 2);
+});
+
+test('privacy mode persists via localStorage helper', () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  assert.equal(loadPrivacyMode(), false);
+  assert.equal(savePrivacyMode(true), true);
+  assert.equal(loadPrivacyMode(), true);
+  assert.equal(savePrivacyMode(false), false);
+  assert.equal(loadPrivacyMode(), false);
+});
+
+test('firewall serviceBypass round-trips through status hydration and payload expansion', () => {
+  const draft = firewallDraftFromStatus({
+    active: true,
+    persistent: true,
+    routerMode: 'tproxy',
+    bypassMode: 'off',
+    deviceMode: 'all',
+    portMode: 'custom',
+    ports: ['80', '443'],
+    serviceBypass: ['192.168.50.50/tcp/8090', 'udp/51820'],
+  });
+  assert.equal(draft.firewallServiceBypass, '192.168.50.50/tcp/8090\nudp/51820');
+
+  const state = {
+    firewallRouterMode: 'tproxy',
+    firewallBypassMode: 'off',
+    firewallDeviceMode: 'all',
+    firewallSelectedDevices: [],
+    firewallKillSwitchDeviceMode: 'all',
+    firewallKillSwitchSelectedDevices: [],
+    firewallPortMode: 'custom',
+    firewallPorts: '80,443',
+    firewallServiceBypass: '192.168.50.50/all/8090\nudp/51820\nbad-line',
+    firewallBlockQuic: true,
+    firewallDnsIntercept: true,
+    firewallKillSwitchEnabled: false,
+    firewallKillSwitchTargets: '',
+    firewallKillSwitchDomainMode: 'dns-block',
+  };
+  const fw = createFirewallModel({
+    state,
+    configInbounds: () => [{ tag: 'transparent_ipv4', port: 52345, streamSettings: { sockopt: { tproxy: 'tproxy' } } }],
+    configOutbounds: () => [{ tag: 'dns-out', protocol: 'dns' }],
+    routeRules: () => [],
+    splitRouteValues: (v) => String(v || '').split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
+    deviceRules: () => [],
+    routeRuleName: () => '',
+    describeRouteRule: () => ({}),
+  });
+  const payload = fw.firewallPayload();
+  assert.deepEqual(payload.serviceBypass, ['192.168.50.50/tcp/8090', '192.168.50.50/udp/8090', 'udp/51820']);
+});

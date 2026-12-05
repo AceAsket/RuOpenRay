@@ -61,6 +61,22 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       .filter((item) => /^\d+(-\d+)?$/.test(item));
   }
 
+  function firewallServiceBypassList() {
+    const out = [];
+    for (const raw of splitRouteValues(state.firewallServiceBypass)) {
+      const clean = String(raw || '').trim().toLowerCase().replace(':', '-');
+      const parts = clean.split('/');
+      if (parts.length === 3 && /^(\d{1,3}\.){3}\d{1,3}$/.test(parts[0]) && /^(tcp|udp|all|both)$/.test(parts[1]) && /^\d+(-\d+)?$/.test(parts[2])) {
+        const protos = (parts[1] === 'all' || parts[1] === 'both') ? ['tcp', 'udp'] : [parts[1]];
+        protos.forEach((proto) => out.push(`${parts[0]}/${proto}/${parts[2]}`));
+      } else if (parts.length === 2 && /^(tcp|udp|all|both)$/.test(parts[0]) && /^\d+(-\d+)?$/.test(parts[1])) {
+        const protos = (parts[0] === 'all' || parts[0] === 'both') ? ['tcp', 'udp'] : [parts[0]];
+        protos.forEach((proto) => out.push(`${proto}/${parts[1]}`));
+      }
+    }
+    return [...new Set(out)];
+  }
+
   function firewallKillSwitchTargets() {
     const values = splitRouteValues(state.firewallKillSwitchTargets);
     const ips = [];
@@ -457,6 +473,7 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       killSwitchDevices: firewallKillSwitchSelectedDeviceIps(),
       portMode: state.firewallPortMode,
       ports: firewallPorts(),
+      serviceBypass: firewallServiceBypassList(),
       blockQuic: state.firewallBlockQuic,
       dnsIntercept: state.firewallDnsIntercept,
       killSwitch: state.firewallKillSwitchEnabled,
@@ -647,6 +664,7 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
     if ((Array.isArray(status.devices) || firewallSelectedDeviceIps().length) && !sameStringSet(status.devices || [], firewallSelectedDeviceIps())) return false;
     if (status.portMode && status.portMode !== (state.firewallPortMode || 'custom')) return false;
     if (status.portMode === 'custom' && !sameStringSet(status.ports || [], firewallPorts())) return false;
+    if ((Array.isArray(status.serviceBypass) || firewallServiceBypassList().length) && !sameStringSet(status.serviceBypass || [], firewallServiceBypassList())) return false;
     if (typeof status.dnsIntercept === 'boolean' && status.dnsIntercept !== Boolean(state.firewallDnsIntercept)) return false;
     if (typeof status.blockQuic === 'boolean' && status.blockQuic !== Boolean(state.firewallBlockQuic)) return false;
     const guard = firewallKillSwitchTargets();
@@ -710,6 +728,9 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       reasons.push(`порты: ${portModeLabel(status.portMode)} -> ${portModeLabel(expectedPortMode)}`);
     } else if (expectedPortMode === 'custom' && !sameStringSet(status.ports || [], firewallPorts())) {
       reasons.push(`порты: ${stringListLabel(status.ports || [])} -> ${stringListLabel(firewallPorts())}`);
+    }
+    if ((Array.isArray(status.serviceBypass) || firewallServiceBypassList().length) && !sameStringSet(status.serviceBypass || [], firewallServiceBypassList())) {
+      reasons.push(`исключения служб: ${stringListLabel(status.serviceBypass || [])} -> ${stringListLabel(firewallServiceBypassList())}`);
     }
     if (typeof status.dnsIntercept === 'boolean' && status.dnsIntercept !== Boolean(state.firewallDnsIntercept)) {
       reasons.push(`DNS-перехват: ${onOffLabel(status.dnsIntercept)} -> ${onOffLabel(state.firewallDnsIntercept)}`);

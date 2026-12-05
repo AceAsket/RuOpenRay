@@ -1607,6 +1607,7 @@ export function createRoutingActions({
         <button class="icon-btn route-action-btn move-up" type="button" ${moveUpAttrs} ${moveUpDisabled ? 'disabled' : ''} title="${nested ? 'Поднять внутри подборки' : 'Поднять выше'}" aria-label="${nested ? 'Поднять правило внутри подборки' : 'Поднять правило выше'}">↑</button>
         <button class="icon-btn route-action-btn move-down" type="button" ${moveDownAttrs} ${moveDownDisabled ? 'disabled' : ''} title="${nested ? 'Опустить внутри подборки' : 'Опустить ниже'}" aria-label="${nested ? 'Опустить правило внутри подборки' : 'Опустить правило ниже'}">↓</button>
         <button class="icon-btn route-action-btn edit" type="button" data-route-edit="${index}" ${editLocked ? 'disabled' : ''} title="${managed ? 'Служебное правило меняется через DNS, Перехват, Защиту от утечек или Статистику Xray' : nestedEditable ? 'Править правило внутри пользовательской группы' : nested ? 'Править правило и сохранить как измененную копию подборки' : 'Править'}" aria-label="Править правило">✎</button>
+        <button class="icon-btn route-action-btn copy" type="button" data-route-duplicate="${index}" ${actionLocked ? 'disabled' : ''} title="${managed ? 'Служебное правило не дублируется' : nested && !nestedEditable ? 'Раскройте или сохраните подборку как свою, чтобы дублировать правило' : 'Дублировать правило'}" aria-label="Дублировать правило">⧉</button>
         <button class="icon-btn route-action-btn disable" type="button" data-route-disable="${index}" ${actionLocked ? 'disabled' : ''} title="${managed ? 'Служебное правило нельзя поставить на паузу из общего списка' : nestedEditable ? 'Отключить это правило из группы без удаления' : nested ? 'Отключайте подборку целиком или раскройте ее в редакторе' : 'Отключить без удаления'}" aria-label="Отключить правило без удаления">⏸</button>
         <button class="icon-btn route-action-btn danger" type="button" data-route-delete="${index}" ${actionLocked ? 'disabled' : ''} title="${managed ? 'Служебное правило удаляется отключением соответствующей функции' : nestedEditable ? 'Удалить это правило из группы' : nested ? 'Удаляйте подборку целиком или раскройте ее в редакторе' : 'Удалить'}" aria-label="Удалить правило">×</button>
       </div>
@@ -2238,6 +2239,77 @@ export function createRoutingActions({
     render();
   }
 
+  function isDedicatedBitTorrentRule(rule) {
+    if (!rule || isRuOpenRayManagedRoute(rule)) return false;
+    const protos = Array.isArray(rule.protocol) ? rule.protocol.map((p) => String(p || '').trim().toLowerCase()).filter(Boolean) : [];
+    if (protos.length !== 1 || protos[0] !== 'bittorrent') return false;
+    return !(
+      (Array.isArray(rule.domain) && rule.domain.length) ||
+      (Array.isArray(rule.ip) && rule.ip.length) ||
+      (Array.isArray(rule.source) && rule.source.length) ||
+      (Array.isArray(rule.inboundTag) && rule.inboundTag.length) ||
+      rule.port ||
+      rule.network
+    );
+  }
+
+  function bitTorrentPolicy() {
+    const rule = routeRules().find((item) => isDedicatedBitTorrentRule(item));
+    if (!rule) return 'off';
+    if (rule.outboundTag === 'block') return 'block';
+    if (rule.outboundTag === 'direct') return 'direct';
+    return 'custom';
+  }
+
+  function setBitTorrentPolicy(mode) {
+    const normalized = ['off', 'direct', 'block'].includes(mode) ? mode : 'off';
+    const current = routeRules();
+    const filtered = current.filter((rule) => !isDedicatedBitTorrentRule(rule));
+    if (normalized === 'off') {
+      if (filtered.length === current.length) {
+        state.message = 'Отдельное правило BitTorrent уже выключено.';
+        render();
+        return;
+      }
+      setRoutingDraft(filtered);
+      state.message = 'Отдельное правило BitTorrent удалено из черновика. Проверьте и примените изменения.';
+      render();
+      return;
+    }
+    const btRule = { type: 'field', protocol: ['bittorrent'], outboundTag: normalized };
+    let insertAt = 0;
+    while (insertAt < filtered.length && isRuOpenRayManagedRoute(filtered[insertAt])) insertAt += 1;
+    const next = [...filtered];
+    next.splice(insertAt, 0, btRule);
+    setRoutingDraft(next);
+    state.message = normalized === 'direct'
+      ? 'BitTorrent направлен напрямую (direct) в черновике. Для распознавания протокола нужен включённый сниффер Xray.'
+      : 'BitTorrent направлен в блокировку (block) в черновике. Для распознавания протокола нужен включённый сниффер Xray.';
+    render();
+  }
+
+  function duplicateRoutingRule(index) {
+    const current = routeRules();
+    if (!Number.isInteger(index) || index < 0 || index >= current.length) return;
+    const source = current[index];
+    if (!source || isRuOpenRayManagedRoute(source)) {
+      state.message = 'Служебное правило не дублируется.';
+      render();
+      return;
+    }
+    const clone = JSON.parse(JSON.stringify(source));
+    delete clone.ruleTag;
+    const baseName = routeRuleName(source, describeRouteRule(source));
+    const next = [...current];
+    next.splice(index + 1, 0, clone);
+    if (baseName) {
+      setRouteRuleName(clone, baseName.endsWith('(копия)') ? baseName : `${baseName} (копия)`);
+    }
+    setRoutingDraft(next);
+    state.message = `Правило «${baseName || `#${index + 1}`}» продублировано на позицию #${index + 2}. Проверьте черновик и примените изменения.`;
+    render();
+  }
+
   function openRoutingRuleGroupEditor(detailsKey, title = '') {
     if (!detailsKey) return;
     state.openDetails = { ...(state.openDetails || {}), [detailsKey]: true };
@@ -2257,6 +2329,9 @@ export function createRoutingActions({
     resetRouteRuleForm,
     routeRuleFromForm,
     openRoutingRuleEditor,
+    duplicateRoutingRule,
+    bitTorrentPolicy,
+    setBitTorrentPolicy,
     saveRoutingRuleEdit,
     addRoutingPreset,
     normalizePresetRule,

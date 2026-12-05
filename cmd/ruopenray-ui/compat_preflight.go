@@ -2,16 +2,22 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
+	"time"
 )
 
 const firewallCompatibilityConfirmKey = "compatConfirmed"
 
 func (s *serverState) firewallCompatibilityPreflight(payload map[string]any, meta map[string]any) map[string]any {
-	return firewallCompatibilityPreflightFromStatuses(payload, meta, s.cachedB4Status())
+	return firewallCompatibilityPreflightWithFlow(payload, meta, s.cachedB4Status(), detectFlowOffloadingStatus())
 }
 
 func firewallCompatibilityPreflightFromStatuses(payload map[string]any, meta map[string]any, b4 map[string]any) map[string]any {
+	return firewallCompatibilityPreflightWithFlow(payload, meta, b4, nil)
+}
+
+func firewallCompatibilityPreflightWithFlow(payload map[string]any, meta map[string]any, b4 map[string]any, flowOffloading map[string]any) map[string]any {
 	issues := []map[string]any{}
 	routerMode := strings.TrimSpace(fmt.Sprint(meta["routerMode"]))
 	if routerMode == "" || routerMode == "<nil>" {
@@ -52,6 +58,18 @@ func firewallCompatibilityPreflightFromStatuses(payload map[string]any, meta map
 			issues = append(issues, compatibilityIssue("b4", "warn", "Найдены NFQUEUE-правила", "На роутере есть NFQUEUE-правила без явно активного B4. Проверьте, не обрабатывает ли другой сервис те же LAN-пакеты."))
 		}
 	}
+	if flowOffloading != nil && boolMap(flowOffloading, "active") && routerMode == "tproxy" {
+		kind := "программный"
+		if boolMap(flowOffloading, "hardware") {
+			kind = "аппаратный"
+		}
+		issues = append(issues, compatibilityIssue(
+			"flow_offloading",
+			"warn",
+			"Включён Flow Offloading",
+			fmt.Sprintf("В OpenWrt активен %s Flow Offloading: ускоренные TCP/UDP-потоки могут обходить TPROXY и счётчики nftables. Отключите его в LuCI → Network → Firewall → Routing/NAT Offloading.", kind),
+		))
+	}
 	if dnsIntercept && len(issues) > 0 {
 		issues = append(issues, compatibilityIssue("dns", "warn", "DNS-перехват RuOpenRay", "Вы включаете DNS-перехват вместе с найденными сторонними правилами. Это безопасно только если DNS-путь заранее разведен."))
 	}
@@ -67,6 +85,64 @@ func firewallCompatibilityPreflightFromStatuses(payload map[string]any, meta map
 		"dnsIntercept":         dnsIntercept,
 		"issues":               issues,
 		"b4":                   b4,
+		"flowOffloading":       flowOffloading,
+	}
+}
+
+func detectFlowOffloadingStatus() map[string]any {
+	if runtime.GOOS == "windows" {
+		return parseFlowOffloadingStatus("", "")
+	}
+	uciOut := ""
+	if commandExists("uci") {
+		uciOut = fmt.Sprint(runTimeout(2*time.Second, "uci", "-q", "show", "firewall.@defaults[0]")["stdout"])
+	}
+	nftOut := ""
+	if commandExists("nft") {
+		nftOut = fmt.Sprint(runTimeout(2*time.Second, "nft", "list", "table", "inet", "fw4")["stdout"])
+	}
+	return parseFlowOffloadingStatus(uciOut, nftOut)
+}
+
+func parseFlowOffloadingStatus(uciDefaults, nftFw4 string) map[string]any {
+	software := false
+	hardware := false
+	for _, line := range strings.Split(uciDefaults, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, ".flow_offloading=") {
+			val := strings.Trim(strings.SplitN(trimmed, "=", 2)[1], "'\" ")
+			if val == "1" || strings.EqualFold(val, "true") {
+				software = true
+			}
+		}
+		if strings.Contains(trimmed, ".flow_offloading_hw=") {
+			val := strings.Trim(strings.SplitN(trimmed, "=", 2)[1], "'\" ")
+			if val == "1" || strings.EqualFold(val, "true") {
+				hardware = true
+			}
+		}
+	}
+	lowerNft := strings.ToLower(nftFw4)
+	flowtable := strings.Contains(lowerNft, "flowtable ") || strings.Contains(lowerNft, "flow add @")
+	if strings.Contains(lowerNft, "flags offload") {
+		hardware = true
+	}
+	active := software || hardware || flowtable
+	source := "none"
+	switch {
+	case (software || hardware) && flowtable:
+		source = "uci+nft"
+	case software || hardware:
+		source = "uci"
+	case flowtable:
+		source = "nft"
+	}
+	return map[string]any{
+		"active":    active,
+		"software":  software,
+		"hardware":  hardware,
+		"flowtable": flowtable,
+		"source":    source,
 	}
 }
 
