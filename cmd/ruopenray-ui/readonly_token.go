@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,13 @@ func (s *serverState) validReadOnlyToken(token string) bool {
 	return subtle.ConstantTimeCompare([]byte(sha256Hex(token)), []byte(rec.Hash)) == 1
 }
 
+func isReadOnlyAllowedRequest(method, path string) bool {
+	if path == "/mcp" && method == http.MethodPost {
+		return true
+	}
+	return method == http.MethodGet && isReadOnlyAllowedPath(path)
+}
+
 func isReadOnlyAllowedPath(path string) bool {
 	switch path {
 	case "/auth/check",
@@ -114,10 +122,12 @@ func (s *serverState) readOnlyTokenStatus() map[string]any {
 		"ok":          true,
 		"enabled":     enabled,
 		"metricsPath": "/api/metrics",
+		"mcpPath":     "/api/mcp",
 		"scope":       "read-only",
 		"allowedEndpoints": []string{
 			"/api/status",
 			"/api/metrics",
+			"/api/mcp",
 			"/api/health/history",
 			"/api/domain-monitor",
 			"/api/firewall/status",

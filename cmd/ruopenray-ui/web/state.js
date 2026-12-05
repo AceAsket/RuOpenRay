@@ -2,6 +2,7 @@ import {
   domainMonitorFilterStorageKey,
   initialInstallPassword,
   loadAuthToken,
+  loadPrivacyMode,
   loadUiTheme,
   xrayStatsResetAtStorageKey
 } from './storage.js';
@@ -13,6 +14,7 @@ export function createInitialState() {
   return {
   token: auth.token,
   uiTheme: loadUiTheme(),
+  privacyMode: loadPrivacyMode(),
   tab: 'dashboard',
   mobileNavOpen: false,
   status: null,
@@ -451,6 +453,7 @@ export function createInitialState() {
   firewallKillSwitchSelectedDevices: [],
   firewallPortMode: 'custom',
   firewallPorts: '80,443',
+  firewallServiceBypass: '',
   firewallBlockQuic: true,
   firewallDnsIntercept: true,
   firewallKillSwitchEnabled: false,

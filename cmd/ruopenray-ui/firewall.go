@@ -446,6 +446,7 @@ func (s *serverState) firewallStatus() map[string]any {
 	}
 	globalV6, defaultRouteV6 := detectHostIPv6()
 	status["ipv6"] = buildIPv6LeakStatus(globalV6, defaultRouteV6, nftActive["ok"] == true, statusBody)
+	status["flowOffloading"] = detectFlowOffloadingStatus()
 	for key, value := range meta {
 		status[key] = value
 	}
@@ -471,7 +472,7 @@ func parseFirewallStatusMeta(nftBody string) map[string]any {
 				if port, err := strconv.Atoi(value); err == nil {
 					meta[key] = port
 				}
-			case "ports", "devices", "killSwitchDevices", "killSwitchIps", "directIps", "proxyIps", "amneziaPolicyIps", "amneziaPolicyDomains", "routerBypassIps", "dnatReplyBypass", "directDomains", "proxyDomains":
+			case "ports", "devices", "killSwitchDevices", "killSwitchIps", "directIps", "proxyIps", "amneziaPolicyIps", "amneziaPolicyDomains", "routerBypassIps", "dnatReplyBypass", "serviceBypass", "directDomains", "proxyDomains":
 				if value == "" {
 					meta[key] = []string{}
 				} else {

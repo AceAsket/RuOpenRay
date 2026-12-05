@@ -201,6 +201,7 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
     if (Array.isArray(rule.ip) && rule.ip.length) return { kind: 'ip', values: rule.ip };
     if (Array.isArray(rule.source) && rule.source.length) return { kind: 'source', values: rule.source };
     if (Array.isArray(rule.inboundTag) && rule.inboundTag.length) return { kind: 'inboundTag', values: rule.inboundTag };
+    if (Array.isArray(rule.protocol) && rule.protocol.length) return { kind: 'protocol', values: rule.protocol };
     if (rule.port) return { kind: 'port', values: [rule.port] };
     return { kind: 'other', values: ['особое правило'] };
   }
@@ -329,6 +330,7 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
     if (target.kind === 'default') return 'Остальной трафик';
     if (target.kind === 'source') return `Устройство ${first}`;
     if (target.kind === 'port') return `Порты ${first}`;
+    if (target.kind === 'protocol') return raw.includes('bittorrent') ? 'BitTorrent' : `Протокол ${first}`;
     if (target.kind === 'inboundTag') return `Входящий поток ${routeTagValue(first)}`;
     if (first) return first.length > 42 ? `${first.slice(0, 42)}…` : first;
     return info?.kind || 'Правило маршрутизации';

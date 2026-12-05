@@ -251,6 +251,110 @@ func DnatReplyBypassMeta(items []DnatReplyBypass) []string {
 	return out
 }
 
+type ServiceBypass struct {
+	IP    string
+	Proto string
+	Port  string
+}
+
+func ServiceBypassList(value any) []ServiceBypass {
+	seen := map[string]bool{}
+	out := []ServiceBypass{}
+	add := func(ipText, protoText, portText string) {
+		ipText = strings.TrimSpace(ipText)
+		protoText = strings.ToLower(strings.TrimSpace(protoText))
+		portText = strings.ReplaceAll(strings.TrimSpace(portText), ":", "-")
+		cleanIP := ""
+		if ipText != "" && ipText != "*" {
+			ip := net.ParseIP(ipText)
+			if ip == nil || ip.To4() == nil {
+				return
+			}
+			cleanIP = ip.String()
+		}
+		start, end, ok := portRange(portText)
+		if !ok || start < 1 || end > 65535 {
+			return
+		}
+		normalizedPort := strconv.Itoa(start)
+		if start != end {
+			normalizedPort = strconv.Itoa(start) + "-" + strconv.Itoa(end)
+		}
+		protos := []string{}
+		for _, proto := range strings.Fields(strings.ReplaceAll(protoText, ",", " ")) {
+			if proto == "tcp" || proto == "udp" {
+				protos = append(protos, proto)
+			} else if proto == "all" || proto == "both" {
+				protos = append(protos, "tcp", "udp")
+			}
+		}
+		if len(protos) == 0 {
+			protos = []string{"tcp", "udp"}
+		}
+		for _, proto := range protos {
+			key := cleanIP + "/" + proto + "/" + normalizedPort
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, ServiceBypass{IP: cleanIP, Proto: proto, Port: normalizedPort})
+		}
+	}
+	parseToken := func(raw string) {
+		token := strings.TrimSpace(raw)
+		if token == "" {
+			return
+		}
+		parts := strings.Split(token, "/")
+		switch len(parts) {
+		case 3:
+			add(parts[0], parts[1], parts[2])
+		case 2:
+			add("", parts[0], parts[1])
+		}
+	}
+	switch typed := value.(type) {
+	case []any:
+		for _, item := range typed {
+			switch entry := item.(type) {
+			case map[string]any:
+				ipVal := strings.TrimSpace(fmt.Sprint(entry["ip"]))
+				if ipVal == "<nil>" {
+					ipVal = ""
+				}
+				add(ipVal, fmt.Sprint(entry["proto"]), fmt.Sprint(entry["port"]))
+			case string:
+				parseToken(entry)
+			}
+		}
+	case []string:
+		for _, item := range typed {
+			parseToken(item)
+		}
+	case []ServiceBypass:
+		for _, entry := range typed {
+			add(entry.IP, entry.Proto, entry.Port)
+		}
+	case string:
+		for _, item := range strings.FieldsFunc(typed, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' || r == ';' }) {
+			parseToken(item)
+		}
+	}
+	return out
+}
+
+func ServiceBypassMeta(items []ServiceBypass) []string {
+	out := []string{}
+	for _, item := range items {
+		if item.IP != "" {
+			out = append(out, item.IP+"/"+item.Proto+"/"+item.Port)
+		} else {
+			out = append(out, item.Proto+"/"+item.Port)
+		}
+	}
+	return out
+}
+
 func NativeNft(payload map[string]any) (string, map[string]any) {
 	routerMode := PayloadString(payload, "routerMode", "tproxy")
 	if routerMode != "redirect" {
@@ -304,6 +408,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	}
 	routerBypassIPs := CIDRList(payload["routerBypassIps"])
 	dnatReplyBypass := DnatReplyBypassList(payload["dnatReplyBypass"])
+	serviceBypass := ServiceBypassList(payload["serviceBypass"])
 	localBypass := mergeCIDRLists(
 		[]string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3"},
 		routerBypassIPs,
@@ -320,6 +425,13 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	)
 	for _, item := range dnatReplyBypass {
 		chainLines = append(chainLines, fmt.Sprintf("    iifname %q ip saddr %s %s sport %s return comment \"RuOpenRay DNAT reply bypass\"", lanInterface, item.IP, item.Proto, item.Port))
+	}
+	for _, item := range serviceBypass {
+		if item.IP != "" {
+			chainLines = append(chainLines, fmt.Sprintf("    iifname %q ip saddr %s %s sport %s return comment \"RuOpenRay service bypass\"", lanInterface, item.IP, item.Proto, item.Port))
+		} else {
+			chainLines = append(chainLines, fmt.Sprintf("    iifname %q %s sport %s return comment \"RuOpenRay service bypass\"", lanInterface, item.Proto, item.Port))
+		}
 	}
 	if deviceMode == "exclude" && len(devices) > 0 {
 		chainLines = append(chainLines, "    ip saddr "+NftSet(devices)+" return")
@@ -433,13 +545,14 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		"amneziaPolicyMark":    amneziaPolicyMark,
 		"routerBypassIps":      routerBypassIPs,
 		"dnatReplyBypass":      DnatReplyBypassMeta(dnatReplyBypass),
+		"serviceBypass":        ServiceBypassMeta(serviceBypass),
 		"directDomains":        directDomains,
 		"proxyDomains":         proxyDomains,
 		"ipv6Policy":           ipv6Policy,
 		"path":                 DefaultNftPath,
 	}
 	metaLine := fmt.Sprintf(
-		"# ruopenray-meta routerMode=%s bypassMode=%s deviceMode=%s devices=%s portMode=%s ports=%s blockQuic=%t dnsIntercept=%t transparentPort=%d lanInterface=%s killSwitch=%t killSwitchDeviceMode=%s killSwitchDevices=%s killSwitchDomainMode=%s killSwitchIps=%s killSwitchDomains=%s directIps=%s proxyIps=%s amneziaPolicyIps=%s amneziaPolicyDomains=%s amneziaPolicyMark=%s routerBypassIps=%s dnatReplyBypass=%s directDomains=%s proxyDomains=%s ipv6Policy=%s",
+		"# ruopenray-meta routerMode=%s bypassMode=%s deviceMode=%s devices=%s portMode=%s ports=%s blockQuic=%t dnsIntercept=%t transparentPort=%d lanInterface=%s killSwitch=%t killSwitchDeviceMode=%s killSwitchDevices=%s killSwitchDomainMode=%s killSwitchIps=%s killSwitchDomains=%s directIps=%s proxyIps=%s amneziaPolicyIps=%s amneziaPolicyDomains=%s amneziaPolicyMark=%s routerBypassIps=%s dnatReplyBypass=%s serviceBypass=%s directDomains=%s proxyDomains=%s ipv6Policy=%s",
 		routerMode,
 		bypassMode,
 		deviceMode,
@@ -463,6 +576,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		amneziaPolicyMark,
 		strings.Join(routerBypassIPs, ","),
 		strings.Join(DnatReplyBypassMeta(dnatReplyBypass), ","),
+		strings.Join(ServiceBypassMeta(serviceBypass), ","),
 		strings.Join(directDomains, ","),
 		strings.Join(proxyDomains, ","),
 		ipv6Policy,

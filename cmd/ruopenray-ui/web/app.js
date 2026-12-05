@@ -78,6 +78,7 @@ import {
   domainMonitorFilterStorageKey,
   installPasswordStorageKey,
   normalizeUiTheme,
+  savePrivacyMode,
   saveUiTheme,
   shellQuote,
   xrayStatsResetAtStorageKey
@@ -98,7 +99,33 @@ function setUiTheme(theme) {
   render();
 }
 
+function applyPrivacyMode(enabled = state.privacyMode) {
+  state.privacyMode = Boolean(enabled);
+  document.body.dataset.privacy = state.privacyMode ? 'on' : 'off';
+}
+
+function togglePrivacyMode() {
+  applyPrivacyMode(savePrivacyMode(!state.privacyMode));
+  state.message = state.privacyMode
+    ? 'Режим приватности включён (Alt+P): адреса серверов, IP и подписки скрыты.'
+    : 'Режим приватности выключен.';
+  render();
+}
+
 applyUiTheme();
+applyPrivacyMode();
+
+if (typeof window !== 'undefined' && !window.__ruopenrayPrivacyHotkeyBound) {
+  window.__ruopenrayPrivacyHotkeyBound = true;
+  window.addEventListener('keydown', (event) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.code !== 'KeyP') return;
+    const tag = String(event.target?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
+    event.preventDefault();
+    togglePrivacyMode();
+  });
+}
 
 function clearAuth() {
   cancelServerDraftSave();
@@ -458,6 +485,9 @@ const {
   resetRouteRuleForm,
   routeRuleFromForm,
   openRoutingRuleEditor,
+  duplicateRoutingRule,
+  bitTorrentPolicy,
+  setBitTorrentPolicy,
   saveRoutingRuleEdit,
   addRoutingPreset,
   normalizePresetRule,
@@ -1729,6 +1759,7 @@ const routingView = createRoutingView({
     managedRoutingRuleItems,
     routeSectionDefinitions,
   orderedRouteList,
+  bitTorrentPolicy,
   describeRouteRule,
   routeRuleName,
   routeCategoryForRule,
@@ -2242,6 +2273,7 @@ function render() {
   const renderSnapshot = captureRenderState();
   state.pendingBackgroundRender = false;
   applyUiTheme();
+  applyPrivacyMode();
   if (!state.token) return loginView();
   document.body.classList.remove('is-login-page');
   const statusLoaded = Boolean(state.status);
@@ -2322,7 +2354,7 @@ function render() {
       </aside>
       <header class="device-header">
         <div class="device-header-context">${interfaceIcon('router')}<span><strong>RuOpenRay</strong><small>${escapeHtml(globalThis.location?.host || 'Панель управления')}</small></span></div>
-        <div class="device-header-tools"><span class="device-header-label">Локальное управление</span><div class="device-theme-switch" role="group" aria-label="Цветовая тема">${[['light', 'sun', 'Светлая'], ['dark', 'moon', 'Тёмная']].map(([theme, icon, title]) => `<button class="device-theme-toggle ${state.uiTheme === theme ? 'active' : ''}" type="button" data-ui-theme="${theme}" title="${title} тема" aria-label="${title} тема" aria-pressed="${state.uiTheme === theme}">${interfaceIcon(icon)}<span class="theme-toggle-label">${title}</span></button>`).join('')}</div></div>
+        <div class="device-header-tools"><span class="device-header-label">Локальное управление</span><button class="device-theme-toggle device-privacy-toggle ${state.privacyMode ? 'active' : ''}" type="button" data-action="togglePrivacyMode" title="Режим приватности (Alt+P) — скрыть серверы, IP и подписки" aria-label="Режим приватности (Alt+P)" aria-pressed="${state.privacyMode ? 'true' : 'false'}">${interfaceIcon(state.privacyMode ? 'eyeOff' : 'eye')}<span class="theme-toggle-label">Приватность</span></button><div class="device-theme-switch" role="group" aria-label="Цветовая тема">${[['light', 'sun', 'Светлая'], ['dark', 'moon', 'Тёмная']].map(([theme, icon, title]) => `<button class="device-theme-toggle ${state.uiTheme === theme ? 'active' : ''}" type="button" data-ui-theme="${theme}" title="${title} тема" aria-label="${title} тема" aria-pressed="${state.uiTheme === theme}">${interfaceIcon(icon)}<span class="theme-toggle-label">${title}</span></button>`).join('')}</div></div>
       </header>
       <main class="main main-${escapeHtml(state.tab)}">
         ${state.busyAction && !hasLocalOperationProgress ? `
@@ -2508,6 +2540,7 @@ function bind() {
         state.mobileNavOpen = !state.mobileNavOpen;
         render();
       },
+      togglePrivacyMode,
       logout,
       refresh,
       changePanelPassword,
@@ -2893,6 +2926,8 @@ function bind() {
     renameRoutingRuleGroup,
     openRoutingRuleGroupEditor,
     openRoutingRuleEditor,
+    duplicateRoutingRule,
+    setBitTorrentPolicy,
     openRouteBalancerDialog,
     removeRouteBalancer,
     setFirewallBypassMode,

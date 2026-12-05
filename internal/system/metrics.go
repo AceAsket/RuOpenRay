@@ -80,12 +80,20 @@ func LoadAverage() map[string]any {
 }
 
 func MemoryStats() map[string]any {
-	body, err := os.ReadFile("/proc/meminfo")
+	memBody, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return map[string]any{}
 	}
+	swapBody, _ := os.ReadFile("/proc/swaps")
+	return ParseMemoryStats(string(memBody), string(swapBody))
+}
+
+func ParseMemoryStats(meminfo, swaps string) map[string]any {
+	if strings.TrimSpace(meminfo) == "" {
+		return map[string]any{}
+	}
 	values := map[string]uint64{}
-	for _, line := range strings.Split(string(body), "\n") {
+	for _, line := range strings.Split(meminfo, "\n") {
 		parts := strings.Fields(line)
 		if len(parts) >= 2 {
 			values[strings.TrimSuffix(parts[0], ":")] = ParseUintField(parts[1]) * 1024
@@ -104,7 +112,42 @@ func MemoryStats() map[string]any {
 	if total > 0 {
 		percent = int(float64(used)/float64(total)*100 + 0.5)
 	}
-	return map[string]any{"total": total, "available": available, "used": used, "usedPercent": percent}
+	swapTotal := values["SwapTotal"]
+	swapFree := values["SwapFree"]
+	zramActive, zramBytes := parseZramSwaps(swaps)
+	lowMemory := total > 0 && total <= 256*1024*1024
+	zramRecommended := lowMemory && swapTotal == 0 && !zramActive
+	return map[string]any{
+		"total":           total,
+		"available":       available,
+		"used":            used,
+		"usedPercent":     percent,
+		"swapTotal":       swapTotal,
+		"swapFree":        swapFree,
+		"zramActive":      zramActive,
+		"zramBytes":       zramBytes,
+		"lowMemory":       lowMemory,
+		"zramRecommended": zramRecommended,
+	}
+}
+
+func parseZramSwaps(swaps string) (bool, uint64) {
+	var active bool
+	var totalBytes uint64
+	for i, line := range strings.Split(swaps, "\n") {
+		if i == 0 && strings.HasPrefix(strings.TrimSpace(line), "Filename") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		if strings.Contains(strings.ToLower(fields[0]), "zram") {
+			active = true
+			totalBytes += ParseUintField(fields[2]) * 1024
+		}
+	}
+	return active, totalBytes
 }
 
 func TCPStats() map[string]any {

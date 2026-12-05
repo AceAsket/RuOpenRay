@@ -146,7 +146,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.authed(r) {
 		if s.validReadOnlyToken(requestSessionToken(r)) {
-			if r.Method != http.MethodGet || !isReadOnlyAllowedPath(path) {
+			if !isReadOnlyAllowedRequest(r.Method, path) {
 				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "Read-only токен не имеет прав на этот маршрут"})
 				return
 			}
@@ -711,6 +711,8 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(s.readLogs(r.URL.Query())))
 	case path == "/metrics" && r.Method == http.MethodGet:
 		s.writePrometheusMetrics(w)
+	case path == "/mcp":
+		s.handleMCP(w, r)
 	case path == "/health/history" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.healthHistoryPayload())
 	case path == "/settings/readonly-token" && r.Method == http.MethodGet:
