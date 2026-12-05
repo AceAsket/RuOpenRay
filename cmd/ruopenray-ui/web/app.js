@@ -2517,6 +2517,7 @@ function render() {
   enhanceFormAccessibility();
   bind();
   bindDetailsPersistence();
+  bindRowMenusAndFoldableHelp();
   decorateBusyActionButtons();
   restoreConfigScroll();
   restoreRenderState(renderSnapshot);
@@ -2529,6 +2530,48 @@ function bindDetailsPersistence() {
     if (!key) return;
     node.addEventListener('toggle', () => {
       state.openDetails = { ...(state.openDetails || {}), [key]: node.open };
+    });
+  });
+}
+
+function bindRowMenusAndFoldableHelp() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return;
+  const menus = [...document.querySelectorAll('details.row-more-menu')];
+  menus.forEach((menu) => {
+    menu.addEventListener('toggle', () => {
+      if (!menu.open) return;
+      menus.forEach((other) => {
+        if (other !== menu && other.open) other.open = false;
+      });
+    });
+    menu.querySelectorAll('.row-more-item').forEach((btn) => {
+      btn.addEventListener('click', () => { menu.open = false; });
+    });
+  });
+  if (!document.__ruopenrayRowMenuDismissBound && typeof document.addEventListener === 'function') {
+    document.__ruopenrayRowMenuDismissBound = true;
+    document.addEventListener('click', (event) => {
+      const inside = event.target?.closest?.('details.row-more-menu');
+      document.querySelectorAll('details.row-more-menu[open]').forEach((openMenu) => {
+        if (openMenu !== inside) openMenu.open = false;
+      });
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      document.querySelectorAll('details.row-more-menu[open]').forEach((openMenu) => {
+        openMenu.open = false;
+      });
+    });
+  }
+  document.querySelectorAll('.field-hint, .settings-note, .panel-note, .form-note').forEach((node) => {
+    const text = String(node.textContent || '').trim();
+    if (text.length < 130 || node.dataset.helpFoldBound) return;
+    node.dataset.helpFoldBound = '1';
+    node.dataset.helpFold = '1';
+    node.title = 'Нажмите, чтобы развернуть описание';
+    node.addEventListener('click', () => {
+      const expanded = node.dataset.helpExpanded === '1';
+      node.dataset.helpExpanded = expanded ? '0' : '1';
     });
   });
 }

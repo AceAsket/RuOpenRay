@@ -76,18 +76,38 @@ function dashboard() {
       <button class="btn warning" data-tab-jump="settings" data-settings-view-jump="security">Сменить пароль</button>
     </section>
   ` : '';
+  const healthWarnings = dashboardWarningItems();
+  const statusIssues = [
+    ...(!coreReady ? ['Xray не установлен'] : !serviceRunning ? ['Xray остановлен'] : []),
+    ...(configDirty ? ['Есть неприменённые изменения'] : []),
+    ...healthWarnings,
+  ];
+  const bannerHealthy = statusIssues.length === 0 && Boolean(state.status);
+  const bannerTitle = !state.status
+    ? 'Загрузка состояния роутера…'
+    : bannerHealthy
+      ? 'Всё работает штатно'
+      : !serviceRunning
+        ? 'Xray остановлен'
+        : `${statusIssues.length} ${statusIssues.length === 1 ? 'пункт требует' : statusIssues.length < 5 ? 'пункта требуют' : 'пунктов требуют'} внимания`;
+  const bannerMetaParts = [
+    `Перехват: ${interceptLabel.toLowerCase()}`,
+    `Устройств: ${lanDeviceCount}`,
+    `Правил: ${c.routingRules ?? (loadingConfig ? '…' : 0)}`,
+    `Прокси: ${loadingConfig ? '…' : proxyServers.length}`,
+  ];
   return `
     ${defaultPasswordBanner}
-    <section class="panel connection-overview" aria-label="Обзор подключения">
-      <div class="panel-title"><div><h2>Обзор подключения</h2><span>Локальная сеть и VPN</span></div><button class="btn secondary" data-tab-jump="diagnostics">Проверить соединение</button></div>
-      <div class="connection-topology">
-        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('devices')}</span><strong class="connection-node-label">Устройства</strong><span class="connection-node-status">${state.leases.length ? `${state.leases.length} в списке DHCP` : 'Нет данных DHCP'}</span></div>
-        <span class="connection-link ${interceptActive ? 'online' : ''}" aria-hidden="true"></span>
-        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('router')}</span><strong class="connection-node-label">RuOpenRay</strong><span class="connection-node-status ${serviceRunning ? 'online' : 'offline'}">${!state.status ? 'Загрузка статуса' : serviceRunning ? 'Xray запущен' : 'Xray остановлен'}</span></div>
-        <span class="connection-link" aria-hidden="true"></span>
-        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('servers')}</span><strong class="connection-node-label">VPN-сервер</strong><span class="connection-node-status">${escapeHtml(loadingConfig ? 'Загрузка конфигурации' : selectedTag ? dashboardServerDisplayName(selectedServer || { tag: selectedTag }) : 'Не выбран')}</span></div>
+    <section class="dashboard-status-banner ${bannerHealthy ? 'is-ok' : 'is-warn'}" aria-label="Сводка состояния">
+      <div class="dashboard-status-orb" aria-hidden="true"><span></span></div>
+      <div class="dashboard-status-copy">
+        <strong>${escapeHtml(bannerTitle)}</strong>
+        <span>${escapeHtml(bannerMetaParts.join(' · '))}</span>
       </div>
-      <div class="connection-summary"><span class="connection-detail">Перехват трафика <strong>${interceptLabel}</strong></span><span class="connection-detail">Сервер <strong data-sensitive>${escapeHtml(selectedServer ? outboundAddress(selectedServer) : '—')}</strong></span><button class="btn secondary" data-tab-jump="servers">Управление VPN</button></div>
+      <div class="dashboard-status-links">
+        <button class="btn secondary compact" type="button" data-tab-jump="routing">Маршруты</button>
+        <button class="btn secondary compact" type="button" data-tab-jump="diagnostics">Диагностика</button>
+      </div>
     </section>
 
     <section class="dash-hero ${serviceRunning ? 'is-ok' : 'is-warn'}">
@@ -98,6 +118,18 @@ function dashboard() {
       ${configDirty ? `<div class="dash-actions">
         <button class="btn ${state.configTesting ? 'is-busy' : ''}" data-action="test" ${state.configTesting || state.configApplying ? 'disabled' : ''}>${state.configTesting ? 'Проверяю...' : 'Проверить черновик'}</button>
       </div>` : ''}
+    </section>
+
+    <section class="panel connection-overview" aria-label="Обзор подключения">
+      <div class="panel-title"><div><h2>Обзор подключения</h2><span>Локальная сеть и VPN</span></div><button class="btn secondary" data-tab-jump="diagnostics">Проверить соединение</button></div>
+      <div class="connection-topology">
+        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('devices')}</span><strong class="connection-node-label">Устройства</strong><span class="connection-node-status">${state.leases.length ? `${state.leases.length} в списке DHCP` : 'Нет данных DHCP'}</span></div>
+        <span class="connection-link ${interceptActive ? 'online' : ''}" aria-hidden="true"></span>
+        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('router')}</span><strong class="connection-node-label">RuOpenRay</strong><span class="connection-node-status ${serviceRunning ? 'online' : 'offline'}">${!state.status ? 'Загрузка статуса' : serviceRunning ? 'Xray запущен' : 'Xray остановлен'}</span></div>
+        <span class="connection-link ${serviceRunning && selectedTag ? 'is-linked' : ''}" aria-hidden="true"></span>
+        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('servers')}</span><strong class="connection-node-label">VPN-сервер</strong><span class="connection-node-status">${escapeHtml(loadingConfig ? 'Загрузка конфигурации' : selectedTag ? dashboardServerDisplayName(selectedServer || { tag: selectedTag }) : 'Не выбран')}</span></div>
+      </div>
+      <div class="connection-summary"><span class="connection-detail">Перехват трафика <strong>${interceptLabel}</strong></span><span class="connection-detail">Сервер <strong data-sensitive>${escapeHtml(selectedServer ? outboundAddress(selectedServer) : '—')}</strong></span><button class="btn secondary" data-tab-jump="servers">Управление VPN</button></div>
     </section>
 
     <div class="dashboard-primary-grid">
@@ -337,12 +369,15 @@ function dashboardSystemStats(system = {}) {
   const sessionsDetail = `TCP активно / UDP conntrack`;
   const diskValue = disk.ok === false ? '—' : byteSize(disk.free);
   const diskDetail = disk.ok === false ? 'раздел не проверен' : `${disk.usedPercent || '—'} занято · ${disk.label || disk.path || '/'}`;
+  const cpuPct = Number(cpu.percent);
+  const memPct = Number(memory.usedPercent);
+  const diskPct = parseFloat(String(disk.usedPercent || '').replace('%', ''));
   return `
     <div class="router-health-metrics">
-      ${metricStat('chip', 'CPU', cpuValue, cpuDetail)}
-      ${metricStat('memory', 'RAM', memoryValue, memoryDetail)}
-      ${metricStat('uptime', 'Аптайм', fmtUptime(uptime), 'роутер работает')}
-      ${metricStat('storage', 'Место', diskValue, diskDetail)}
+      ${metricStat('chip', 'CPU', cpuValue, cpuDetail, Number.isFinite(cpuPct) ? cpuPct : null)}
+      ${metricStat('memory', 'RAM', memoryValue, memoryDetail, Number.isFinite(memPct) ? memPct : null)}
+      ${metricStat('uptime', 'Аптайм', fmtUptime(uptime), 'роутер работает', uptime > 0 ? 100 : null, 'ok')}
+      ${metricStat('storage', 'Место', diskValue, diskDetail, disk.ok === false || !Number.isFinite(diskPct) ? null : diskPct)}
       ${metricStat('sessions', 'TCP/UDP', sessionsValue, sessionsDetail)}
       ${trafficMetricStat(traffic)}
     </div>
@@ -736,14 +771,17 @@ function metricIcon(kind) {
   return icons[kind] || icons.chip;
 }
 
-function metricStat(kind, label, value, detail) {
-  return `<span class="metric-stat">
+function metricStat(kind, label, value, detail, meterPercent = null, explicitTone = '') {
+  const pct = Number.isFinite(meterPercent) ? Math.max(0, Math.min(100, Math.round(meterPercent))) : null;
+  const tone = explicitTone || (pct === null ? '' : pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : 'ok');
+  return `<span class="metric-stat ${tone ? `tone-${tone}` : ''}">
     <span class="metric-icon">${metricIcon(kind)}</span>
     <div>
       <span>${escapeHtml(label)}</span>
       <strong>${escapeHtml(value)}</strong>
       <small>${escapeHtml(detail)}</small>
     </div>
+    ${pct !== null ? `<i class="metric-edge-bar" aria-hidden="true"><em style="width:${pct}%"></em></i>` : ''}
   </span>`;
 }
 

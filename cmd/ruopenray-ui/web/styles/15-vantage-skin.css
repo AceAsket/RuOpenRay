@@ -1139,7 +1139,322 @@ body[data-theme] .cmdk-input:focus {
 
 @media (prefers-reduced-motion: reduce) {
   body[data-theme] .sidebar,
-  body[data-theme] .main {
+  body[data-theme] .main,
+  body[data-theme] .connection-link.online::after {
     transition: none;
+    animation: none;
+  }
+}
+
+/* ----------------------------------------------------------- 7. Phase 3: Dashboard, row overflow menus & sticky dock */
+
+/* Vantage-style top status banner */
+body[data-theme] .dashboard-status-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+
+body[data-theme] .dashboard-status-banner.is-warn {
+  border-color: var(--status-warn-border);
+  background: color-mix(in srgb, var(--status-warn-bg) 55%, var(--panel));
+}
+
+body[data-theme] .dashboard-status-orb {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--status-good-bg);
+  border: 1px solid var(--status-good-border);
+}
+
+body[data-theme] .dashboard-status-orb > span {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+body[data-theme] .dashboard-status-banner.is-warn .dashboard-status-orb {
+  background: var(--status-warn-bg);
+  border-color: var(--status-warn-border);
+}
+
+body[data-theme] .dashboard-status-banner.is-warn .dashboard-status-orb > span {
+  background: var(--warning);
+}
+
+body[data-theme] .dashboard-status-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+body[data-theme] .dashboard-status-copy strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+body[data-theme] .dashboard-status-copy span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-theme] .dashboard-status-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* KPI strip with flush bottom-edge progress bar */
+body[data-theme] .dash-hero {
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+body[data-theme] .dash-hero .eyebrow {
+  display: none;
+}
+
+body[data-theme] .dash-hero .router-health-metrics {
+  gap: 10px;
+}
+
+body[data-theme] .dash-hero .metric-stat {
+  position: relative;
+  overflow: hidden;
+  padding: 12px 14px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+}
+
+body[data-theme] .dash-hero .metric-stat.tone-warn {
+  border-color: var(--status-warn-border);
+  background: color-mix(in srgb, var(--status-warn-bg) 35%, var(--panel));
+}
+
+body[data-theme] .dash-hero .metric-stat.tone-danger {
+  border-color: var(--status-bad-border);
+  background: color-mix(in srgb, var(--status-bad-bg) 35%, var(--panel));
+}
+
+body[data-theme] .dash-hero .metric-stat .metric-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r);
+  background: var(--s3);
+  color: var(--muted);
+}
+
+body[data-theme] .dash-hero .metric-stat > div > span {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+body[data-theme] .dash-hero .metric-stat > div > strong {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-theme] .dash-hero .metric-stat > div > small {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-theme] .metric-edge-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--s3);
+  display: block;
+}
+
+body[data-theme] .metric-edge-bar > em {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+}
+
+body[data-theme] .metric-stat.tone-warn .metric-edge-bar > em {
+  background: var(--warning);
+}
+
+body[data-theme] .metric-stat.tone-danger .metric-edge-bar > em {
+  background: var(--danger);
+}
+
+/* Vantage-inspired subtle technical grid on Network Path canvas */
+body[data-theme] .connection-overview .connection-topology {
+  padding: 20px 18px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-lg);
+  background-color: var(--s1);
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--line) 42%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--line) 42%, transparent) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+body[data-theme] .connection-overview .connection-node {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  padding: 12px 14px;
+}
+
+/* Row action overflow menu (⋯) */
+.row-more-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.row-more-menu > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  user-select: none;
+}
+
+.row-more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.row-more-menu[open] > summary {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.row-more-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 120;
+  min-width: 176px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--s2);
+  box-shadow: var(--shadow-pop);
+}
+
+body[data-theme] .row-more-item {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body[data-theme] .row-more-item:hover:not(:disabled) {
+  background: var(--s3);
+}
+
+body[data-theme] .row-more-item.danger {
+  color: var(--danger);
+}
+
+body[data-theme] .row-more-item.danger:hover:not(:disabled) {
+  background: var(--status-bad-bg);
+}
+
+body[data-theme] .row-more-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Frosted sticky pending-changes command bar */
+body[data-theme] .pending-changes {
+  position: sticky;
+  top: calc(var(--top-h) + 8px);
+  z-index: 50;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--s1) 90%, transparent);
+  backdrop-filter: saturate(1.3) blur(12px);
+  -webkit-backdrop-filter: saturate(1.3) blur(12px);
+  box-shadow: var(--shadow-pop);
+}
+
+/* Folded 1-line verbose help hints (click to expand) */
+body[data-theme] [data-help-fold="1"]:not([data-help-expanded="1"]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  cursor: pointer;
+  position: relative;
+  padding-right: 18px;
+}
+
+body[data-theme] [data-help-fold="1"]:not([data-help-expanded="1"])::after {
+  content: "▾";
+  position: absolute;
+  right: 2px;
+  top: 0;
+  color: var(--accent-strong);
+  font-size: 11px;
+}
+
+body[data-theme] [data-help-fold="1"][data-help-expanded="1"] {
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  body[data-theme] .dashboard-status-banner {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+  }
+
+  body[data-theme] .dashboard-status-links {
+    width: 100%;
+    justify-content: flex-end;
   }
 }

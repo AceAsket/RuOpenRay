@@ -136,10 +136,15 @@ function serverCard(outbound, index, activeTag) {
     </div>
     ${serverTrafficView(tag)}
     <div class="server-actions">
-      ${serverActionButton({ label: checking ? 'Проверяю сервер' : 'Проверить сервер', icon: 'check', attrs: `data-server-check="${escapeHtml(tag)}"`, busy: checking, disabled: checking })}
-      ${serverActionButton({ label: 'Править прокси', icon: 'edit', attrs: `data-server-edit="${index}"` })}
       ${active ? serverActionState('Основной proxy') : serverActionButton({ label: connecting ? 'Подключаю сервер' : 'Подключиться', icon: 'connect', tone: 'warning', attrs: `data-route-all="${escapeHtml(tag)}"`, busy: connecting, disabled: connecting })}
-      ${serverActionButton({ label: 'Удалить прокси', icon: 'delete', tone: 'danger', attrs: `data-outbound-delete="${index}"` })}
+      ${serverActionButton({ label: checking ? 'Проверяю сервер' : 'Проверить сервер', icon: 'check', attrs: `data-server-check="${escapeHtml(tag)}"`, busy: checking, disabled: checking })}
+      <details class="row-more-menu">
+        <summary class="server-action-icon secondary row-more-trigger" title="Ещё действия" aria-label="Ещё действия с сервером">⋯</summary>
+        <div class="row-more-popover" role="menu">
+          <button type="button" class="row-more-item" role="menuitem" data-server-edit="${index}"><span aria-hidden="true">✎</span><span>Править прокси</span></button>
+          <button type="button" class="row-more-item danger" role="menuitem" data-outbound-delete="${index}"><span aria-hidden="true">×</span><span>Удалить прокси</span></button>
+        </div>
+      </details>
     </div>
   </article>`;
 }
