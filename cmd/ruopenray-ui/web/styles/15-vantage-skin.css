@@ -408,7 +408,9 @@ body[data-theme] .main {
   transition: margin-left 0.16s ease;
 }
 
-body[data-theme] .topbar {
+body[data-theme] .topbar,
+body[data-theme] .main-routing .topbar,
+body[data-theme] .main-servers .topbar {
   position: sticky;
   top: 0;
   z-index: 60;
@@ -417,6 +419,7 @@ body[data-theme] .topbar {
   margin: 0 -24px 20px;
   padding: 0 24px;
   display: flex;
+  flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
