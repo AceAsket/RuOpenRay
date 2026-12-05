@@ -198,7 +198,6 @@ func parseXrayJSONSubscription(body string) (SubscriptionPayloadResult, bool) {
 		Report:    ImportReport{Issues: []ImportIssue{}},
 	}
 	directTags := map[string]bool{"direct": true}
-	seenTags := map[string]int{}
 	hasXrayShape := false
 
 	for _, cfg := range configs {
@@ -225,14 +224,8 @@ func parseXrayJSONSubscription(body string) (SubscriptionPayloadResult, bool) {
 			if tag == "" || tag == "<nil>" {
 				tag = fmt.Sprintf("%s-%d", proto, res.Report.Total)
 			}
-			cleanTag, country := cleanShareTag(tag)
-			if cleanTag != "" {
-				tag = cleanTag
-			}
-			if count := seenTags[tag]; count > 0 {
-				tag = fmt.Sprintf("%s-%d", tag, count+1)
-			}
-			seenTags[tag]++
+			// Xray uses the literal tag for selectors, fallbacks and dialerProxy.
+			_, country := cleanShareTag(tag)
 			normalized := normalizeXrayOutboundCase(obj)
 			normalized["tag"] = tag
 			if country != "" && normalized["country"] == nil {
@@ -272,7 +265,34 @@ func parseXrayJSONSubscription(body string) (SubscriptionPayloadResult, bool) {
 	if !hasXrayShape {
 		return SubscriptionPayloadResult{}, false
 	}
+	uniqueSubscriptionTags(res.Outbounds)
 	return res, true
+}
+
+// Reserve explicit names first, so a duplicate EU cannot take an existing EU-2.
+func uniqueSubscriptionTags(outbounds []map[string]any) {
+	next := make(map[string]int, len(outbounds))
+	for _, ob := range outbounds {
+		next[ob["tag"].(string)] = 1
+	}
+	for _, ob := range outbounds {
+		tag := ob["tag"].(string)
+		n := next[tag]
+		if n == 1 {
+			next[tag] = 2
+			continue
+		}
+		for {
+			candidate := tag + "-" + strconv.Itoa(n)
+			n++
+			if _, reserved := next[candidate]; !reserved {
+				ob["tag"] = candidate
+				next[candidate] = 2
+				next[tag] = n
+				break
+			}
+		}
+	}
 }
 
 func cloneJSONMap(src map[string]any) map[string]any {
@@ -295,7 +315,6 @@ func parseClashYAMLSubscription(body string) (SubscriptionPayloadResult, bool) {
 		Outbounds: []map[string]any{},
 		Report:    ImportReport{Total: len(items), Issues: []ImportIssue{}},
 	}
-	seenTags := map[string]int{}
 	for idx, item := range items {
 		outbound, err := clashProxyToXrayOutbound(item, idx+1)
 		if err != nil {
@@ -305,15 +324,10 @@ func parseClashYAMLSubscription(body string) (SubscriptionPayloadResult, bool) {
 			res.Report.Skipped++
 			continue
 		}
-		tag := strings.TrimSpace(fmt.Sprint(outbound["tag"]))
-		if count := seenTags[tag]; count > 0 {
-			tag = fmt.Sprintf("%s-%d", tag, count+1)
-			outbound["tag"] = tag
-		}
-		seenTags[tag]++
 		res.Outbounds = append(res.Outbounds, outbound)
 		res.Report.Accepted++
 	}
+	uniqueSubscriptionTags(res.Outbounds)
 	return res, true
 }
 
@@ -323,16 +337,19 @@ func extractClashProxyMaps(body string) []map[string]any {
 	proxiesIndent := -1
 	out := []map[string]any{}
 	var current map[string]any
-	currentSubKey := ""
-	currentSubIndent := -1
+	type mapping struct {
+		indent int
+		fields map[string]any
+	}
+	var parents []mapping
+	itemIndent := -1
 
 	flush := func() {
 		if current != nil && len(current) > 0 {
 			out = append(out, current)
 		}
 		current = nil
-		currentSubKey = ""
-		currentSubIndent = -1
+		parents = parents[:0]
 	}
 
 	for _, rawLine := range lines {
@@ -356,6 +373,10 @@ func extractClashProxyMaps(body string) []map[string]any {
 		}
 
 		if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+			if itemIndent >= 0 && indent > itemIndent {
+				continue // A nested sequence is not another proxy.
+			}
+			itemIndent = indent
 			flush()
 			rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))
 			if strings.HasPrefix(rest, "{") && strings.HasSuffix(rest, "}") {
@@ -365,37 +386,25 @@ func extractClashProxyMaps(body string) []map[string]any {
 				continue
 			}
 			current = map[string]any{}
-			if rest != "" {
-				if k, v, ok := splitYAMLKV(rest); ok {
-					current[k] = parseYAMLScalarOrFlow(v)
-				}
-			}
-			continue
+			parents = append(parents, mapping{indent, current})
+			trimmed = rest
+			indent += 2
 		}
 
 		if current == nil {
 			continue
 		}
-		if currentSubKey != "" && indent > currentSubIndent {
-			if k, v, ok := splitYAMLKV(trimmed); ok {
-				sub, _ := current[currentSubKey].(map[string]any)
-				if sub == nil {
-					sub = map[string]any{}
-					current[currentSubKey] = sub
-				}
-				sub[k] = parseYAMLScalarOrFlow(v)
-			}
-			continue
+		for len(parents) > 1 && indent <= parents[len(parents)-1].indent {
+			parents = parents[:len(parents)-1]
 		}
-		currentSubKey = ""
-		currentSubIndent = -1
 		if k, v, ok := splitYAMLKV(trimmed); ok {
+			fields := parents[len(parents)-1].fields
 			if v == "" {
-				current[k] = map[string]any{}
-				currentSubKey = k
-				currentSubIndent = indent
+				child := map[string]any{}
+				fields[k] = child
+				parents = append(parents, mapping{indent, child})
 			} else {
-				current[k] = parseYAMLScalarOrFlow(v)
+				fields[k] = parseYAMLScalarOrFlow(v)
 			}
 		}
 	}

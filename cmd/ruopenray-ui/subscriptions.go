@@ -106,7 +106,13 @@ func (s *serverState) saveSubscriptionPool(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	active := rsubscription.NormalizeActive(number(payload["active"], 0), len(candidates))
-	sendHWID := boolPayload(payload, "sendHwid", true)
+	store := s.readSubscriptionStore()
+	rawURL := trimmedPayloadString(payload, "url")
+	previousConsent := false
+	if index := rsubscription.FindPoolIndex(store, tag); index >= 0 && store.Pools[index].URL == rawURL {
+		previousConsent = rsubscription.PoolSendHWID(store.Pools[index])
+	}
+	sendHWID := boolPayload(payload, "sendHwid", previousConsent)
 	var userInfo *rproxy.SubscriptionUserInfo
 	if rawInfo, ok := payload["userInfo"].(map[string]any); ok && len(rawInfo) > 0 {
 		rawBytes, _ := json.Marshal(rawInfo)
@@ -117,7 +123,7 @@ func (s *serverState) saveSubscriptionPool(w http.ResponseWriter, r *http.Reques
 	}
 	pool := rsubscription.Pool{
 		Tag:           tag,
-		URL:           strings.TrimSpace(fmt.Sprint(payload["url"])),
+		URL:           rawURL,
 		UserAgent:     trimmedPayloadString(payload, "userAgent"),
 		SendHWID:      &sendHWID,
 		Format:        trimmedPayloadString(payload, "format"),
@@ -129,7 +135,7 @@ func (s *serverState) saveSubscriptionPool(w http.ResponseWriter, r *http.Reques
 		UpdatedAt:     time.Now().Format(time.RFC3339),
 		Candidates:    candidates,
 	}
-	store := rsubscription.UpsertPool(s.readSubscriptionStore(), pool)
+	store = rsubscription.UpsertPool(store, pool)
 	if err := s.writeSubscriptionStore(store); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -502,7 +508,8 @@ func (s *serverState) refreshSubscriptionPoolInStore(store rsubscription.Store, 
 	if rawURL == "" || rawURL == "<nil>" {
 		return store, map[string]any{"ok": false, "status": 400, "tag": pool.Tag, "error": "У подписки нет URL для обновления"}
 	}
-	fetched, err := s.subscriptionPayloadFromURL(rawURL, pool.UserAgent, rsubscription.PoolSendHWID(pool))
+	sendHWID := rawURL == pool.URL && rsubscription.PoolSendHWID(pool)
+	fetched, err := s.subscriptionPayloadFromURL(rawURL, pool.UserAgent, sendHWID)
 	if err != nil {
 		return store, map[string]any{"ok": false, "status": 500, "tag": pool.Tag, "error": err.Error()}
 	}
@@ -515,6 +522,7 @@ func (s *serverState) refreshSubscriptionPoolInStore(store rsubscription.Store, 
 	previousActive := store.Pools[poolIndex]
 	preserve := preserveSubscriptionActive(previousActive, candidates)
 	pool.URL = rawURL
+	pool.SendHWID = &sendHWID
 	pool.Format = fetched.Payload.Format
 	if fetched.ProfileTitle != "" {
 		pool.ProfileTitle = fetched.ProfileTitle

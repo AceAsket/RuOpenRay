@@ -36,6 +36,11 @@ export function bindImportControls({ state, render }) {
     render();
   });
   document.querySelector('#subscriptionUrl')?.addEventListener('input', (event) => {
+    if (state.subscriptionUrl !== event.target.value && state.subscriptionSendHwid) {
+      state.subscriptionSendHwid = false;
+      const checkbox = document.querySelector('#subscriptionSendHwid');
+      if (checkbox) checkbox.checked = false;
+    }
     state.subscriptionUrl = event.target.value;
     state.subscriptionPreview = null;
   });

@@ -99,7 +99,7 @@ test('setBitTorrentPolicy switches between off, direct, and block cleanly', () =
 
   actions.setBitTorrentPolicy('direct');
   assert.equal(actions.bitTorrentPolicy(), 'direct');
-  assert.deepEqual(state.config.routing.rules[1], { type: 'field', protocol: ['bittorrent'], outboundTag: 'direct' });
+  assert.deepEqual(state.config.routing.rules[1], { type: 'field', ruleTag: 'ruopenray-rule:bittorrent-policy', protocol: ['bittorrent'], outboundTag: 'direct' });
   assert.equal(model.describeRouteRule(state.config.routing.rules[1]).kind, 'Протокол');
 
   actions.setBitTorrentPolicy('block');
@@ -110,6 +110,22 @@ test('setBitTorrentPolicy switches between off, direct, and block cleanly', () =
   actions.setBitTorrentPolicy('off');
   assert.equal(actions.bitTorrentPolicy(), 'off');
   assert.equal(state.config.routing.rules.length, 2);
+});
+
+test('BitTorrent quick policy preserves scoped and untagged manual rules', () => {
+  const scoped = { type: 'field', protocol: ['bittorrent'], user: ['example-user'], outboundTag: 'direct' };
+  const manual = { type: 'field', protocol: ['bittorrent'], outboundTag: 'proxy' };
+  const { state, actions } = makeRoutingHarness([scoped, manual]);
+  assert.equal(actions.bitTorrentPolicy(), 'off');
+  for (const mode of ['block', 'direct']) {
+    actions.setBitTorrentPolicy(mode);
+    const [exception, policy, fallback] = state.config.routing.rules;
+    assert.deepEqual(exception, scoped);
+    assert.equal(policy.outboundTag, mode);
+    assert.deepEqual(fallback, manual);
+  }
+  actions.setBitTorrentPolicy('off');
+  assert.deepEqual(state.config.routing.rules, [scoped, manual]);
 });
 
 test('privacy mode persists via localStorage helper', () => {

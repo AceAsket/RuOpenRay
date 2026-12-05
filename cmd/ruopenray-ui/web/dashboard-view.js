@@ -85,9 +85,9 @@ function dashboard() {
         <span class="connection-link ${interceptActive ? 'online' : ''}" aria-hidden="true"></span>
         <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('router')}</span><strong class="connection-node-label">RuOpenRay</strong><span class="connection-node-status ${serviceRunning ? 'online' : 'offline'}">${!state.status ? 'Загрузка статуса' : serviceRunning ? 'Xray запущен' : 'Xray остановлен'}</span></div>
         <span class="connection-link" aria-hidden="true"></span>
-        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('servers')}</span><strong class="connection-node-label">VPN-сервер</strong><span class="connection-node-status">${escapeHtml(loadingConfig ? 'Загрузка конфигурации' : selectedServer ? dashboardServerDisplayName(selectedServer) : selectedTag ? proxyDisplayName(selectedTag) : 'Не выбран')}</span></div>
+        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('servers')}</span><strong class="connection-node-label">VPN-сервер</strong><span class="connection-node-status">${escapeHtml(loadingConfig ? 'Загрузка конфигурации' : selectedTag ? dashboardServerDisplayName(selectedServer || { tag: selectedTag }) : 'Не выбран')}</span></div>
       </div>
-      <div class="connection-summary"><span class="connection-detail">Перехват трафика <strong>${interceptLabel}</strong></span><span class="connection-detail">Сервер <strong>${escapeHtml(selectedServer ? outboundAddress(selectedServer) : '—')}</strong></span><button class="btn secondary" data-tab-jump="servers">Управление VPN</button></div>
+      <div class="connection-summary"><span class="connection-detail">Перехват трафика <strong>${interceptLabel}</strong></span><span class="connection-detail">Сервер <strong data-sensitive>${escapeHtml(selectedServer ? outboundAddress(selectedServer) : '—')}</strong></span><button class="btn secondary" data-tab-jump="servers">Управление VPN</button></div>
     </section>
 
     <section class="dash-hero ${serviceRunning ? 'is-ok' : 'is-warn'}">
@@ -108,7 +108,7 @@ function dashboard() {
     <section class="flow-strip">
       ${flowStep('Устройства', lanDeviceCount, loadingConfig ? 'загружаем LAN и правила' : (state.leases.length ? `${deviceRuleCount} правил LAN · ${devices.proxy} через proxy` : `${devices.proxy} через proxy`))}
       ${flowStep('Маршруты', c.routingRules ?? (loadingConfig ? '…' : 0), loadingConfig ? 'загружаем правила' : `proxy ${routes.proxy} / direct ${routes.direct}`)}
-      ${flowStep('Proxy', loadingConfig ? '…' : proxyServers.length, loadingConfig ? 'загружаем серверы' : (proxyServers[0] ? outboundAddress(proxyServers[0]) : 'не добавлен'))}
+      ${flowStep('Proxy', loadingConfig ? '…' : proxyServers.length, loadingConfig ? 'загружаем серверы' : (proxyServers[0] ? outboundAddress(proxyServers[0]) : 'не добавлен'), Boolean(proxyServers[0]))}
       ${flowStep('DNS', loadingConfig ? '…' : dns.servers, loadingConfig ? 'загружаем DNS' : (dns.doh ? `${dns.doh} DoH` : 'системный'))}
     </section>
 
@@ -254,7 +254,7 @@ function dashboardHealthPanel({ serviceRunning, coreReady, configDirty }) {
     const pct = Math.round((passed * 1000) / list.length) / 10;
     const avg = latCount ? ` · ср. ${Math.round(latSum / latCount)} мс` : '';
     const trans = flips ? ` · переключений: ${flips}` : '';
-    const label = Array.isArray(map[active]) && map[active].length ? proxyDisplayName(active, state.serverMeta?.[active]) : 'прокси';
+    const label = !state.privacyMode && Array.isArray(map[active]) && map[active].length ? proxyDisplayName(active, state.serverMeta?.[active]) : 'прокси';
     return `История проверок (${label}): доступность ${pct}%${avg} · проверок: ${list.length}${trans}`;
   })();
   const visible = items.slice(0, 4);
@@ -482,7 +482,7 @@ function xrayDashboardStats(stats = state.status?.xrayStats || {}) {
     <section class="xray-dashboard-strip">
       <article>
         <span>Активный сервер</span>
-        <strong>${escapeHtml(proxyDisplayName(active?.tag || 'не выбран', state.serverMeta?.[active?.tag]))}</strong>
+        <strong data-sensitive>${escapeHtml(proxyDisplayName(active?.tag || 'не выбран', state.serverMeta?.[active?.tag]))}</strong>
         <small>${escapeHtml(active ? `прием ${byteRate(active.downRate)} · отдача ${byteRate(active.upRate)}` : 'нет данных')}</small>
       </article>
       <article>
@@ -513,7 +513,7 @@ function xrayCoreDashboard(status = state.status || {}, available, info) {
   const directTraffic = groups.direct || {};
   const blockTraffic = groups.block || {};
   const active = xrayActiveStats(stats);
-  const activeAddress = active?.tag ? outboundAddress(xrayStatsOutboundConfig(active.tag)) : '';
+  const activeAddress = !state.privacyMode && active?.tag ? outboundAddress(xrayStatsOutboundConfig(active.tag)) : '';
   const directBlockText = `Напрямую: ${byteSize(directTraffic.downlink)} принято · ${byteSize(directTraffic.uplink)} отправлено`;
   const directBlockDetail = `Блокировка: ${byteSize(blockTraffic.downlink)} принято · ${byteSize(blockTraffic.uplink)} отброшено · всего сейчас ${byteRate(totals.downRate)} прием · ${byteRate(totals.upRate)} отдача`;
   const proxyTrafficText = `${byteSize(proxyTraffic.downlink)} принято · ${byteSize(proxyTraffic.uplink)} отправлено`;
@@ -539,7 +539,7 @@ function xrayCoreDashboard(status = state.status || {}, available, info) {
       <div class="xray-core-metrics">
         <article>
           <span>Активный сервер</span>
-          <strong>${escapeHtml(proxyDisplayName(active?.tag || activeProxyTag() || 'не выбран', state.serverMeta?.[active?.tag || activeProxyTag()]))}</strong>
+          <strong data-sensitive>${escapeHtml(proxyDisplayName(active?.tag || activeProxyTag() || 'не выбран', state.serverMeta?.[active?.tag || activeProxyTag()]))}</strong>
           <small>${escapeHtml(statsEnabled && active ? `${activeAddress || 'outbound'} · ${byteRate(active.downRate)} прием · ${byteRate(active.upRate)} отдача` : 'статистика Xray выключена')}</small>
         </article>
         <article>
@@ -594,7 +594,7 @@ function xrayActiveGraph(active, displayName = '') {
   const address = outboundAddress(outbound);
   const useAddress = !String(meta.label || '').trim() && name === proxyDisplayName(active.tag)
     && address && !isServiceOutbound(outbound);
-  const label = displayName || (useAddress ? address : name);
+  const label = state.privacyMode ? 'Сервер' : displayName || (useAddress ? address : name);
   const samples = state.xrayTrafficHistory.filter((item) => item.tag === active.tag);
   const fallback = [{ downRate: numberValue(active.downRate), upRate: numberValue(active.upRate) }];
   const series = samples.length ? samples : fallback;
@@ -606,7 +606,7 @@ function xrayActiveGraph(active, displayName = '') {
       <div>
         <span>Активный сервер</span>
         <strong title="${escapeHtml(label)}">${escapeHtml(label)}</strong>
-        <small>${escapeHtml(outboundAddress(outbound))}</small>
+        <small data-sensitive>${escapeHtml(outboundAddress(outbound))}</small>
         <small>${escapeHtml(byteRate(active.downRate))} прием · ${escapeHtml(byteRate(active.upRate))} отдача</small>
       </div>
       <svg viewBox="0 0 320 92" preserveAspectRatio="none" aria-label="График активного сервера">
@@ -626,6 +626,7 @@ function xrayStatsPanel(stats = {}) {
   const active = xrayActiveStats(stats);
   const totals = xrayStatsTotals(stats);
   const serverName = (tag) => {
+    if (state.privacyMode) return 'Сервер';
     const outbound = xrayStatsOutboundConfig(tag);
     const meta = state.serverMeta?.[tag] || {};
     if (!outbound || isServiceOutbound(outbound)) return proxyDisplayName(tag || 'outbound', meta);
@@ -704,7 +705,7 @@ function xrayStatsPanel(stats = {}) {
           return `<article class="${active?.tag === item.tag ? 'active' : ''}">
           <div>
             <strong title="${escapeHtml(name)}">${escapeHtml(name)}</strong>
-            <span>${escapeHtml(outboundAddress(outbound))}</span>
+            <span data-sensitive>${escapeHtml(outboundAddress(outbound))}</span>
             <small>${escapeHtml(item.protocol || item.kind || 'xray')} · ${escapeHtml(item.kind || 'proxy')}</small>
             <i class="xray-traffic-bar"><em style="width:${share}%"></em></i>
           </div>
@@ -785,8 +786,8 @@ function coreStat(available, detail, info) {
   `;
 }
 
-function flowStep(label, value, detail) {
-  return `<article class="flow-step"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(detail)}</small></article>`;
+function flowStep(label, value, detail, sensitive = false) {
+  return `<article class="flow-step"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small${sensitive ? ' data-sensitive' : ''}>${escapeHtml(detail)}</small></article>`;
 }
 
 function quickAction(title, detail, tab) {
@@ -914,6 +915,7 @@ function dashboardServerTech(outbound) {
 }
 
 function dashboardServerDisplayName(outbound) {
+  if (state.privacyMode) return 'Сервер';
   const tag = String(outbound?.tag || '').trim();
   const configured = String(state.serverMeta?.[tag]?.label || '').trim();
   if (configured) return proxyDisplayName(configured);
@@ -978,7 +980,7 @@ function proxyFailureWarning(activeTag) {
   return `
     <div class="settings-warning compact dashboard-proxy-warning" role="status">
       <strong>Proxy не работает</strong>
-      <span>${escapeHtml(`${proxyDisplayName(activeTag, state.serverMeta?.[activeTag])}: ${status}. ${detail} · ${checkedText}. Проверьте сервер или настройте группу с резервным fallback.`)}</span>
+      <span>${escapeHtml(state.privacyMode ? `${status} · ${checkedText}` : `${proxyDisplayName(activeTag, state.serverMeta?.[activeTag])}: ${status}. ${detail} · ${checkedText}. Проверьте сервер или настройте группу с резервным fallback.`)}</span>
       <button class="btn secondary compact" data-server-check="${escapeHtml(activeTag)}" ${isCheckingServer(activeTag) ? 'disabled' : ''}>Проверить</button>
       <button class="btn secondary compact" data-action="openBalancerView">Балансировка</button>
     </div>
@@ -1045,11 +1047,11 @@ function dashboardServerSwitch(servers, options = {}) {
             ? dashboardServerActionState(summary.outbounds.size > 1 || summary.balancers.size ? 'В маршрутах' : 'Активный сервер')
             : dashboardServerActionButton({ label: connecting ? 'Подключаю сервер' : 'Подключиться', icon: 'connect', tone: 'warning', attrs: `data-dashboard-connect="${escapeHtml(tag)}"`, busy: connecting, disabled: connecting });
           return `<article class="dashboard-server-option ${activeServer ? 'active' : ''} ${selectedServer ? 'selected' : ''} ${validationIssue ? 'has-xray-error' : ''}">
-            <button type="button" class="server-option-pick" title="${escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}" ${activeServer || connecting ? 'disabled' : `data-dashboard-select="${escapeHtml(tag)}"`}>
+            <button type="button" class="server-option-pick" title="${state.privacyMode ? 'Сервер' : escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}" ${activeServer || connecting ? 'disabled' : `data-dashboard-select="${escapeHtml(tag)}"`}>
               <span class="server-option-state ${activeServer ? 'active' : selectedServer ? 'selected' : ''}">${stateLabel}</span>
               <span class="server-option-main">
                 <strong>${serverLocationChip(outbound)}${escapeHtml(dashboardServerDisplayName(outbound))}</strong>
-                <small>${escapeHtml(outboundAddress(outbound))}</small>
+                <small data-sensitive>${escapeHtml(outboundAddress(outbound))}</small>
               </span>
               ${serverTrafficView(tag, 'dashboard-server-traffic')}
               <span class="server-option-side">

@@ -100,6 +100,16 @@ func TestSubscriptionFetchHeadersHWIDAndQuota(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	for _, payload := range []map[string]any{nil, {"sendHwid": false}} {
+		if _, err := fetchSubscriptionPayload(srv.URL, s.subscriptionFetchOpts(payload)); err != nil || gotHWID != "" {
+			t.Fatalf("subscription fetch without consent sent HWID: err=%v present=%v", err, gotHWID != "")
+		}
+	}
+	redirect := httptest.NewServer(http.RedirectHandler(srv.URL, http.StatusFound))
+	defer redirect.Close()
+	if _, err := fetchSubscriptionPayload(redirect.URL, s.subscriptionFetchOpts(map[string]any{"sendHwid": true})); err != nil || gotHWID != "" {
+		t.Fatalf("cross-origin redirect forwarded HWID: err=%v present=%v", err, gotHWID != "")
+	}
 	res, err := fetchSubscriptionPayload(srv.URL, subscriptionFetchOptions{
 		UserAgent: "Throne/1.4.6",
 		SendHWID:  true,

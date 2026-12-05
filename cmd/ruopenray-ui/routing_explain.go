@@ -117,12 +117,12 @@ func parseRouteExplainInput(rawTarget string, payload map[string]any) (routeExpl
 
 func (s *serverState) explainRouteConfig(cfg map[string]any, input routeExplainInput) map[string]any {
 	routing := mapValue(cfg["routing"])
-	strategy := firstNonEmpty(stringsTrim(routing["domainStrategy"]), "AsIs")
+	strategy := firstNonEmpty(trimmedPayloadString(routing, "domainStrategy"), "AsIs")
 	rawRules := asArray(routing["rules"])
 	fallback := ""
 	if outbounds := asArray(cfg["outbounds"]); len(outbounds) > 0 {
 		if first, ok := outbounds[0].(map[string]any); ok {
-			fallback = stringsTrim(first["tag"])
+			fallback = trimmedPayloadString(first, "tag")
 		}
 	}
 
@@ -188,8 +188,8 @@ func (s *serverState) explainRouteConfig(cfg map[string]any, input routeExplainI
 }
 
 func explainRuleDestination(rule map[string]any) (string, string, string) {
-	outbound := stringsTrim(rule["outboundTag"])
-	balancer := stringsTrim(rule["balancerTag"])
+	outbound := trimmedPayloadString(rule, "outboundTag")
+	balancer := trimmedPayloadString(rule, "balancerTag")
 	if outbound == "" && balancer != "" {
 		return "balancer:" + balancer, "", balancer
 	}
@@ -205,7 +205,7 @@ func evaluateExplainRule(index int, rule map[string]any, input routeExplainInput
 		OutboundTag: outboundTag,
 		BalancerTag: balancerTag,
 	}
-	ruleType := strings.ToLower(stringsTrim(rule["type"]))
+	ruleType := strings.ToLower(trimmedPayloadString(rule, "type"))
 	if ruleType != "" && ruleType != "field" {
 		out.Status = "unknown"
 		out.Missing = []string{"неизвестный тип правила: " + ruleType}
@@ -278,7 +278,7 @@ func evaluateExplainRule(index int, rule map[string]any, input routeExplainInput
 		}
 	}
 
-	if netText := strings.ToLower(stringsTrim(rule["network"])); netText != "" {
+	if netText := strings.ToLower(trimmedPayloadString(rule, "network")); netText != "" {
 		nets := []string{}
 		for _, item := range strings.Split(netText, ",") {
 			if clean := strings.TrimSpace(item); clean != "" {
@@ -298,7 +298,7 @@ func evaluateExplainRule(index int, rule map[string]any, input routeExplainInput
 		}
 	}
 
-	if portText := stringsTrim(rule["port"]); portText != "" && portText != "0-65535" {
+	if portText := trimmedPayloadString(rule, "port"); portText != "" && portText != "0-65535" {
 		if input.Port == 0 {
 			hasUnknown = true
 			missing = append(missing, "порт ("+portText+")")
