@@ -208,25 +208,29 @@ function dashboardTrafficPanel(status = state.status || {}) {
     ['Заблокировано', groups.block || {}, 'block']
   ];
   return `
-    <section class="panel dashboard-traffic-panel">
+    <section class="panel dashboard-traffic-panel ${enabled ? '' : 'is-disabled'}">
       <div class="panel-title">
         <div>
           <h2>Трафик и маршрутизация</h2>
           <span>${enabled ? `Счётчики ${xrayStatsPeriodLabel()}` : 'Счётчики направлений Xray выключены'}</span>
         </div>
-        <button class="btn secondary" data-tab-jump="diagnostics">Подробнее</button>
+        ${enabled
+          ? '<button class="btn secondary compact" data-tab-jump="diagnostics">Подробнее</button>'
+          : '<button class="btn secondary compact" type="button" data-action="enableXrayStats">Включить учёт</button>'}
       </div>
+      ${enabled ? `
       <div class="dashboard-traffic-grid">
         ${cards.map(([label, item, tone]) => `<article class="${tone}">
           <span>${label}</span>
-          <strong>${enabled ? `${byteRate(item.downRate)} ↓ · ${byteRate(item.upRate)} ↑` : 'нет данных'}</strong>
-          <small>${enabled ? `${byteSize(item.downlink)} принято · ${byteSize(item.uplink)} ${tone === 'block' ? 'отброшено' : 'отправлено'}` : 'учёт можно включить в диагностике'}</small>
+          <strong>${byteRate(item.downRate)} ↓ · ${byteRate(item.upRate)} ↑</strong>
+          <small>${byteSize(item.downlink)} принято · ${byteSize(item.uplink)} ${tone === 'block' ? 'отброшено' : 'отправлено'}</small>
         </article>`).join('')}
       </div>
       <div class="dashboard-traffic-total">
         <span>Всего сейчас</span>
-        <strong>${enabled ? `${byteRate(totals.downRate)} приём · ${byteRate(totals.upRate)} отдача` : 'статистика выключена'}</strong>
+        <strong>${byteRate(totals.downRate)} приём · ${byteRate(totals.upRate)} отдача</strong>
       </div>
+      ` : '<p class="muted dashboard-traffic-empty">Включите статистику Xray, чтобы видеть скорость и объём трафика по Proxy, Direct и Block в реальном времени.</p>'}
     </section>
   `;
 }
