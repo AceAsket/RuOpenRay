@@ -19,19 +19,47 @@ export function interfaceIcon(name, className = '') {
     eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/>',
     eyeOff: '<path d="M17.94 17.94A10.9 10.9 0 0 1 12 18c-6.5 0-10-6-10-6a18.5 18.5 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.9 10.9 0 0 1 12 4c6.5 0 10 6 10 6a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="m2 2 20 20"/>',
     grip: '<g fill="currentColor" stroke="none"><circle cx="8" cy="5" r="1.4"/><circle cx="16" cy="5" r="1.4"/><circle cx="8" cy="12" r="1.4"/><circle cx="16" cy="12" r="1.4"/><circle cx="8" cy="19" r="1.4"/><circle cx="16" cy="19" r="1.4"/></g>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    railExpand: '<path d="M4 5v14"/><path d="M9 12h11"/><path d="m15 7 5 5-5 5"/>',
+    railCollapse: '<path d="M20 5v14"/><path d="M15 12H4"/><path d="m9 7-5 5 5 5"/>',
+    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    more: '<g fill="currentColor" stroke="none"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></g>',
+    check: '<path d="m5 12 5 5L20 7"/>',
+    alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   };
   return `<svg class="${className}" width="24" height="24" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name] || paths.servers}</svg>`;
 }
 
+export const navGroups = [
+  ['Обзор', ['dashboard', 'setup']],
+  ['Сеть и VPN', ['servers', 'amnezia', 'serverMode', 'routing', 'dns']],
+  ['Управление', ['profiles', 'compat', 'diagnostics', 'settings']],
+];
+
+export function navGroupForTab(tab) {
+  for (const [label, keys] of navGroups) {
+    if (keys.includes(tab)) return label;
+  }
+  return 'Панель';
+}
+
 export function navigationView(items, activeTab) {
-  const groups = [
-    ['Обзор', ['dashboard', 'setup']],
-    ['Сеть и VPN', ['servers', 'amnezia', 'serverMode', 'routing', 'dns']],
-    ['Управление', ['profiles', 'compat', 'diagnostics', 'settings']],
-  ];
-  return groups.map(([label, keys]) => {
+  return navGroups.map(([label, keys]) => {
     const entries = keys.map((key) => items.find(([itemKey]) => itemKey === key)).filter(Boolean);
     if (!entries.length) return '';
-    return `<div class="nav-group"><div class="nav-group-label">${label}</div>${entries.map(([key, title]) => `<button type="button" class="${key === activeTab ? 'active' : ''}" data-tab="${key}" ${key === activeTab ? 'aria-current="page"' : ''}>${interfaceIcon(key, 'nav-icon')}<span class="nav-label">${title}</span></button>`).join('')}</div>`;
+    return `<div class="nav-group"><div class="nav-group-label">${label}</div>${entries.map(([key, title]) => `<button type="button" class="${key === activeTab ? 'active' : ''}" data-tab="${key}" data-tooltip="${title}" title="${title}" ${key === activeTab ? 'aria-current="page"' : ''}>${interfaceIcon(key, 'nav-icon')}<span class="nav-label">${title}</span></button>`).join('')}</div>`;
   }).join('');
+}
+
+export function mobileBottomNavView(items, activeTab) {
+  const primary = ['dashboard', 'servers', 'routing', 'diagnostics'];
+  const entries = primary.map((key) => items.find(([itemKey]) => itemKey === key)).filter(Boolean);
+  return `
+    <nav class="mobile-bottom-nav" aria-label="Быстрая навигация">
+      ${entries.map(([key, title]) => `<button type="button" class="mobile-bottom-item ${key === activeTab ? 'active' : ''}" data-tab="${key}" ${key === activeTab ? 'aria-current="page"' : ''}>${interfaceIcon(key, 'mobile-bottom-icon')}<span>${title}</span></button>`).join('')}
+      <button type="button" class="mobile-bottom-item ${primary.includes(activeTab) ? '' : 'active'}" data-action="toggleMobileNav" aria-label="Все разделы">${interfaceIcon('menu', 'mobile-bottom-icon')}<span>Ещё</span></button>
+    </nav>
+  `;
 }

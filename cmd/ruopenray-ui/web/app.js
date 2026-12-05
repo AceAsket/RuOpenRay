@@ -38,7 +38,8 @@ import { bindGeoControls } from './geo-bindings.js';
 import { createImportActions } from './import-actions.js';
 import { bindImportControls } from './import-bindings.js';
 import { createLoginView } from './login-view.js';
-import { interfaceIcon, navigationView } from './navigation-view.js';
+import { interfaceIcon, mobileBottomNavView, navGroupForTab, navigationView } from './navigation-view.js';
+import { buildCommandPaletteItems, filterCommandPaletteItems, renderCommandPalette, renderCommandPaletteList } from './command-palette.js';
 import { bindModalControls, bindNavigationControls } from './navigation-bindings.js';
 import { modalNoticeView, noticeDialogOwner, noticeView } from './notice-view.js';
 import { createObservatoryActions } from './observatory-actions.js';
@@ -79,6 +80,7 @@ import {
   installPasswordStorageKey,
   normalizeUiTheme,
   savePrivacyMode,
+  saveSidebarCollapsed,
   saveUiTheme,
   shellQuote,
   xrayStatsResetAtStorageKey
@@ -99,6 +101,43 @@ function setUiTheme(theme) {
   render();
 }
 
+function toggleUiTheme() {
+  setUiTheme(state.uiTheme === 'dark' ? 'light' : 'dark');
+}
+
+function applySidebarState(collapsed = state.sidebarCollapsed) {
+  state.sidebarCollapsed = Boolean(collapsed);
+  document.body.dataset.rail = state.sidebarCollapsed ? 'collapsed' : 'expanded';
+}
+
+function toggleSidebar() {
+  applySidebarState(saveSidebarCollapsed(!state.sidebarCollapsed));
+  render();
+}
+
+function openCommandPalette() {
+  if (!state.token) return;
+  state.commandPaletteOpen = true;
+  state.commandPaletteQuery = '';
+  state.commandPaletteIndex = 0;
+  render();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      const input = document.querySelector('#commandPaletteInput');
+      input?.focus?.();
+      input?.select?.();
+    });
+  }
+}
+
+function closeCommandPalette() {
+  if (!state.commandPaletteOpen) return;
+  state.commandPaletteOpen = false;
+  state.commandPaletteQuery = '';
+  state.commandPaletteIndex = 0;
+  render();
+}
+
 function applyPrivacyMode(enabled = state.privacyMode) {
   state.privacyMode = Boolean(enabled);
   document.body.dataset.privacy = state.privacyMode ? 'on' : 'off';
@@ -114,14 +153,28 @@ function togglePrivacyMode() {
 
 applyUiTheme();
 applyPrivacyMode();
+applySidebarState();
 
 if (typeof window !== 'undefined' && !window.__ruopenrayPrivacyHotkeyBound) {
   window.__ruopenrayPrivacyHotkeyBound = true;
   window.addEventListener('keydown', (event) => {
+    const tag = String(event.target?.tagName || '').toLowerCase();
+    const inField = tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && String(event.key || '').toLowerCase() === 'k') {
+      if (!state.token) return;
+      event.preventDefault();
+      if (state.commandPaletteOpen) closeCommandPalette();
+      else openCommandPalette();
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === '/' && !inField && state.token && !state.commandPaletteOpen) {
+      event.preventDefault();
+      openCommandPalette();
+      return;
+    }
     if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.code !== 'KeyP') return;
-    const tag = String(event.target?.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
+    if (inField) return;
     event.preventDefault();
     togglePrivacyMode();
   });
@@ -2269,11 +2322,67 @@ function firewallPreflightDialog() {
   `;
 }
 
+function currentCommandPaletteItems() {
+  return buildCommandPaletteItems({
+    state,
+    visibleNavItems: visibleNavItems(),
+    proxyOutbounds: proxyOutbounds(),
+    activeProxyTag: activeProxyTag(),
+    configDirty: configHasUnappliedChanges(),
+  });
+}
+
+function executeCommandPaletteItem(item) {
+  if (!item) return;
+  state.commandPaletteOpen = false;
+  state.commandPaletteQuery = '';
+  state.commandPaletteIndex = 0;
+  if (item.kind === 'tab' || item.kind === 'subview') {
+    state.tab = item.tab;
+    if (item.routingView) state.routingView = item.routingView;
+    if (item.diagnosticsView) state.diagnosticsView = item.diagnosticsView;
+    if (item.dnsView) state.dnsView = item.dnsView;
+    if (item.settingsView) state.settingsView = item.settingsView;
+    state.mobileNavOpen = false;
+    render();
+    configureLogTimer();
+    return;
+  }
+  if (item.kind === 'import' && item.importDialog) {
+    state.tab = 'servers';
+    state.importDialog = item.importDialog;
+    render();
+    return;
+  }
+  if (item.kind === 'action' && item.action) {
+    const directMap = {
+      togglePrivacyMode,
+      toggleUiTheme,
+      toggleSidebar,
+      refresh,
+      test: testConfig,
+      apply: applyConfigAndFirewall,
+      restart: () => service('restart'),
+    };
+    const fn = directMap[item.action];
+    if (typeof fn === 'function') {
+      render();
+      void Promise.resolve(fn()).catch((error) => {
+        state.message = error?.message || String(error);
+        render();
+      });
+      return;
+    }
+  }
+  render();
+}
+
 function render() {
   const renderSnapshot = captureRenderState();
   state.pendingBackgroundRender = false;
   applyUiTheme();
   applyPrivacyMode();
+  applySidebarState();
   if (!state.token) return loginView();
   document.body.classList.remove('is-login-page');
   const statusLoaded = Boolean(state.status);
@@ -2326,36 +2435,42 @@ function render() {
       : null,
   ].filter(Boolean).join('');
   const serviceButtons = `${serviceModeButton}${serviceModeButton && xrayServiceButtons ? '<span class="service-controls-divider" aria-hidden="true"></span>' : ''}${xrayServiceButtons ? `<span class="service-secondary-actions">${xrayServiceButtons}</span>` : ''}`;
+  const navEntries = visibleNavItems();
+  const paletteItems = state.commandPaletteOpen ? currentCommandPaletteItems() : [];
+  const hostLabel = globalThis.location?.host || 'OpenWrt';
+  const groupLabel = navGroupForTab(state.tab);
+  const pageTitle = tabTitles[state.tab] || state.tab;
   app.innerHTML = `
     ${routeRuleDialog()}
     ${routeBalancerDialog()}
     ${routeTargetReplaceDialog()}
     ${importDialog(state.importDialog)}
     ${firewallPreflightDialog()}
+    ${state.commandPaletteOpen ? renderCommandPalette({ state, items: paletteItems, escapeHtml }) : ''}
     <div class="shell">
       <aside class="sidebar ${state.mobileNavOpen ? 'nav-open' : ''}">
-        <div class="brand">
+        <div class="brand" title="RuOpenRay · ${escapeHtml(hostLabel)}">
           <img class="brand-mark" src="/assets/ruopenray-icon-512.png" alt="" />
-          <div><strong>RuOpenRay</strong><span>OPENWRT · CONTROL PANEL</span></div>
+          <div class="brand-copy"><strong>RuOpenRay</strong><span>${escapeHtml(hostLabel)}</span></div>
         </div>
         <button class="mobile-menu-toggle" data-action="toggleMobileNav" type="button" aria-expanded="${state.mobileNavOpen ? 'true' : 'false'}">
           <span>${state.mobileNavOpen ? 'Закрыть меню' : 'Меню'}</span>
         </button>
         <nav class="nav" aria-label="Основная навигация">
-          ${navigationView(visibleNavItems(), state.tab)}
+          ${navigationView(navEntries, state.tab)}
         </nav>
         <div class="sidebar-footer">
-          <div class="sidebar-version">Панель управления OpenWrt</div>
+          <button class="rail-pin-button" data-action="toggleSidebar" data-busy="0" type="button" title="${state.sidebarCollapsed ? 'Развернуть боковую панель' : 'Свернуть боковую панель'}" aria-label="${state.sidebarCollapsed ? 'Развернуть боковую панель' : 'Свернуть боковую панель'}" aria-pressed="${state.sidebarCollapsed ? 'false' : 'true'}">
+            ${interfaceIcon(state.sidebarCollapsed ? 'railExpand' : 'railCollapse', 'nav-icon')}
+            <span class="nav-label">${state.sidebarCollapsed ? 'Развернуть' : 'Свернуть'}</span>
+          </button>
           <button class="logout-button" data-action="logout" type="button" title="Выйти из панели" aria-label="Выйти из панели">
-            <span aria-hidden="true">↩</span>
-            <span>Выйти</span>
+            ${interfaceIcon('logout', 'nav-icon')}
+            <span class="nav-label">Выйти</span>
           </button>
         </div>
       </aside>
-      <header class="device-header">
-        <div class="device-header-context">${interfaceIcon('router')}<span><strong>RuOpenRay</strong><small>${escapeHtml(globalThis.location?.host || 'Панель управления')}</small></span></div>
-        <div class="device-header-tools"><span class="device-header-label">Локальное управление</span><button class="device-theme-toggle device-privacy-toggle ${state.privacyMode ? 'active' : ''}" type="button" data-action="togglePrivacyMode" title="Режим приватности (Alt+P) — скрыть серверы, IP и подписки" aria-label="Режим приватности (Alt+P)" aria-pressed="${state.privacyMode ? 'true' : 'false'}">${interfaceIcon(state.privacyMode ? 'eyeOff' : 'eye')}<span class="theme-toggle-label">Приватность</span></button><div class="device-theme-switch" role="group" aria-label="Цветовая тема">${[['light', 'sun', 'Светлая'], ['dark', 'moon', 'Тёмная']].map(([theme, icon, title]) => `<button class="device-theme-toggle ${state.uiTheme === theme ? 'active' : ''}" type="button" data-ui-theme="${theme}" title="${title} тема" aria-label="${title} тема" aria-pressed="${state.uiTheme === theme}">${interfaceIcon(icon)}<span class="theme-toggle-label">${title}</span></button>`).join('')}</div></div>
-      </header>
+      ${state.mobileNavOpen ? '<div class="mobile-nav-scrim" data-action="toggleMobileNav" data-busy="0" aria-hidden="true"></div>' : ''}
       <main class="main main-${escapeHtml(state.tab)}">
         ${state.busyAction && !hasLocalOperationProgress ? `
           <div class="global-action-progress" role="status" aria-live="polite">
@@ -2364,11 +2479,19 @@ function render() {
           </div>
         ` : ''}
         <header class="topbar">
-          <div class="title">
-            <h1>${tabTitles[state.tab] || state.tab}</h1>
+          <div class="title topbar-crumbs">
+            <button class="topbar-mobile-menu" data-action="toggleMobileNav" data-busy="0" type="button" title="Меню" aria-label="Меню" aria-expanded="${state.mobileNavOpen ? 'true' : 'false'}">${interfaceIcon('menu')}</button>
+            <span class="topbar-group">${escapeHtml(groupLabel)}</span>
+            <span class="topbar-sep" aria-hidden="true">›</span>
+            <h1>${escapeHtml(pageTitle)}</h1>
             ${state.status ? '' : '<p>Загрузка статуса роутера</p>'}
           </div>
           <div class="top-actions">
+            <button class="topbar-search" type="button" data-action="openCommandPalette" data-busy="0" title="Быстрый переход (Ctrl+K или /)" aria-label="Поиск разделов и команд (Ctrl+K)">
+              ${interfaceIcon('search', 'topbar-search-icon')}
+              <span class="topbar-search-label">Поиск разделов…</span>
+              <kbd class="topbar-search-kbd">Ctrl K</kbd>
+            </button>
             ${showTopActionPill ? `<span class="pill action-pill"><i></i>${escapeHtml(state.busyLabel || 'Выполняю действие')}</span>` : ''}
             <div class="topbar-meta">
             ${appVersionPill()}
@@ -2376,10 +2499,15 @@ function render() {
             <button class="pill profile-pill" data-tab-jump="profiles" type="button" title="Выбрать профиль"><svg class="profile-pill-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.25"></circle><path d="M5.75 19c.75-3.25 3-5 6.25-5s5.5 1.75 6.25 5"></path></svg><span>${escapeHtml(activeProfile)}</span></button>
             </div>
             ${serviceButtons ? `<div class="service-controls" aria-label="Управление сервисом Xray">${serviceButtons}</div>` : ''}
+            <div class="topbar-utility-tools">
+              <button class="device-theme-toggle device-privacy-toggle ${state.privacyMode ? 'active' : ''}" type="button" data-action="togglePrivacyMode" data-busy="0" title="Режим приватности (Alt+P) — скрыть серверы, IP и подписки" aria-label="Режим приватности (Alt+P)" aria-pressed="${state.privacyMode ? 'true' : 'false'}">${interfaceIcon(state.privacyMode ? 'eyeOff' : 'eye')}</button>
+              <div class="device-theme-switch" role="group" aria-label="Цветовая тема">${[['light', 'sun', 'Светлая'], ['dark', 'moon', 'Тёмная']].map(([theme, icon, title]) => `<button class="device-theme-toggle ${state.uiTheme === theme ? 'active' : ''}" type="button" data-ui-theme="${theme}" title="${title} тема" aria-label="${title} тема" aria-pressed="${state.uiTheme === theme}">${interfaceIcon(icon)}</button>`).join('')}</div>
+            </div>
           </div>
         </header>
         ${mainPageContent({ hasApplySteps, hasApplyFallback })}
       </main>
+      ${mobileBottomNavView(navEntries, state.tab)}
     </div>
     ${installWizardDialog()}
     ${coreUpdateDialog()}
@@ -2540,6 +2668,10 @@ function bind() {
         state.mobileNavOpen = !state.mobileNavOpen;
         render();
       },
+      toggleSidebar,
+      toggleUiTheme,
+      openCommandPalette,
+      closeCommandPalette,
       togglePrivacyMode,
       logout,
       refresh,
@@ -2854,6 +2986,56 @@ function bind() {
     render,
     filteredCoreReleases,
   });
+  if (state.commandPaletteOpen) {
+    const cmdkInput = document.querySelector('#commandPaletteInput');
+    const cmdkList = document.querySelector('#commandPaletteList');
+    const allCmdkItems = currentCommandPaletteItems();
+    const filteredCmdk = () => filterCommandPaletteItems(allCmdkItems, state.commandPaletteQuery);
+    const bindCmdkRows = () => {
+      cmdkList?.querySelectorAll('[data-cmdk-index]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const list = filteredCmdk();
+          const idx = Number(button.dataset.cmdkIndex);
+          if (Number.isInteger(idx) && list[idx]) executeCommandPaletteItem(list[idx]);
+        });
+      });
+    };
+    const updateCmdkList = () => {
+      if (!cmdkList) return;
+      cmdkList.innerHTML = renderCommandPaletteList({ state, items: allCmdkItems, escapeHtml });
+      bindCmdkRows();
+      cmdkList.querySelector('.cmdk-item.is-selected')?.scrollIntoView?.({ block: 'nearest' });
+    };
+    bindCmdkRows();
+    cmdkInput?.addEventListener('input', (event) => {
+      state.commandPaletteQuery = event.target.value;
+      state.commandPaletteIndex = 0;
+      updateCmdkList();
+    });
+    cmdkInput?.addEventListener('keydown', (event) => {
+      const list = filteredCmdk();
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (list.length) {
+          state.commandPaletteIndex = (Number(state.commandPaletteIndex || 0) + 1) % list.length;
+          updateCmdkList();
+        }
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (list.length) {
+          state.commandPaletteIndex = (Number(state.commandPaletteIndex || 0) - 1 + list.length) % list.length;
+          updateCmdkList();
+        }
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        const item = list[Math.max(0, Math.min(Number(state.commandPaletteIndex || 0), list.length - 1))];
+        if (item) executeCommandPaletteItem(item);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeCommandPalette();
+      }
+    });
+  }
   bindSettingsControls({
     state,
     render,

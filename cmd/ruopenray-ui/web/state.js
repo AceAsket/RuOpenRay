@@ -3,6 +3,7 @@ import {
   initialInstallPassword,
   loadAuthToken,
   loadPrivacyMode,
+  loadSidebarCollapsed,
   loadUiTheme,
   xrayStatsResetAtStorageKey
 } from './storage.js';
@@ -15,6 +16,10 @@ export function createInitialState() {
   token: auth.token,
   uiTheme: loadUiTheme(),
   privacyMode: loadPrivacyMode(),
+  sidebarCollapsed: loadSidebarCollapsed(),
+  commandPaletteOpen: false,
+  commandPaletteQuery: '',
+  commandPaletteIndex: 0,
   tab: 'dashboard',
   mobileNavOpen: false,
   status: null,
