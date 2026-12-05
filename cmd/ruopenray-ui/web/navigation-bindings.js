@@ -18,11 +18,13 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
     state.routeGroupDialog = false;
     state.routeTargetReplaceDialog = false;
     state.firewallPreflightPrompt = null;
+    state.commandPaletteOpen = false;
   }
 
   function hasOpenModalDialog() {
     return Boolean(
-      state.coreDialogOpen
+      state.commandPaletteOpen
+      || state.coreDialogOpen
       || state.installWizardOpen
       || state.setupWizardOpen
       || state.importDialog

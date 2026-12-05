@@ -38,6 +38,7 @@ export const domainMonitorFilterStorageKey = 'ruopenray_domain_monitor_filter';
 export const installPasswordStorageKey = 'ruopenray_install_password';
 export const uiThemeStorageKey = 'ruopenray_ui_theme';
 export const privacyModeStorageKey = 'ruopenray_privacy_mode';
+export const sidebarCollapsedStorageKey = 'ruopenray_sidebar_collapsed';
 
 export const sensitiveBrowserStorageKeys = [
   'ruopenray_active_server',
@@ -127,6 +128,25 @@ export function savePrivacyMode(enabled) {
   try {
     if (normalized) globalThis.localStorage?.setItem(privacyModeStorageKey, '1');
     else globalThis.localStorage?.removeItem(privacyModeStorageKey);
+  } catch {}
+  return normalized;
+}
+
+export function loadSidebarCollapsed() {
+  try {
+    const raw = globalThis.localStorage?.getItem(sidebarCollapsedStorageKey);
+    if (raw === '0') return false;
+    if (raw === '1') return true;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveSidebarCollapsed(collapsed) {
+  const normalized = Boolean(collapsed);
+  try {
+    globalThis.localStorage?.setItem(sidebarCollapsedStorageKey, normalized ? '1' : '0');
   } catch {}
   return normalized;
 }
