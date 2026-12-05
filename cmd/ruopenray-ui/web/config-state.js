@@ -17,7 +17,7 @@ export function createConfigStateHelpers(state, { onDraftChange } = {}) {
       tag: 'out-amnezia',
       protocol: 'freedom',
       settings: {},
-      streamSettings: { sockopt: { mark: 20992, domainStrategy: 'UseIP' } }
+      streamSettings: { sockopt: { mark: 0x52000000, domainStrategy: 'UseIP' } }
     });
     return config;
   }

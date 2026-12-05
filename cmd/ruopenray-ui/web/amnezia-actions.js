@@ -275,7 +275,7 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
       settings: {},
       streamSettings: {
         sockopt: {
-          mark: 20992,
+          mark: 0x52000000,
           domainStrategy: 'UseIP'
         }
       }

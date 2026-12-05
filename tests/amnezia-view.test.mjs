@@ -27,7 +27,7 @@ test('automatic and manual AWG outbounds keep DNS resolution on the marked socke
     assert.deepEqual(original, { outbounds: [direct] });
     const awg = state.config.outbounds[1];
     assert.equal(awg.settings.domainStrategy, undefined);
-    assert.deepEqual(awg.streamSettings.sockopt, { mark: 20992, domainStrategy: 'UseIP' });
+    assert.deepEqual(awg.streamSettings.sockopt, { mark: 0x52000000, domainStrategy: 'UseIP' });
   }
 });
 
