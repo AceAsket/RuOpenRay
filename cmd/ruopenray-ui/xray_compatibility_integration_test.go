@@ -110,4 +110,36 @@ func TestXrayCompatibility(t *testing.T) {
 			}
 		})
 	}
+	t.Run("server-mode-private-cidrs", func(t *testing.T) {
+		dir := t.TempDir()
+		cfg := map[string]any{
+			"log": map[string]any{"loglevel": "warning"},
+			"inbounds": []any{
+				map[string]any{"tag": "socks-in", "listen": "127.0.0.1", "port": 19091, "protocol": "socks"},
+			},
+			"outbounds": []any{
+				map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{}},
+				map[string]any{"tag": "out-amnezia", "protocol": "freedom", "settings": map[string]any{}, "streamSettings": map[string]any{"sockopt": map[string]any{"mark": 0x52000000, "domainStrategy": "UseIP"}}},
+				map[string]any{"tag": serverModeBlockTag, "protocol": "blackhole", "settings": map[string]any{}},
+			},
+			"routing": map[string]any{
+				"domainStrategy": "AsIs",
+				"rules": []any{
+					map[string]any{"type": "field", "inboundTag": []string{"socks-in"}, "ip": serverModePrivateNetworkCIDRs, "outboundTag": serverModeBlockTag},
+					map[string]any{"type": "field", "inboundTag": []string{"socks-in"}, "outboundTag": "direct"},
+				},
+			},
+		}
+		body, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "server-mode-compat.json")
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(binary, "run", "-test", "-config", path).CombinedOutput(); err != nil {
+			t.Fatalf("server-mode private CIDRs / out-amnezia mark rejected by Xray: %v\n%s", err, output)
+		}
+	})
 }
