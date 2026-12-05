@@ -256,7 +256,7 @@ export function createImportActions({
           tag: stableTag,
           url: subscriptionUrl,
           userAgent: state.subscriptionUserAgent || '',
-          sendHwid: state.subscriptionSendHwid !== false,
+          sendHwid: state.subscriptionSendHwid === true,
           format: state.subscriptionPreview?.format || '',
           profileTitle: state.subscriptionPreview?.profileTitle || '',
           userInfo: state.subscriptionPreview?.userInfo || null,
@@ -288,6 +288,7 @@ export function createImportActions({
     else if (makeActive && outbounds[0]?.tag) setActiveProxyDraft(outbounds[0].tag);
     await saveCurrentProfileConfig();
     state.subscriptionUrl = '';
+    state.subscriptionSendHwid = false;
     state.subscriptionAuthPassword = '';
     state.subscriptionPreview = null;
     state.subscriptionBalancerTag = '';
@@ -318,7 +319,7 @@ export function createImportActions({
       body: JSON.stringify({
         url: subscriptionUrlWithAuth(),
         userAgent: state.subscriptionUserAgent || '',
-        sendHwid: state.subscriptionSendHwid !== false,
+        sendHwid: state.subscriptionSendHwid === true,
       })
     });
     if (result?.ok === false) throw new Error(result.error || 'Не удалось загрузить подписку');
@@ -335,12 +336,13 @@ export function createImportActions({
       body: JSON.stringify({
         url: subscriptionUrlWithAuth(),
         userAgent: state.subscriptionUserAgent || '',
-        sendHwid: state.subscriptionSendHwid !== false,
+        sendHwid: state.subscriptionSendHwid === true,
         profileName: state.profileName
       })
     });
     if (result?.ok === false) throw new Error(result.error || 'Не удалось импортировать подписку');
     state.subscriptionUrl = '';
+    state.subscriptionSendHwid = false;
     state.subscriptionAuthPassword = '';
     state.subscriptionPreview = null;
     state.importDialog = '';

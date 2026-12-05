@@ -607,7 +607,7 @@ func classifyAggregateAnomaly(item *Aggregate) {
 		item.AnomalyDetail = fmtInt(item.Errors) + " ошибок/обрывов из " + fmtInt(item.Hits) + " (" + fmtInt(pct) + "%)"
 	case netHits >= 25 && (spanSec == 0 || spanSec <= 120):
 		item.Anomaly = "retry-storm"
-		item.AnomalyScore = 80 + netHits
+		item.AnomalyScore = 80 + min(netHits-25, 19)
 		spanLabel := "короткое окно"
 		if spanSec >= 1 {
 			spanLabel = fmtInt(int(spanSec+0.5)) + " с"
@@ -615,7 +615,7 @@ func classifyAggregateAnomaly(item *Aggregate) {
 		item.AnomalyDetail = "Шторм повторов: " + fmtInt(netHits) + " подключений за " + spanLabel + " (возможен обрыв или ротация IP)"
 	case len(routeOutbounds) >= 2 && item.Hits >= 4:
 		item.Anomaly = "outbound-flap"
-		item.AnomalyScore = 60 + len(routeOutbounds)*5
+		item.AnomalyScore = 60 + min(len(routeOutbounds)*5, 19)
 		item.AnomalyDetail = "Прыгает между выходами: " + strings.Join(routeOutbounds, ", ")
 	case item.Errors >= 2:
 		item.Anomaly = "errors"

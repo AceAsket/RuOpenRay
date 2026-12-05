@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestPoolHWIDRequiresConsent(t *testing.T) {
+	on, off := true, false
+	for _, choice := range []*bool{nil, &off, &on} {
+		pool := Pool{SendHWID: choice}
+		want := choice == &on
+		if PoolSendHWID(pool) != want || PublicPool(pool)["sendHwid"] != want {
+			t.Fatalf("pool HWID consent should be %t", want)
+		}
+	}
+}
+
 func TestUpsertPoolReplacesExisting(t *testing.T) {
 	store := Store{Pools: []Pool{{Tag: "proxy", URL: "old"}, {Tag: "other", URL: "keep"}}}
 	next := UpsertPool(store, Pool{Tag: "proxy", URL: "new"})

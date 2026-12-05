@@ -552,12 +552,9 @@ func subscriptionLinks(rawURL string) ([]string, error) {
 	return rproxy.SubscriptionEntries(res.RawBody), nil
 }
 
-func (s *serverState) subscriptionFetchOpts(payload map[string]any, fallbackUA string, fallbackSendHWID bool) subscriptionFetchOptions {
+func (s *serverState) subscriptionFetchOpts(payload map[string]any) subscriptionFetchOptions {
 	ua := trimmedPayloadString(payload, "userAgent")
-	if ua == "" {
-		ua = strings.TrimSpace(fallbackUA)
-	}
-	sendHWID := boolPayload(payload, "sendHwid", fallbackSendHWID)
+	sendHWID := boolPayload(payload, "sendHwid", false)
 	hwid := ""
 	if sendHWID {
 		hwid = s.stableSubscriptionHWID()
@@ -568,7 +565,7 @@ func (s *serverState) subscriptionFetchOpts(payload map[string]any, fallbackUA s
 func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 	payload, _ := readJSON(w, r)
 	if rawURL := strings.TrimSpace(fmt.Sprint(payload["url"])); rawURL != "" && rawURL != "<nil>" {
-		fetched, err := fetchSubscriptionPayload(rawURL, s.subscriptionFetchOpts(payload, "", true))
+		fetched, err := fetchSubscriptionPayload(rawURL, s.subscriptionFetchOpts(payload))
 		if err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 			return
@@ -620,7 +617,7 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 
 func (s *serverState) importSubscription(w http.ResponseWriter, r *http.Request) {
 	payload, _ := readJSON(w, r)
-	fetched, err := fetchSubscriptionPayload(fmt.Sprint(payload["url"]), s.subscriptionFetchOpts(payload, "", true))
+	fetched, err := fetchSubscriptionPayload(fmt.Sprint(payload["url"]), s.subscriptionFetchOpts(payload))
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return

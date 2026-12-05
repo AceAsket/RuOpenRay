@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"encoding/base64"
+	"slices"
+	"strings"
 	"testing"
 )
 
 func TestParseXrayJSONSubscriptionAndFallbackGuard(t *testing.T) {
 	raw := `{
-		"observatory": {"subjectSelector": ["de-"], "probeUrl": "https://www.gstatic.com/generate_204"},
+		"observatory": {"subjectSelector": ["🇩🇪 DE-"], "probeUrl": "https://www.gstatic.com/generate_204"},
 		"outbounds": [
 			{
 				"tag": "🇩🇪 DE-XHTTP",
@@ -19,7 +21,7 @@ func TestParseXrayJSONSubscriptionAndFallbackGuard(t *testing.T) {
 		],
 		"routing": {
 			"balancers": [
-				{"tag": "auto-ping", "selector": ["DE-XHTTP"], "strategy": {"type": "leastPing"}, "fallbackTag": "direct-out"}
+				{"tag": "auto-ping", "selector": ["🇩🇪 DE-XHTTP"], "strategy": {"type": "leastPing"}, "fallbackTag": "direct-out"}
 			]
 		}
 	}`
@@ -37,11 +39,35 @@ func TestParseXrayJSONSubscriptionAndFallbackGuard(t *testing.T) {
 	if res.Observatory == nil {
 		t.Fatal("expected observatory to be extracted")
 	}
+	tag := res.Outbounds[0]["tag"].(string)
+	if tag != "🇩🇪 DE-XHTTP" || res.Outbounds[0]["country"] != "DE" ||
+		!strings.HasPrefix(tag, res.Observatory["subjectSelector"].([]any)[0].(string)) {
+		t.Fatal("import lost the observatory target")
+	}
 	if len(res.Balancers) != 1 || res.Balancers[0]["fallbackTag"] != "block" {
 		t.Fatalf("expected fallbackTag rewritten to block, got %#v", res.Balancers)
 	}
 	if len(res.Warnings) == 0 {
 		t.Fatal("expected leak protection warning when rewriting fallbackTag")
+	}
+	if res.Balancers[0]["selector"].([]any)[0] != tag {
+		t.Fatal("import lost the balancer target")
+	}
+}
+
+func TestSubscriptionDuplicateTags(t *testing.T) {
+	node := `{"protocol":"trojan","tag":"EU"}`
+	nodes := strings.Repeat(node+",", 3) + strings.Replace(node, "EU", "EU-2", 1)
+	row := "  - {name: EU, type: trojan, server: example.org, port: 443, password: demo}\n"
+	for _, body := range []string{`{"outbounds":[` + nodes + `]}`, "proxies:\n" + strings.Repeat(row, 3) + strings.Replace(row, "EU", "EU-2", 1)} {
+		result := ParseSubscriptionPayload(body)
+		var tags []string
+		for _, ob := range result.Outbounds {
+			tags = append(tags, ob["tag"].(string))
+		}
+		if !slices.Equal(tags, []string{"EU", "EU-3", "EU-4", "EU-2"}) {
+			t.Fatalf("%s tags: %v", result.Format, tags)
+		}
 	}
 }
 
@@ -58,6 +84,8 @@ proxies:
     sni: nl.example.com
     network: ws
     ws-opts:
+      headers:
+        Host: ws.example.com
       path: /ws
   - {name: "Bad Insecure", type: trojan, server: bad.example.com, port: 443, password: x, skip-cert-verify: true}
 proxy-groups:
@@ -82,6 +110,10 @@ proxy-groups:
 	second := res.Outbounds[1]
 	if second["protocol"] != "trojan" {
 		t.Fatalf("unexpected second outbound: %#v", second)
+	}
+	ws := second["streamSettings"].(map[string]any)["wsSettings"].(map[string]any)
+	if ws["path"] != "/ws" || ws["headers"].(map[string]any)["Host"] != "ws.example.com" {
+		t.Fatalf("nested Host or sibling path lost: %v", ws)
 	}
 }
 

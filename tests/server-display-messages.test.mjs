@@ -124,6 +124,17 @@ test('subscription rows distinguish a reachable TCP port from a failed tunnel an
   assert.doesNotMatch(replaced, /Таймаут туннеля|TCP открыт/);
 });
 
+test('subscription privacy marks addresses, names and the URL while keeping status visible', () => {
+  const state = { privacyMode: true };
+  const view = createServersView({ state, escapeHtml });
+  const candidate = { tag: '203.0.113.8', address: '203.0.113.8', port: 443 };
+  const html = view.subscriptionPoolCard({ tag: 'pool', url: 'https://sub.example/path', active: 0, activeCandidate: candidate, candidates: [candidate], count: 1 });
+  const exposed = html.replace(/<(\w+) data-sensitive>[^<]*<\/\1>/g, '');
+  assert.doesNotMatch(visibleText(exposed), /203\.0\.113\.8|sub\.example/);
+  assert.match(visibleText(exposed), /не проверен/);
+  assert.match(html, /data-subscription-check="pool"/);
+});
+
 test('subscription fallback progress cleans a server name without rewriting progress or selection identifiers', async (t) => {
   const originalSetInterval = globalThis.setInterval;
   const originalClearInterval = globalThis.clearInterval;

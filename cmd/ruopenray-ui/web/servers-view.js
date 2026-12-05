@@ -55,6 +55,7 @@ function serverActionState(label) {
 }
 
 function serverDisplayName(outbound) {
+  if (state.privacyMode) return 'Сервер';
   const tag = String(outbound?.tag || '').trim();
   const configured = String(state.serverMeta?.[tag]?.label || '').trim();
   if (configured) return proxyDisplayName(configured);
@@ -88,7 +89,7 @@ function subscriptionCandidateStatus(check, checking = false) {
     : '';
   const probe = (check.probeResults || []).find((item) => item.ok);
   const detail = [check.error, probe?.target && `Ответил ${probe.target}`, tcp].filter(Boolean).join(' · ');
-  return `<div class="subscription-check-status" title="${escapeHtml(detail || label)}">
+  return `<div class="subscription-check-status" title="${escapeHtml(state.privacyMode ? label : detail || label)}">
     <span class="server-chip ${check.ok ? 'ok' : 'bad'}"><i></i>${escapeHtml(label)}</span>
     ${tcp ? `<small>${tcp}</small>` : ''}
   </div>`;
@@ -124,12 +125,12 @@ function serverCard(outbound, index, activeTag) {
     <div class="server-identity">
       <span class="server-protocol">${escapeHtml(outbound?.protocol || 'unknown')}</span>
       <div class="server-main">
-        <strong title="${escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}">${serverLocationChip(outbound)}${escapeHtml(displayName)}</strong>
-        <span>${escapeHtml(outboundAddress(outbound))}</span>
+        <strong title="${state.privacyMode ? 'Сервер' : escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}">${serverLocationChip(outbound)}${escapeHtml(displayName)}</strong>
+        <span data-sensitive>${escapeHtml(outboundAddress(outbound))}</span>
         ${meta}
         ${validationIssue ? `<div class="server-config-rejection" role="status">
           <span class="server-chip bad"><i></i>Xray не принимает</span>
-          <small title="${escapeHtml(validationIssue.message)}">${escapeHtml(humanServerValidationReason(validationIssue.message))}</small>
+          <small data-sensitive title="${state.privacyMode ? '' : escapeHtml(validationIssue.message)}">${escapeHtml(humanServerValidationReason(validationIssue.message))}</small>
         </div>` : ''}
       </div>
     </div>
@@ -189,15 +190,15 @@ function subscriptionPoolCard(pool) {
       </label>
       <span class="subscription-candidate-flag" title="${escapeHtml(countryTitle)}">${countryFlagMarkup(countryCode)}</span>
       <div class="subscription-candidate-main">
-        <strong>${escapeHtml(candidateTitle)}</strong>
-        <span>${escapeHtml([address, candidate?.network, candidate?.security].filter(Boolean).join(' · '))}</span>
+        <strong data-sensitive>${escapeHtml(candidateTitle)}</strong>
+        <span data-sensitive>${escapeHtml([address, candidate?.network, candidate?.security].filter(Boolean).join(' · '))}</span>
       </div>
       ${subscriptionCandidateStatus(check, checking)}
       <button class="btn secondary compact subscription-candidate-check" data-action="checkSubscriptionCandidate" data-busy="0" data-subscription-check="${escapeHtml(tag)}" data-subscription-candidate-index="${index}" ${state.subscriptionCandidateChecking ? 'disabled' : ''}>${checking ? 'Проверяю' : 'Проверить'}</button>
       ${selected
         ? '<span class="server-chip ok subscription-candidate-default">по умолчанию</span>'
         : `<button class="btn secondary compact" data-action="selectSubscriptionCandidate" data-subscription-select="${escapeHtml(tag)}" data-subscription-candidate-index="${index}">Сделать основным</button>`}
-      ${state.subscriptionCandidateError?.key === checkKey ? `<p class="subscription-candidate-error" role="alert">${escapeHtml(state.subscriptionCandidateError.text)}</p>` : ''}
+      ${state.subscriptionCandidateError?.key === checkKey ? `<p class="subscription-candidate-error" role="alert" data-sensitive>${escapeHtml(state.subscriptionCandidateError.text)}</p>` : ''}
     </article>`
     };
   });
@@ -231,14 +232,14 @@ function subscriptionPoolCard(pool) {
     <div class="server-identity">
       <span class="server-protocol">pool</span>
       <div class="server-main">
-        <strong>${escapeHtml(proxyDisplayName(tag || 'subscription', state.serverMeta?.[tag]))}${pool?.profileTitle ? ` <small class="muted">(${escapeHtml(pool.profileTitle)})</small>` : ''}</strong>
-        <span>${escapeHtml(pool?.url || 'subscription URL')}</span>
+        <strong data-sensitive>${escapeHtml(proxyDisplayName(tag || 'subscription', state.serverMeta?.[tag]))}${pool?.profileTitle ? ` <small class="muted">(${escapeHtml(pool.profileTitle)})</small>` : ''}</strong>
+        <span data-sensitive>${escapeHtml(pool?.url || 'subscription URL')}</span>
         ${poolBadges.length ? `<small>${escapeHtml(poolBadges.join(' · '))}</small>` : ''}
       </div>
     </div>
     <div class="server-health">
       <span class="check-badge ok">${escapeHtml(`${pool?.count || 0} кандидатов`)}</span>
-      <small>${escapeHtml(activeText)}</small>
+      <small data-sensitive>${escapeHtml(activeText)}</small>
       ${quotaText ? `<div class="subscription-quota-bar">
         <small>${escapeHtml(quotaText)}</small>
         ${quota?.total > 0 ? `<div class="subscription-quota-track ${quotaTone}"><i style="width:${Math.min(100, Math.max(0, quotaPct))}%"></i></div>` : ''}
@@ -255,14 +256,14 @@ function subscriptionPoolCard(pool) {
     ${fallbackActive ? `<div class="subscription-fallback-progress">
       <div>
         <strong>Ищу доступный сервер</strong>
-        <span>${escapeHtml(`${fallbackMessage} · проверено ${fallbackCountText} · прошло ${fallbackElapsed} с${fallbackCurrent ? ` · сейчас ${fallbackCurrent}` : ''}`)}</span>
+        <span>${escapeHtml(`${fallbackMessage} · проверено ${fallbackCountText} · прошло ${fallbackElapsed} с`)}${fallbackCurrent ? ` · сейчас <span data-sensitive>${escapeHtml(fallbackCurrent)}</span>` : ''}</span>
       </div>
       <button class="btn danger compact" data-action="cancelSubscriptionFallback">Остановить</button>
       <i aria-hidden="true"></i>
     </div>` : ''}
     ${activeMissing ? `<div class="subscription-missing-active">
       <strong>Активный сервер больше не найден в подписке</strong>
-      <span>${escapeHtml(missingText ? `Был выбран ${missingText}. Выберите новый сервер вручную или запустите поиск доступного.` : 'Выберите новый сервер вручную или запустите поиск доступного.')}</span>
+      <span data-sensitive>${escapeHtml(missingText ? `Был выбран ${missingText}. Выберите новый сервер вручную или запустите поиск доступного.` : 'Выберите новый сервер вручную или запустите поиск доступного.')}</span>
     </div>` : ''}
     ${candidates.length ? `<details class="subscription-candidates" data-details-key="subscription-candidates-${escapeHtml(tag)}">
       <summary>Серверы подписки · ${candidates.length}</summary>
@@ -336,14 +337,14 @@ function serverAvailabilityPanel() {
           <small>Тестовый сайт открывается через выбранное подключение Xray. HTTP-сайт на порту VLESS или Trojan не нужен. Проверка TCP-порта не проверяет пароль, TLS и передачу трафика.</small>
         </div>
         <div class="availability-note">
-          <strong>Активный сервер: ${escapeHtml(proxyDisplayName(activeTag || 'не выбран', state.serverMeta?.[activeTag]))}</strong>
+          <strong>Активный сервер: <span data-sensitive>${escapeHtml(proxyDisplayName(activeTag || 'не выбран', state.serverMeta?.[activeTag]))}</span></strong>
           <span>Подключение меняет основное proxy-направление: ${proxyStats.primary} правил. Правила, закрепленные на других серверах, не трогаются: ${proxyStats.pinned}.</span>
         </div>
       </div>
       ${state.serverCheckHistory.length ? `<div class="health-history">
         ${state.serverCheckHistory.slice(0, 5).map((item) => `<article>
           <strong>${new Date(item.at).toLocaleTimeString()} · ${item.alive}/${item.total}</strong>
-          <span>${escapeHtml(item.results.filter((result) => result.ok).map((result) => `${proxyDisplayName(result.tag, state.serverMeta?.[result.tag])} ${result.latencyMs || 0}мс`).join(' · ') || 'нет доступных')}</span>
+          <span data-sensitive>${escapeHtml(item.results.filter((result) => result.ok).map((result) => `${proxyDisplayName(result.tag, state.serverMeta?.[result.tag])} ${result.latencyMs || 0}мс`).join(' · ') || 'нет доступных')}</span>
         </article>`).join('')}
       </div>` : ''}
     </section>
@@ -486,7 +487,7 @@ function serverEditDialog() {
         ${state.serverEditError ? `<p class="notice danger">${escapeHtml(state.serverEditError)}</p>` : ''}
         <div class="modal-actions">
           <button class="btn secondary" type="button" data-action="closeServerEdit">Отмена</button>
-          <span class="muted">${escapeHtml(outbound?.tag ? proxyDisplayName(outbound.tag, state.serverMeta?.[outbound.tag]) : '')}</span>
+          <span class="muted" data-sensitive>${escapeHtml(outbound?.tag ? proxyDisplayName(outbound.tag, state.serverMeta?.[outbound.tag]) : '')}</span>
           <button class="btn warning" type="button" data-action="saveServerEdit">Сохранить прокси</button>
         </div>
       </section>
@@ -523,7 +524,7 @@ function serversPanel() {
         <article><span>Подключения</span><strong>${proxyServers.length}</strong></article>
         <article><span>Используются</span><strong>${stats.used}</strong></article>
         <article class="${alive === proxyServers.length && proxyServers.length ? 'is-ok' : ''}"><span>Доступны</span><strong>${alive} из ${proxyServers.length}</strong></article>
-        <article class="servers-overview-active"><span>Основное</span><strong title="${escapeHtml(activeTag ? proxyDisplayName(activeTag, state.serverMeta?.[activeTag]) : '')}">${escapeHtml(activeName)}</strong></article>
+        <article class="servers-overview-active"><span>Основное</span><strong title="${escapeHtml(state.privacyMode ? activeName : proxyDisplayName(activeTag, state.serverMeta?.[activeTag]))}">${escapeHtml(activeName)}</strong></article>
       </div>
     </section>
 
@@ -580,8 +581,8 @@ function serversPanel() {
           return `<article class="server-row system-row">
             <div class="server-protocol">${escapeHtml(protocolLabel)}</div>
             <div class="server-main">
-              <strong title="${escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}">${escapeHtml(proxyDisplayName(label))}</strong>
-              <span>${escapeHtml(detail)}</span>
+              <strong title="${state.privacyMode ? 'Сервер' : escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}">${escapeHtml(proxyDisplayName(label))}</strong>
+              <span data-sensitive>${escapeHtml(detail)}</span>
             </div>
             <div class="server-meta">
               <span>${escapeHtml(outboundTransport(outbound))}</span>

@@ -70,7 +70,7 @@ test('enabled traffic statistics with no counters describe waiting rather than d
 });
 
 test('compact domain filters retain raw filter keys, counts, selection and sort controls', () => {
-  const counts = { domains: 7, ip: 3, dns: 4, tcp: 10, udp: 4, all: 14 };
+  const counts = { domains: 7, anomalies: 2, ip: 3, dns: 4, tcp: 10, udp: 4, all: 14 };
   const state = {
     config: {}, serverMeta: {}, domainMonitor: {}, logs: '',
     domainMonitorFilter: 'ip', domainMonitorMode: 'domains', domainMonitorSort: 'hits',
@@ -87,8 +87,9 @@ test('compact domain filters retain raw filter keys, counts, selection and sort 
   });
   const before = structuredClone({ state, counts });
   const html = view.diagnosticsDomainMonitorView();
-  const keys = [...html.matchAll(/data-domain-filter="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(keys, ['domains', 'ip', 'dns', 'tcp', 'udp', 'all']);
+  const keys = [...html.matchAll(/data-domain-filter="([^"]+)" aria-pressed=/g)].map((match) => match[1]);
+  assert.deepEqual(keys, ['domains', 'anomalies', 'ip', 'dns', 'tcp', 'udp', 'all']);
+  assert.match(html, /data-domain-filter="anomalies" aria-pressed="false">\s*<span[^>]*>Проблемные<\/span>\s*<strong[^>]*>2<\/strong>/);
   const selected = html.match(/<button[^>]*data-domain-filter="ip"[^>]*>[\s\S]*?<\/button>/)?.[0];
   assert.ok(selected);
   assert.match(selected, /class="active"/);

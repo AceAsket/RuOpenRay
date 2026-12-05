@@ -71,6 +71,16 @@ function visibleText(html) {
   return html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 }
 
+test('privacy covers every visible server address in the dashboard and its title attributes', () => {
+  const { state, view } = dashboardFixture({ tag: '203.0.113.8' });
+  state.privacyMode = true;
+  const html = view.dashboard();
+  assert.match(html, /data-sensitive>203\.0\.113\.8</);
+  const exposed = html.replace(/<(\w+) data-sensitive>[^<]*<\/\1>/g, '');
+  assert.doesNotMatch(visibleText(exposed), /203\.0\.113\.[89]/);
+  for (const [, title] of exposed.matchAll(/title="([^"]*)"/g)) assert.doesNotMatch(title, /203\.0\.113\.[89]/);
+});
+
 for (const [kind, label, expectedName] of [
   ['routing tag', undefined, 'fin_example_vpn-primary'],
   ['configured label', '????Финляндия <основной>', 'Финляндия &lt;основной&gt;'],

@@ -26,10 +26,7 @@ type Pool struct {
 }
 
 func PoolSendHWID(pool Pool) bool {
-	if pool.SendHWID == nil {
-		return true
-	}
-	return *pool.SendHWID
+	return pool.SendHWID != nil && *pool.SendHWID
 }
 
 type Store struct {

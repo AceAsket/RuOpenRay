@@ -116,9 +116,10 @@ func newSafeExternalHTTPClient(timeout time.Duration, requireHTTPS bool, resolve
 			if _, err := validateExternalURL(req.URL.String(), requireHTTPS); err != nil {
 				return err
 			}
-			// Never forward Basic Auth / Authorization across different hosts on redirect.
-			if len(via) > 0 && !strings.EqualFold(via[0].URL.Host, req.URL.Host) {
-				req.Header.Del("Authorization")
+			if len(via) > 0 && (via[0].URL.Scheme != req.URL.Scheme || !strings.EqualFold(via[0].URL.Host, req.URL.Host)) {
+				for _, header := range []string{"Authorization", "X-Hwid", "X-Device-Os", "X-Ver-Os", "X-Device-Model"} {
+					req.Header.Del(header)
+				}
 			}
 			return nil
 		},

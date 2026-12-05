@@ -22,6 +22,7 @@ import {
 } from './routing-groups.js';
 
 const amneziaDirectOutboundTag = 'ruopenray-amnezia-direct';
+const bitTorrentPolicyTag = 'ruopenray-rule:bittorrent-policy';
 
 export function createRoutingActions({
   state,
@@ -2239,22 +2240,8 @@ export function createRoutingActions({
     render();
   }
 
-  function isDedicatedBitTorrentRule(rule) {
-    if (!rule || isRuOpenRayManagedRoute(rule)) return false;
-    const protos = Array.isArray(rule.protocol) ? rule.protocol.map((p) => String(p || '').trim().toLowerCase()).filter(Boolean) : [];
-    if (protos.length !== 1 || protos[0] !== 'bittorrent') return false;
-    return !(
-      (Array.isArray(rule.domain) && rule.domain.length) ||
-      (Array.isArray(rule.ip) && rule.ip.length) ||
-      (Array.isArray(rule.source) && rule.source.length) ||
-      (Array.isArray(rule.inboundTag) && rule.inboundTag.length) ||
-      rule.port ||
-      rule.network
-    );
-  }
-
   function bitTorrentPolicy() {
-    const rule = routeRules().find((item) => isDedicatedBitTorrentRule(item));
+    const rule = routeRules().find((item) => item?.ruleTag === bitTorrentPolicyTag);
     if (!rule) return 'off';
     if (rule.outboundTag === 'block') return 'block';
     if (rule.outboundTag === 'direct') return 'direct';
@@ -2264,23 +2251,33 @@ export function createRoutingActions({
   function setBitTorrentPolicy(mode) {
     const normalized = ['off', 'direct', 'block'].includes(mode) ? mode : 'off';
     const current = routeRules();
-    const filtered = current.filter((rule) => !isDedicatedBitTorrentRule(rule));
+    const existing = current.findIndex((rule) => rule?.ruleTag === bitTorrentPolicyTag);
     if (normalized === 'off') {
-      if (filtered.length === current.length) {
+      if (existing < 0) {
         state.message = 'Отдельное правило BitTorrent уже выключено.';
         render();
         return;
       }
-      setRoutingDraft(filtered);
+      setRoutingDraft(current.filter((_, index) => index !== existing));
       state.message = 'Отдельное правило BitTorrent удалено из черновика. Проверьте и примените изменения.';
       render();
       return;
     }
-    const btRule = { type: 'field', protocol: ['bittorrent'], outboundTag: normalized };
-    let insertAt = 0;
-    while (insertAt < filtered.length && isRuOpenRayManagedRoute(filtered[insertAt])) insertAt += 1;
-    const next = [...filtered];
-    next.splice(insertAt, 0, btRule);
+    const next = [...current];
+    if (existing >= 0) {
+      next[existing] = { ...current[existing], outboundTag: normalized };
+      delete next[existing].balancerTag;
+    } else {
+      let insertAt = 0;
+      while (insertAt < current.length && isRuOpenRayManagedRoute(current[insertAt])) insertAt += 1;
+      // Keep explicitly scoped BitTorrent exceptions ahead of the quick policy.
+      current.forEach((rule, index) => {
+        if (!Array.isArray(rule?.protocol) || !rule.protocol.includes('bittorrent')) return;
+        const scoped = Object.keys(rule).some((key) => !['type', 'ruleTag', 'protocol', 'outboundTag', 'balancerTag'].includes(key));
+        if (scoped) insertAt = Math.max(insertAt, index + 1);
+      });
+      next.splice(insertAt, 0, { type: 'field', ruleTag: bitTorrentPolicyTag, protocol: ['bittorrent'], outboundTag: normalized });
+    }
     setRoutingDraft(next);
     state.message = normalized === 'direct'
       ? 'BitTorrent направлен напрямую (direct) в черновике. Для распознавания протокола нужен включённый сниффер Xray.'

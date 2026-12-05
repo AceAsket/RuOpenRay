@@ -107,8 +107,8 @@ function importDialog(kind) {
                 <label>User-Agent (необязательно)</label>
                 <input id="subscriptionUserAgent" placeholder="По умолчанию: RuOpenRay (или happ/2.0, Throne/1.4.6)" value="${escapeHtml(state.subscriptionUserAgent || '')}" />
               </div>
-              <label class="settings-check compact ${state.subscriptionSendHwid !== false ? 'active' : ''}">
-                <input id="subscriptionSendHwid" type="checkbox" ${state.subscriptionSendHwid !== false ? 'checked' : ''} />
+              <label class="settings-check compact ${state.subscriptionSendHwid === true ? 'active' : ''}">
+                <input id="subscriptionSendHwid" type="checkbox" ${state.subscriptionSendHwid === true ? 'checked' : ''} />
                 <span><strong>Отправлять стабильный HWID</strong><em>Передаёт постоянный x-hwid роутера, чтобы провайдер не плодил дубли устройств.</em></span>
               </label>
             </div>
