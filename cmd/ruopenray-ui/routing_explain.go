@@ -547,12 +547,3 @@ func portExprMatches(expr string, port int) bool {
 	}
 	return false
 }
-
-func containsString(items []string, target string) bool {
-	for _, item := range items {
-		if item == target {
-			return true
-		}
-	}
-	return false
-}
