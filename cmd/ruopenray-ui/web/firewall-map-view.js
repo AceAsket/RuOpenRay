@@ -627,11 +627,21 @@ function firewallMapSimulator(state, chains, e) {
       : (sourceExcluded ? 'Пакет пойдёт в WAN мимо Xray' : 'PREROUTING передаёт трафик в Xray');
 
     const matched = res.matched;
-    const ruleTitle = matched
-      ? `Правило #${matched.ruleNumber}`
+    const rawMatchedBy = Array.isArray(matched?.matchedBy) ? matched.matchedBy : [];
+    const prettyCondition = (item) => {
+      const s = String(item || '').trim();
+      if (/^default\s*\/\s*catch-all$/i.test(s)) return 'Остальной трафик (по умолчанию)';
+      if (/^source:/i.test(s)) return `Устройство: ${s.slice(7)}`;
+      if (/^network:/i.test(s)) return `Протокол: ${s.slice(8).toUpperCase()}`;
+      if (/^port:/i.test(s)) return `Порт: ${s.slice(5)}`;
+      return s;
+    };
+    const isCatchAll = rawMatchedBy.some((item) => /^default\s*\/\s*catch-all$/i.test(String(item || '')));
+    const ruleName = matched
+      ? (isCatchAll ? `Остальной трафик (#${matched.ruleNumber})` : `Правило #${matched.ruleNumber}`)
       : 'Правило по умолчанию';
-    const ruleSub = matched
-      ? ((Array.isArray(matched.matchedBy) && matched.matchedBy.length) ? matched.matchedBy.slice(0, 2).join(', ') : `Совпадение из ${res.rulesScanned || 0} правил`)
+    const ruleDetail = matched
+      ? (rawMatchedBy.length ? rawMatchedBy.slice(0, 2).map(prettyCondition).join(', ') : `Совпадение из ${res.rulesScanned || 0} правил`)
       : `Из ${res.rulesScanned || 0} правил совпадений нет`;
 
     const dest = String(res.destination || '');
@@ -643,13 +653,24 @@ function firewallMapSimulator(state, chains, e) {
     const outbounds = Array.isArray(state?.config?.outbounds) ? state.config.outbounds : [];
     const ob = outbounds.find((item) => item?.tag === rawTag);
     const proto = String(ob?.protocol || '').toLowerCase();
-    let exitTitle = `VPN / Прокси: ${tag || '—'}`;
+
+    const plannedDestLabel = (proto === 'blackhole' || /^(block|blackhole)$/i.test(rawTag))
+      ? `блокировку (${tag || 'block'})`
+      : (proto === 'freedom' || /^direct/i.test(rawTag))
+        ? ((/b4/i.test(rawTag) || b4NftLive) ? `прямой выход + B4 (${tag})` : `прямой выход (${tag || 'direct'})`)
+        : (/amnezia|awg/i.test(rawTag) || (awgNftLive && /wg/i.test(rawTag)))
+          ? `AmneziaWG (${tag})`
+          : isBalancer
+            ? `балансировщик «${tag}»`
+            : `VPN «${tag || 'proxy'}»`;
+
+    let exitTitle = `VPN: ${tag || '—'}`;
     let exitTone = 'is-vpn';
-    let exitSub = proto ? `Протокол ${proto.toUpperCase()}` : 'Через туннель Xray';
+    let exitSub = proto ? `Туннель ${proto.toUpperCase()} через Xray` : 'Через туннель Xray';
     if (!interceptOk) {
-      exitTitle = b4NftLive ? 'Напрямую (WAN + B4)' : 'Напрямую (WAN)';
+      exitTitle = b4NftLive ? 'Напрямую (WAN + B4)' : 'Напрямую через провайдера';
       exitTone = 'is-warn';
-      exitSub = `Если включить перехват → ${tag || dest || 'direct'}`;
+      exitSub = `Мимо Xray. С перехватом пойдёт в ${plannedDestLabel}`;
     } else if (proto === 'blackhole' || /^(block|blackhole)$/i.test(rawTag)) {
       exitTitle = `Блокировка (${tag || 'block'})`;
       exitTone = 'is-block';
@@ -669,26 +690,53 @@ function firewallMapSimulator(state, chains, e) {
       exitSub = 'Автовыбор рабочего сервера';
     }
 
+    const verdictTone = !interceptOk ? 'is-warn' : (exitTone === 'is-block' ? 'is-block' : 'is-ok');
+    const verdictHeadline = !xrayInterceptActive
+      ? `${res.target} сейчас пойдёт напрямую через провайдера (мимо Xray)`
+      : sourceExcluded
+        ? `${res.target} с устройства ${sourceLabel} пойдёт мимо Xray`
+        : `${res.target} пойдёт через ${plannedDestLabel}`;
+    const verdictDetail = !xrayInterceptActive
+      ? `На роутере выключен перехват LAN-трафика, поэтому правила Xray к устройствам сети сейчас не применяются. Если включить перехват, сработает «${ruleName}» и трафик пойдёт в ${plannedDestLabel}.`
+      : sourceExcluded
+        ? `Это устройство не входит в список перехватываемых в разделе «Перехват», поэтому его трафик идёт напрямую в WAN.`
+        : `Перехват ${fwMode} передаёт соединение в Xray, где срабатывает «${ruleName}» (${ruleDetail}).`;
+
     const extraNote = res.uncertain && Array.isArray(res.uncertainEarlier) && res.uncertainEarlier.length
       ? `<p class="fm-sim-note">Выше есть ${ruleCount(res.uncertainEarlier.length)}, зависящих от IP после DNS или порта — итоговый выбор может зависеть от контекста соединения.</p>`
       : '';
     const fixAction = !xrayInterceptActive
-      ? `<button type="button" class="btn secondary compact" data-routing-view="intercept">Настроить перехват LAN</button>`
-      : '';
+      ? `<button type="button" class="btn warning compact" data-routing-view="intercept">Настроить перехват LAN</button>`
+      : sourceExcluded
+        ? `<button type="button" class="btn secondary compact" data-routing-view="intercept">Изменить список устройств</button>`
+        : '';
+
+    const xrayStepHeader = interceptOk ? '4. Правило Xray' : '4. Xray · пропущено';
+    const xrayStepTitle = interceptOk ? ruleName : 'Не применяется';
+    const xrayStepSub = interceptOk
+      ? ruleDetail
+      : `Перехват выключен · при включении сработает «${ruleName}»`;
 
     traceMarkup = `<div class="fm-sim-result">
+      <div class="fm-sim-verdict ${verdictTone}" role="status">
+        <div>
+          <strong>${e(verdictHeadline)}</strong>
+          <span>${e(verdictDetail)}</span>
+        </div>
+        ${fixAction ? `<div class="split-actions">${fixAction}</div>` : ''}
+      </div>
       <div class="fm-sim-trace" role="list" aria-label="Симуляция пути пакета для ${e(res.target)}">
         <div class="fm-sim-node" role="listitem"><small>1. Источник</small><strong>${e(sourceLabel)}</strong><span>Цель: ${e(res.target)}</span></div>
         <span class="fm-sim-arrow" aria-hidden="true">→</span>
         <div class="fm-sim-node" role="listitem"><small>2. DNS</small><strong>${e(dnsTitle)}</strong><span>${e(dnsSub)}</span></div>
         <span class="fm-sim-arrow" aria-hidden="true">→</span>
-        <div class="fm-sim-node ${interceptOk ? 'is-ok' : 'is-warn'}" role="listitem"><small>3. Netfilter</small><strong>${e(interceptTitle)}</strong><span>${e(interceptSub)}</span></div>
+        <div class="fm-sim-node ${interceptOk ? 'is-ok' : 'is-warn'}" role="listitem"><small>3. Перехват LAN</small><strong>${e(interceptTitle)}</strong><span>${e(interceptSub)}</span></div>
+        <span class="fm-sim-arrow ${interceptOk ? '' : 'is-skip'}" aria-hidden="true" title="${interceptOk ? 'Передача в Xray' : 'Идёт мимо Xray'}">${interceptOk ? '→' : '⊘'}</span>
+        <div class="fm-sim-node ${interceptOk ? '' : 'is-skipped'}" role="listitem"><small>${e(xrayStepHeader)}</small><strong>${e(xrayStepTitle)}</strong><span>${e(xrayStepSub)}</span></div>
         <span class="fm-sim-arrow" aria-hidden="true">→</span>
-        <div class="fm-sim-node ${interceptOk ? '' : 'is-dim'}" role="listitem"><small>4. Xray</small><strong>${e(ruleTitle)}</strong><span>${e(ruleSub)}</span></div>
-        <span class="fm-sim-arrow" aria-hidden="true">→</span>
-        <div class="fm-sim-node ${exitTone}" role="listitem"><small>5. Выход</small><strong>${e(exitTitle)}</strong><span>${e(exitSub)}</span></div>
+        <div class="fm-sim-node ${exitTone}" role="listitem"><small>5. Реальный выход</small><strong>${e(exitTitle)}</strong><span>${e(exitSub)}</span></div>
       </div>
-      ${(extraNote || fixAction) ? `<div class="fm-sim-foot">${extraNote}${fixAction}</div>` : ''}
+      ${extraNote ? `<div class="fm-sim-foot">${extraNote}</div>` : ''}
     </div>`;
   }
   return `<section class="fm-simulator" aria-label="Проверка пути конкретного пакета">
