@@ -410,7 +410,7 @@ function routingBalancersPanel() {
   return `
     <section class="panel routing-balancers-panel">
       <div class="panel-title">
-        <div><h2>Группы серверов</h2><span>Основной и резервный VPN с автоматическим возвратом или балансировка по задержке и стабильности.</span></div>
+        <div><div class="panel-heading-line"><h2>Группы серверов</h2><span class="action-scope-badge is-draft">Черновик Xray</span></div><span>Основной и резервный VPN с автоматическим возвратом или балансировка по задержке и стабильности.</span></div>
         <button class="btn warning" data-action="openRouteBalancerDialog">Добавить</button>
       </div>
       ${balancerHistorySettingsView()}

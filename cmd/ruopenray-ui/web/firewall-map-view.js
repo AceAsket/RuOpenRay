@@ -30,7 +30,7 @@ export function firewallMapPanel(state, escapeHtml) {
     </div>
     <p class="fm-explanation">Подсветка показывает схему выбранного сценария, а не трассу конкретного пакета. Условия правил, NAT, метки и policy routing могут изменить или завершить его путь.</p>
     ${snapshot.flowtables ? '<p class="fm-counter-note">В ruleset есть flowtable: ускоренный трафик может проходить мимо счётчиков показанных правил.</p>' : ''}
-    ${all ? '' : `${firewallMapDiagram(chains, hook, scenario, e)}
+    ${all ? '' : `${firewallMapDiagram(state, chains, hook, scenario, e)}
       ${firewallMapSimulator(state, chains, e)}
       ${firewallMapWalkthrough(state, chains, scenario, e)}
       <div class="fm-hook-buttons" role="group" aria-label="Этапы Netfilter">${firewallMapHooks.map(([key,label])=>`<button type="button" class="btn secondary compact ${key===hook?'fm-hook-selected':''}" data-firewall-map-hook="${key}" aria-pressed="${key===hook}">${label} <small>${firewallMapBases(chains,key).length}</small></button>`).join('')}</div>`}
@@ -91,17 +91,135 @@ function firewallMapHookEngines(allChains, hook) {
     .map((key) => ({ key, ...meta[key], active: active[key] }));
 }
 
-function firewallMapDiagram(chains, hook, scenario, e) {
-  const route = (d, active) => `<path class="fm-route ${active?'is-active':''}" d="${d}" marker-end="url(#fm-arrow-${active?'active':'muted'})"/>`;
+function firewallMapExitSummary(state, chains) {
+  const preEngines = firewallMapHookEngines(chains, 'prerouting');
+  const postEngines = firewallMapHookEngines(chains, 'postrouting');
+  const xrayNftLive = preEngines.some((eng) => eng.key === 'xray' && eng.active);
+  const b4NftLive = postEngines.some((eng) => eng.key === 'b4' && eng.active);
+  const awgNftLive = [...preEngines, ...postEngines].some((eng) => eng.key === 'awg' && eng.active);
+
+  const xrayRunning = state?.status?.service?.running === true;
+  const fwActive = Boolean(xrayNftLive || state?.firewallStatus?.active);
+  const outbounds = Array.isArray(state?.config?.outbounds) ? state.config.outbounds : [];
+  const proxies = outbounds.filter((o) => o && !['freedom', 'blackhole', 'dns'].includes(String(o.protocol || '').toLowerCase()) && !/^(direct|block|dns|out-amnezia)/i.test(String(o.tag || '')));
+  const balancers = Array.isArray(state?.config?.routing?.balancers) ? state.config.routing.balancers : [];
+  const rules = Array.isArray(state?.config?.routing?.rules) ? state.config.routing.rules : [];
+  const activeTag = state?.activeServerTag || proxies[0]?.tag || '';
+  const activeName = activeTag ? proxyDisplayName(activeTag, state?.serverMeta?.[activeTag]) : '';
+  const shortName = activeName.length > 22 ? `${activeName.slice(0, 21)}…` : activeName;
+  const xrayTitle = balancers.length
+    ? `VPN / Xray · ${proxies.length} прокси · ${balancers.length} гр.`
+    : (proxies.length ? `VPN / Xray · ${proxies.length} прокси` : 'VPN / Xray');
+  const xraySub = xrayRunning && fwActive
+    ? `${shortName || 'туннель'} · ${ruleCount(rules.length)}`
+    : xrayRunning
+      ? `${shortName || 'ядро работает'} · перехват LAN выкл`
+      : (proxies.length ? `${shortName} · Xray остановлен` : 'прокси не добавлены');
+  const xrayState = xrayRunning && fwActive ? 'live' : xrayRunning ? 'standby' : 'off';
+
+  const b4Status = state?.compatStatus?.b4 || state?.status?.b4 || {};
+  const b4Running = Boolean(b4Status.running || b4Status.service?.running || b4Status.api?.engine?.state === 'running');
+  const b4Active = Boolean(b4NftLive || b4Status.active || b4Status.directEnabled || b4Status.api?.queueActive);
+  const directTitle = b4Active ? 'Прямой WAN + B4 DPI' : 'Прямой WAN (провайдер)';
+  const directSub = b4Active
+    ? 'direct + direct-b4 (NFQUEUE активен)'
+    : b4Running
+      ? 'напрямую · B4 запущен (очередь выкл)'
+      : 'напрямую через провайдера без VPN';
+  const directState = b4Active ? 'b4' : 'live';
+
+  const awg = state?.amneziaStatus || state?.compatStatus?.amnezia || state?.status?.amnezia || {};
+  const awgRunning = Boolean(awgNftLive || awg.active || awg.running || awg.runtime?.interfaceRunning || awg.runtime?.connected);
+  const awgProfiles = Array.isArray(awg.clientConfig?.profiles?.items) ? awg.clientConfig.profiles.items.length : (awg.clientConfig?.exists ? 1 : 0);
+  const awgIface = awg.runtime?.interface || awg.primaryInterface || '';
+  const awgTitle = awgIface ? `AmneziaWG (${awgIface})` : 'AmneziaWG (туннель)';
+  const awgSub = awgRunning
+    ? 'туннель активен · out-amnezia / fwmark'
+    : awgProfiles
+      ? `${awgProfiles} профиль готов · туннель остановлен`
+      : 'не настроен';
+  const awgState = awgRunning ? 'live' : awgProfiles ? 'standby' : 'off';
+
+  return {
+    xray: { title: xrayTitle, sub: xraySub, state: xrayState },
+    direct: { title: directTitle, sub: directSub, state: directState },
+    awg: { title: awgTitle, sub: awgSub, state: awgState },
+  };
+}
+
+function firewallMapDnsLane(state, e) {
+  const lanDns = state?.lanDnsStatus || state?.status?.lanDns || {};
+  const agHome = lanDns.adguardHome || {};
+  const agStatus = state?.adguardStatus || {};
+  const adguardActive = Boolean(lanDns.adguardLanActive || agHome.running || agStatus.running);
+  const agPort = Number(agHome.port || agStatus.clientRedirect?.port || 10536);
+  const clientRedirect = Boolean(agStatus.clientRedirect?.enabled);
+  const dnsPath = String(agHome.dnsPath || '');
+  const xrayDnsServers = Array.isArray(state?.config?.dns?.servers) ? state.config.dns.servers.length : 0;
+  const fwDnsIntercept = Boolean(state?.firewallStatus?.active && state?.firewallStatus?.dnsIntercept);
+  const filteringOn = Boolean(agStatus.protectionEnabled && agStatus.filteringEnabled);
+
+  const nodes = [{ label: 'LAN-устройства', sub: 'порт :53', tone: 'is-base' }];
+  if (adguardActive) {
+    if (clientRedirect) {
+      nodes.push({ label: 'DNAT firewall', sub: `:53 → :${agPort}`, tone: 'is-ok' });
+    } else {
+      nodes.push({ label: 'dnsmasq', sub: '127.0.0.1:53', tone: 'is-base' });
+    }
+    nodes.push({
+      label: 'AdGuard Home',
+      sub: `:${agPort} · ${agStatus.configured ? (filteringOn ? 'фильтр вкл' : 'фильтр выкл') : 'активен'}`,
+      tone: 'is-ok'
+    });
+    if (dnsPath === 'doh-vpn') {
+      nodes.push({ label: 'DoH → Xray (VPN)', sub: 'маршрут по правилам Xray', tone: 'is-vpn' });
+    } else if (dnsPath === 'doh-direct') {
+      nodes.push({ label: 'DoH напрямую (WAN)', sub: 'HTTPS, не зависит от VPN', tone: 'is-ok' });
+    } else {
+      nodes.push({ label: 'Upstream AdGuard', sub: 'настроено в AdGuard', tone: 'is-base' });
+    }
+  } else if (lanDns.mode === 'xray') {
+    nodes.push({ label: 'dnsmasq', sub: '127.0.0.1:53', tone: 'is-base' });
+    nodes.push({ label: 'Xray DNS', sub: `${xrayDnsServers} серверов`, tone: 'is-vpn' });
+    nodes.push({ label: 'DoH / правила Xray', sub: 'маршрутизация доменов', tone: 'is-vpn' });
+  } else if (lanDns.mode === 'upstream') {
+    nodes.push({ label: 'dnsmasq', sub: '127.0.0.1:53', tone: 'is-base' });
+    nodes.push({ label: 'Внешний DNS', sub: lanDns.upstream || 'upstream', tone: 'is-base' });
+  } else {
+    nodes.push({ label: 'dnsmasq', sub: 'системный OpenWrt', tone: 'is-base' });
+    nodes.push({ label: 'WAN DNS', sub: 'провайдер / ОС', tone: 'is-warn' });
+  }
+
+  return `<div class="fm-dns-lane" aria-label="Схема прохождения DNS-трафика">
+    <div class="fm-dns-lane-label"><strong>DNS-трафик</strong><span>Как идут запросы имён</span></div>
+    <div class="fm-dns-flow">
+      ${nodes.map((node, i) => `${i > 0 ? '<span class="fm-dns-arrow" aria-hidden="true">→</span>' : ''}<div class="fm-dns-pill ${node.tone}"><strong>${e(node.label)}</strong><small>${e(node.sub)}</small></div>`).join('')}
+    </div>
+    <div class="fm-dns-lane-meta">
+      <span class="fm-dns-intercept ${fwDnsIntercept ? 'is-on' : ''}">${fwDnsIntercept ? '✓ Перехват чужого :53 вкл' : '○ Перехват чужого :53 выкл'}</span>
+      <button type="button" class="btn secondary compact" data-tab-jump="dns">Настроить DNS</button>
+    </div>
+  </div>`;
+}
+
+function firewallMapDiagram(state, chains, hook, scenario, e) {
+  const route = (d, active, cls = '') => `<path class="fm-route ${active?'is-active':''} ${cls}" d="${d}" marker-end="url(#fm-arrow-${cls === 'is-b4' ? 'b4' : cls === 'is-awg' ? 'awg' : active?'active':'muted'})"/>`;
   const endpoint = (x, y, w, label, sub, tip, active) => `<g class="fm-endpoint ${active?'is-active':''}">
     <title>${e(tip)}</title>
     <rect x="${x}" y="${y-23}" width="${w}" height="46" rx="14"/>
     <text x="${x+w/2}" y="${y-3}" class="fm-endpoint-title">${label}</text>
     <text x="${x+w/2}" y="${y+13}" class="fm-endpoint-sub">${sub}</text></g>`;
+  const exitCard = (x, y, w, kind, item, tip) => `<g class="fm-exit-card is-${kind} is-${item.state}">
+    <title>${e(tip)}</title>
+    <rect x="${x}" y="${y-24}" width="${w}" height="48" rx="11"/>
+    <circle class="fm-exit-dot" cx="${x+16}" cy="${y}" r="4.5"/>
+    <text x="${x+28}" y="${y-3}" class="fm-exit-title">${e(item.title)}</text>
+    <text x="${x+28}" y="${y+13}" class="fm-exit-sub">${e(item.sub)}</text></g>`;
   const lan = scenario !== firewallMapScenarios.output;
   const isInput = scenario === firewallMapScenarios.input;
   const isForward = scenario === firewallMapScenarios.forward;
   const isOutput = scenario === firewallMapScenarios.output;
+  const exits = firewallMapExitSummary(state, chains);
   const stage = (key, x, y) => {
     const rows = firewallMapBases(chains, key);
     const rulesTotal = rows.reduce((sum, c) => sum + c.rules.length, 0);
@@ -131,15 +249,23 @@ function firewallMapDiagram(chains, hook, scenario, e) {
       ${chips}
     </g>`;
   };
-  return `<div class="fm-diagram-scroll" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали"><svg class="fm-diagram" viewBox="0 0 1100 404" role="group" aria-label="Основные этапы обработки IP-пакета">
-    <defs>${['active','muted'].map(kind=>`<marker id="fm-arrow-${kind}" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-${kind}" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>`).join('')}</defs>
+  const showExits = !isInput;
+  return `<div class="fm-diagram-scroll" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали"><svg class="fm-diagram" viewBox="0 0 1280 404" role="group" aria-label="Основные этапы обработки IP-пакета">
+    <defs>
+      <marker id="fm-arrow-active" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-active" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
+      <marker id="fm-arrow-muted" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-muted" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
+      <marker id="fm-arrow-b4" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-b4" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
+      <marker id="fm-arrow-awg" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-awg" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
+    </defs>
     ${route('M150 82 H187', lan)}
     ${route('M380 82 H421', lan)}
     ${route('M570 82 H617', isInput)}
-    ${route('M810 82 H929', isInput)}
+    ${route('M810 82 H950', isInput)}
     ${route('M498 105 V165', isForward)}
     ${route('M592 214 H687', isForward)}
-    ${route('M880 214 H929', !isInput)}
+    ${route('M880 214 H916 Q924 214 924 206 V164 Q924 156 932 156 H950', showExits && exits.xray.state === 'live')}
+    ${route('M880 214 H950', showExits, showExits && exits.direct.state === 'b4' ? 'is-b4' : '')}
+    ${route('M880 214 H916 Q924 214 924 222 V284 Q924 292 932 292 H950', showExits && exits.awg.state === 'live', showExits && exits.awg.state === 'live' ? 'is-awg' : '')}
     ${route('M150 336 H187', isOutput)}
     ${route('M380 336 H774 Q786 336 786 324 V263', isOutput)}
     <g class="fm-routing-node ${lan?'is-active':''}">
@@ -148,8 +274,10 @@ function firewallMapDiagram(chains, hook, scenario, e) {
       <text x="498" y="94" class="fm-routing-sub">ip rule · Xray / AWG</text>
     </g>
     ${endpoint(18, 82, 132, 'LAN', 'устройства', 'Клиенты локальной сети (телефоны, ПК, ТВ)', lan)}
-    ${endpoint(934, 82, 148, 'Службы роутера', 'Xray · DNS · UI', 'Трафик в локальные процессы роутера: перехват Xray, AdGuard/dnsmasq, SSH, веб-панель', isInput)}
-    ${endpoint(934, 214, 148, 'WAN / Сеть', 'интернет · VPN', 'Выходной интерфейс роутера: провайдер или VPN-туннель', !isInput)}
+    ${endpoint(956, 82, 304, 'Службы роутера', 'Xray (TPROXY) · AdGuard / DNS · UI', 'Трафик в локальные процессы роутера: перехват Xray, AdGuard/dnsmasq, SSH, веб-панель', isInput)}
+    ${exitCard(956, 156, 304, 'xray', exits.xray, 'Выход через Xray VPN / прокси и балансировщики')}
+    ${exitCard(956, 224, 304, 'direct', exits.direct, 'Прямой выход через провайдера (и B4 DPI-обход, если активен)')}
+    ${exitCard(956, 292, 304, 'awg', exits.awg, 'Выход через отдельный туннель AmneziaWG (out-amnezia / policy routing)')}
     ${endpoint(18, 336, 132, 'Процессы роутера', 'Xray · DNS · ОС', 'Исходящие соединения самого роутера: туннель Xray к серверу, запросы DNS, обновления', isOutput)}
     ${stage('prerouting', 286, 82)}
     ${stage('input', 716, 82)}
@@ -157,12 +285,13 @@ function firewallMapDiagram(chains, hook, scenario, e) {
     ${stage('postrouting', 786, 214)}
     ${stage('output', 286, 336)}
   </svg>
+  ${firewallMapDnsLane(state, e)}
   <div class="fm-diagram-legend" aria-label="Обозначения компонентов на схеме">
     <span class="fm-legend-item"><i class="fm-dot is-xray"></i><strong>Xray</strong> TPROXY / REDIRECT</span>
     <span class="fm-legend-item"><i class="fm-dot is-b4"></i><strong>B4</strong> NFQUEUE DPI</span>
     <span class="fm-legend-item"><i class="fm-dot is-awg"></i><strong>AWG</strong> fwmark 0x52000000 / NAT</span>
-    <span class="fm-legend-state"><i class="fm-pill-sample is-live"></i>активно в nftables</span>
-    <span class="fm-legend-state"><i class="fm-pill-sample is-planned"></i>точка подключения</span>
+    <span class="fm-legend-state"><i class="fm-pill-sample is-live"></i>активно сейчас</span>
+    <span class="fm-legend-state"><i class="fm-pill-sample is-planned"></i>точка подключения / выключено</span>
   </div></div>`;
 }
 

@@ -70,9 +70,9 @@ function observatoryPanel() {
     <section class="panel observatory-panel">
       <div class="panel-title">
         <div><h2>Автопроверка групп серверов</h2><span>Встроенная проверка Xray для групп серверов. Ручная проверка RuOpenRay остаётся в разделе «Подключения» и не меняет конфиг Xray.</span></div>
-        <div class="split-actions">
+        <div class="split-actions observatory-header-actions">
           <button class="btn secondary ${state.busyAction === 'checkObservatoryTargets' ? 'is-busy' : ''}" data-action="checkObservatoryTargets" ${checkTags.length && state.busyAction !== 'checkObservatoryTargets' ? '' : 'disabled'}>${state.busyAction === 'checkObservatoryTargets' ? 'Проверяю...' : 'Проверить через RuOpenRay'}</button>
-          <button class="btn ${state.busyAction === 'enableObservatoryForProxy' ? 'is-busy' : ''}" data-action="enableObservatoryForProxy" ${state.busyAction === 'enableObservatoryForProxy' ? 'disabled' : ''}>${state.busyAction === 'enableObservatoryForProxy' ? 'Включаю...' : 'Включить для прокси'}</button>
+          <button class="btn secondary ${state.busyAction === 'enableObservatoryForProxy' ? 'is-busy' : ''}" data-action="enableObservatoryForProxy" ${state.busyAction === 'enableObservatoryForProxy' ? 'disabled' : ''}>${state.busyAction === 'enableObservatoryForProxy' ? 'Включаю...' : 'Включить для прокси'}</button>
         </div>
       </div>
       <div class="ui-bento-grid observatory-settings-bento">

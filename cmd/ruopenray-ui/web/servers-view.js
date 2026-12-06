@@ -305,7 +305,7 @@ function subscriptionSchedulePanel() {
         <input id="subscriptionScheduleTime" type="time" value="${escapeHtml(time)}" />
       </div>
       <button class="btn warning" data-action="saveSubscriptionSchedule">Сохранить расписание</button>
-      <button class="btn secondary" data-action="refreshAllSubscriptions">Обновить все сейчас</button>
+      <button class="btn secondary" data-action="refreshAllSubscriptions" ${state.subscriptionPools.length ? '' : 'disabled'}>Обновить все сейчас</button>
     </div>
     <small>${escapeHtml(lastText)}</small>
   </div>`;
@@ -562,7 +562,7 @@ function serversPanel() {
       </div>
       ${subscriptionSchedulePanel()}
       <div class="server-list">
-        ${state.subscriptionPools.length ? state.subscriptionPools.map(subscriptionPoolCard).join('') : '<p class="muted">Подписок пока нет. Добавьте subscription URL через кнопку добавления сервера.</p>'}
+        ${state.subscriptionPools.length ? state.subscriptionPools.map(subscriptionPoolCard).join('') : `<div class="empty-state compact subscription-empty-state"><div><strong>Подписок пока нет</strong><span>Добавьте ссылку на подписку — RuOpenRay сохранит стабильный тег для правил и сможет автоматически переключать резервные серверы.</span></div><button class="btn primary compact" type="button" data-import-dialog="subscription">Добавить подписку</button></div>`}
       </div>
     </section>` : ''}
 

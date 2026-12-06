@@ -54,16 +54,33 @@ export function createDiagnosticsView(deps) {
         </div>
       </section>
 
-      <div class="diagnostics-tabs" role="tablist" aria-label="Режим диагностики">
+      <div class="settings-subnav-groups diagnostics-nav-groups" role="tablist" aria-label="Режим диагностики">
         ${[
-          ['chain', 'Проверка'],
-          ['dpi', 'DPI'],
-          ['tls', 'TLS'],
-          ['traffic', 'Трафик'],
-          ['domains', 'Домены'],
-          ['sni', 'SNI'],
-          ['live', 'Журнал Xray']
-        ].map(([value, label]) => `<button type="button" role="tab" aria-selected="${activeView === value ? 'true' : 'false'}" class="${activeView === value ? 'active' : ''}" data-diagnostics-view="${value}">${label}</button>`).join('')}
+          {
+            label: 'Проверки',
+            tabs: [
+              ['chain', 'Проверка'],
+              ['dpi', 'DPI'],
+              ['tls', 'TLS'],
+              ['sni', 'SNI']
+            ]
+          },
+          {
+            label: 'Мониторинг',
+            tabs: [
+              ['traffic', 'Трафик'],
+              ['domains', 'Домены'],
+              ['live', 'Журнал Xray']
+            ]
+          }
+        ].map((group) => `
+          <div class="settings-subnav-group" role="presentation">
+            <span>${escapeHtml(group.label)}</span>
+            <div class="settings-subnav" role="presentation">
+              ${group.tabs.map(([value, label]) => `<button type="button" role="tab" aria-selected="${activeView === value ? 'true' : 'false'}" class="${activeView === value ? 'active' : ''}" data-diagnostics-view="${value}">${label}</button>`).join('')}
+            </div>
+          </div>
+        `).join('')}
       </div>
 
       ${views[activeView]()}

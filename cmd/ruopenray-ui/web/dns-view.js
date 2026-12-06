@@ -416,7 +416,7 @@ function dnsServersSection(dns) {
               <button class="icon-btn route-action-btn danger" type="button" data-dns-delete="${index}" title="Удалить" aria-label="Удалить DNS">×</button>
             </article>`;
           })
-          .join('') || '<p class="muted">DNS-серверы пока не заданы.</p>'}
+          .join('') || `<div class="empty-state compact dns-empty-state"><strong>DNS-серверы пока не заданы.</strong><span>${state.lanDnsStatus?.adguardLanActive ? 'Сейчас устройства используют AdGuard Home. Серверы Xray нужны только если вы направляете DNS через Xray или FakeDNS.' : 'Выберите готовый DoH-провайдер справа или добавьте свой DNS-сервер.'}</span></div>`}
       </div>
     </section>
     </div>
