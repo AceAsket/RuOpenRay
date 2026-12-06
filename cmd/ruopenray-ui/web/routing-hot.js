@@ -16,22 +16,12 @@ export function routingRulesOnly(before, after) {
 export function routingAPIEnabled(config) {
   return config?.api?.services?.includes('RoutingService') === true;
 }
-let cachedHotLabelBefore = null;
-let cachedHotLabelAfter = null;
-let cachedHotLabelValue = '';
-
 export function hotRoutingChangeLabel(before, after) {
-  if (before && after && before === cachedHotLabelBefore && after === cachedHotLabelAfter) {
-    return cachedHotLabelValue;
-  }
   const routing = before?.routing || {};
-  const label = (routingRulesOnly(before, after) && routingAPIEnabled(before) && !routing.balancers?.length && !routing.script)
-    ? 'Xray: проверка и горячая замена правил; если локальный API недоступен — обычный перезапуск'
-    : 'Xray: будет проверена конфигурация и выполнен перезапуск сервиса';
-  cachedHotLabelBefore = before;
-  cachedHotLabelAfter = after;
-  cachedHotLabelValue = label;
-  return label;
+  if (routingRulesOnly(before, after) && routingAPIEnabled(before) && !routing.balancers?.length && !routing.script) {
+    return 'Xray: проверка и горячая замена правил; если локальный API недоступен — обычный перезапуск';
+  }
+  return 'Xray: будет проверена конфигурация и выполнен перезапуск сервиса';
 }
 export function hotRoutingPanel(state, escapeHtml) {
   let active, draft;
