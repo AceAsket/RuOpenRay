@@ -17,7 +17,11 @@ export function bindConfigControls({ state, scheduleServerDraftSave }) {
     state.jsonDraft = raw;
     state.configScrollTop = event.target.scrollTop;
     clearTimeout(parseTimer);
-    parseTimer = setTimeout(() => syncParsedDraft(raw), 250);
+    if (raw.length > 32768) {
+      parseTimer = setTimeout(() => syncParsedDraft(raw), 250);
+    } else {
+      syncParsedDraft(raw);
+    }
   });
   jsonDraftNode?.addEventListener('change', (event) => {
     clearTimeout(parseTimer);

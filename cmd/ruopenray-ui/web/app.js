@@ -2142,11 +2142,10 @@ function pendingChangesBanner() {
     ? firewallPendingReasons(state.firewallStatus || {})
     : [];
   const visibleFirewallReasons = firewallReasons.slice(0, 4);
-  const pendingDiff = configDirty ? computePendingXrayDiff() : { items: [], hotLabel: '' };
-  const xrayReasons = pendingDiff.items;
+  const xrayReasons = pendingXrayChangeItems();
   const visibleXrayReasons = xrayReasons.slice(0, 5);
   const changeItems = [
-    configDirty ? pendingDiff.hotLabel : '',
+    configDirty ? hotRoutingChangeLabel(parseConfigText(state.appliedConfigText), parseConfigText(state.jsonDraft)) : '',
     firewallDirty ? 'Firewall: nftables и policy routing применятся без перезапуска Xray' : '',
     ...visibleXrayReasons,
     firewallDirty ? `Firewall: ${visibleFirewallReasons.join(' · ') || 'выбранные настройки перехвата будут применены в nftables'}` : '',
