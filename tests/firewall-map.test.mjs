@@ -106,7 +106,7 @@ test('unavailable snapshot shows its error without an invented diagram', () => {
   assert.match(html,/nft unavailable/);assert.doesNotMatch(html,/<svg/);
 });
 
-test('selected mode with empty device list and foreign TPROXY never report active Xray interception', () => {
+test('selected mode with empty device list, Kill Switch, and foreign TPROXY report accurate routes', () => {
   const foreignTproxy = fixture();
   foreignTproxy.firewallMap.chains.push(
     chain('foreign-tp', 'inet', 'singbox', 'prerouting', 'prerouting', -160, [
@@ -126,6 +126,8 @@ test('selected mode with empty device list and foreign TPROXY never report activ
   };
   const htmlForeign = firewallMapPanel(foreignTproxy, escapeHtml);
   assert.match(htmlForeign, /Перехват LAN выключен/);
+  assert.match(htmlForeign, /Внешний перехват \(singbox\)/);
+  assert.doesNotMatch(htmlForeign, /сейчас пойдёт напрямую через провайдера/);
   assert.match(htmlForeign, /1 правило в конфиге Xray/);
   assert.doesNotMatch(htmlForeign, /3 правила в конфиге Xray/);
 
@@ -138,4 +140,33 @@ test('selected mode with empty device list and foreign TPROXY never report activ
   const htmlEmpty = firewallMapPanel(emptySelected, escapeHtml);
   assert.match(htmlEmpty, /Список выбранных устройств пуст/);
   assert.match(htmlEmpty, /Мимо Xray/);
+
+  const emptyWithKillSwitchIp = fixture();
+  emptyWithKillSwitchIp.firewallStatus = {
+    active: true,
+    routerMode: 'tproxy',
+    deviceMode: 'selected',
+    devices: [],
+    killSwitch: true,
+    killSwitchDeviceMode: 'all',
+    killSwitchDevices: [],
+    killSwitchIps: ['162.159.140.0/24']
+  };
+  emptyWithKillSwitchIp.firewallMapSimTarget = '162.159.140.10';
+  emptyWithKillSwitchIp.firewallMapSimSource = '192.168.50.10';
+  emptyWithKillSwitchIp.firewallMapSimResult = { ok: true, target: '162.159.140.10', ip: '162.159.140.10', matched: { outboundTag: 'proxy-de', ruleNumber: 1 } };
+  emptyWithKillSwitchIp.appliedConfigText = foreignTproxy.appliedConfigText;
+  const htmlKsMatch = firewallMapPanel(emptyWithKillSwitchIp, escapeHtml);
+  assert.match(htmlKsMatch, /Перехват Kill Switch \(TPROXY\)/);
+  assert.doesNotMatch(htmlKsMatch, /пойдёт мимо Xray/);
+
+  const emptyWithKillSwitchDomain = fixture();
+  emptyWithKillSwitchDomain.firewallStatus = emptyWithKillSwitchIp.firewallStatus;
+  emptyWithKillSwitchDomain.firewallMapSimTarget = 'youtube.com';
+  emptyWithKillSwitchDomain.firewallMapSimSource = '192.168.50.10';
+  emptyWithKillSwitchDomain.firewallMapSimResult = { ok: true, target: 'youtube.com', domain: 'youtube.com', matched: { outboundTag: 'proxy-de', ruleNumber: 1 } };
+  emptyWithKillSwitchDomain.appliedConfigText = foreignTproxy.appliedConfigText;
+  const htmlKsUncertain = firewallMapPanel(emptyWithKillSwitchDomain, escapeHtml);
+  assert.match(htmlKsUncertain, /Зависит от Kill Switch \(@killswitch4\)/);
+  assert.doesNotMatch(htmlKsUncertain, /пойдёт напрямую через провайдера/);
 });
