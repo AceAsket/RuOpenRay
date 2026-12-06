@@ -168,5 +168,63 @@ test('selected mode with empty device list, Kill Switch, and foreign TPROXY repo
   emptyWithKillSwitchDomain.appliedConfigText = foreignTproxy.appliedConfigText;
   const htmlKsUncertain = firewallMapPanel(emptyWithKillSwitchDomain, escapeHtml);
   assert.match(htmlKsUncertain, /Зависит от Kill Switch \(@killswitch4\)/);
+  assert.match(htmlKsUncertain, /4\. Правило Xray · условно/);
+  assert.doesNotMatch(htmlKsUncertain, /Перехват выключен · при включении/);
   assert.doesNotMatch(htmlKsUncertain, /пойдёт напрямую через провайдера/);
+
+  // P1: REDIRECT mode Kill Switch must call out UDP drop rather than promising VPN for UDP too
+  const ksRedirect = fixture();
+  ksRedirect.firewallStatus = {
+    ...emptyWithKillSwitchIp.firewallStatus,
+    routerMode: 'redirect'
+  };
+  ksRedirect.firewallMapSimTarget = '162.159.140.10';
+  ksRedirect.firewallMapSimSource = '192.168.50.10';
+  ksRedirect.firewallMapSimResult = { ok: true, target: '162.159.140.10', ip: '162.159.140.10', matched: { outboundTag: 'proxy-de', ruleNumber: 1 } };
+  ksRedirect.appliedConfigText = foreignTproxy.appliedConfigText;
+  const htmlKsRedirect = firewallMapPanel(ksRedirect, escapeHtml);
+  assert.match(htmlKsRedirect, /UDP блокируется \(Kill Switch REDIRECT\)/);
+  assert.match(htmlKsRedirect, /UDP: блок/);
+
+  // P1: Domain match in Kill Switch nftset mode is conditional on @killswitch4, never confirmed interception
+  const ksNftsetDomain = fixture();
+  ksNftsetDomain.firewallStatus = {
+    active: true,
+    routerMode: 'tproxy',
+    deviceMode: 'selected',
+    devices: [],
+    killSwitch: true,
+    killSwitchDeviceMode: 'all',
+    killSwitchDevices: [],
+    killSwitchIps: [],
+    killSwitchDomains: ['telegram.org'],
+    killSwitchDomainMode: 'nftset'
+  };
+  ksNftsetDomain.firewallMapSimTarget = 'web.telegram.org';
+  ksNftsetDomain.firewallMapSimSource = '192.168.50.10';
+  ksNftsetDomain.firewallMapSimResult = { ok: true, target: 'web.telegram.org', domain: 'web.telegram.org', matched: { outboundTag: 'proxy-de', ruleNumber: 1 } };
+  ksNftsetDomain.appliedConfigText = foreignTproxy.appliedConfigText;
+  const htmlKsNftset = firewallMapPanel(ksNftsetDomain, escapeHtml);
+  assert.match(htmlKsNftset, /зависит от @killswitch4/);
+  assert.match(htmlKsNftset, /4\. Правило Xray · условно/);
+  assert.doesNotMatch(htmlKsNftset, /Перехват Kill Switch \(TPROXY\)/);
+
+  // P2: When both RuOpenRay and an earlier foreign TPROXY are active, foreign rule is surfaced as a conflict
+  const bothActive = fixture();
+  bothActive.firewallMap.chains.push(
+    chain('foreign-tp', 'inet', 'singbox', 'prerouting', 'prerouting', -160, [
+      { handle: '99', expr: [{ tproxy: { port: 7893 } }], targets: [] }
+    ])
+  );
+  bothActive.firewallMap.chains[2].rules = [
+    { handle: '50', expr: [{ tproxy: { port: 52345 } }], targets: [] }
+  ];
+  bothActive.firewallStatus = { active: true, routerMode: 'tproxy', deviceMode: 'all', devices: [] };
+  bothActive.firewallMapSimTarget = 'youtube.com';
+  bothActive.firewallMapSimResult = { ok: true, target: 'youtube.com', domain: 'youtube.com', matched: { outboundTag: 'proxy-de', ruleNumber: 1 } };
+  bothActive.appliedConfigText = foreignTproxy.appliedConfigText;
+  const htmlBoth = firewallMapPanel(bothActive, escapeHtml);
+  assert.match(htmlBoth, /Конфликт перехвата \(singbox\)/);
+  assert.match(htmlBoth, /4\. Правило Xray · под вопросом/);
+  assert.doesNotMatch(htmlBoth, /Перехват выключен · при включении/);
 });

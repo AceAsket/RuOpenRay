@@ -98,32 +98,54 @@ function firewallMapHookEngines(allChains, hook) {
 function firewallMapForeignInterceptors(allChains) {
   const byId = new Map(allChains.map((c) => [c.id, c]));
   const bases = firewallMapBases(allChains, 'prerouting');
-  const visited = new Set();
-  const stack = [...bases];
-  const tables = new Set();
-  while (stack.length) {
-    const chain = stack.pop();
-    if (!chain || visited.has(chain.id)) continue;
-    visited.add(chain.id);
-    const tbl = String(chain.table || '');
-    for (const rule of Array.isArray(chain.rules) ? chain.rules : []) {
-      const exprs = Array.isArray(rule.expr) ? rule.expr : [];
-      if (tbl && tbl !== 'ruopenray') {
-        for (const expr of exprs) {
-          if (!expr || typeof expr !== 'object') continue;
-          if ('tproxy' in expr) tables.add(tbl);
-          if ('redirect' in expr) {
-            const port = Number(expr.redirect?.port);
-            if (port !== 53 && port !== 10536) tables.add(tbl);
+  let ruopenrayPriority = null;
+  for (const base of bases) {
+    if (String(base?.table || '') === 'ruopenray') {
+      const p = typeof base.priority === 'number' ? base.priority : null;
+      if (p !== null && (ruopenrayPriority === null || p < ruopenrayPriority)) ruopenrayPriority = p;
+    }
+  }
+  const tables = new Map();
+  for (const base of bases) {
+    const basePriority = typeof base?.priority === 'number' ? base.priority : null;
+    const visited = new Set();
+    const stack = [base];
+    while (stack.length) {
+      const chain = stack.pop();
+      if (!chain || visited.has(chain.id)) continue;
+      visited.add(chain.id);
+      const tbl = String(chain.table || '');
+      for (const rule of Array.isArray(chain.rules) ? chain.rules : []) {
+        const exprs = Array.isArray(rule.expr) ? rule.expr : [];
+        if (tbl && tbl !== 'ruopenray') {
+          let intercepts = false;
+          for (const expr of exprs) {
+            if (!expr || typeof expr !== 'object') continue;
+            if ('tproxy' in expr) intercepts = true;
+            if ('redirect' in expr) {
+              const port = Number(expr.redirect?.port);
+              if (port !== 53 && port !== 10536) intercepts = true;
+            }
+          }
+          if (intercepts) {
+            const prev = tables.has(tbl) ? tables.get(tbl) : undefined;
+            if (prev === undefined || prev === null || (basePriority !== null && basePriority < prev)) {
+              tables.set(tbl, basePriority);
+            }
           }
         }
-      }
-      for (const target of Array.isArray(rule.targets) ? rule.targets : []) {
-        if (target?.id && byId.has(target.id) && !visited.has(target.id)) stack.push(byId.get(target.id));
+        for (const target of Array.isArray(rule.targets) ? rule.targets : []) {
+          if (target?.id && byId.has(target.id) && !visited.has(target.id)) stack.push(byId.get(target.id));
+        }
       }
     }
   }
-  return [...tables];
+  const all = [...tables.keys()];
+  const earlierOrEqual = all.filter((tbl) => {
+    const p = tables.get(tbl);
+    return p === null || ruopenrayPriority === null || p <= ruopenrayPriority;
+  });
+  return { all, earlierOrEqual };
 }
 
 function firewallMapHasRuOpenRayKillSwitch(allChains) {
@@ -338,15 +360,22 @@ function computeFirewallMapSim(state, chains) {
   const fwStatus = state?.firewallStatus || {};
   const xrayInterceptActive = xrayNftLive || Boolean(fwStatus.active);
   const fwMode = String(fwStatus.routerMode || 'tproxy').toUpperCase();
+  const isRedirectMode = fwMode === 'REDIRECT';
   const deviceMode = String(fwStatus.deviceMode || 'all');
   const deviceList = Array.isArray(fwStatus.devices) ? fwStatus.devices : [];
   const selectedModeEmpty = deviceMode === 'selected' && deviceList.length === 0;
   const sourceNotSelected = Boolean(selectedSource && deviceMode === 'selected' && deviceList.length > 0 && !deviceList.includes(selectedSource));
   const sourceInExclude = Boolean(selectedSource && deviceMode === 'exclude' && deviceList.includes(selectedSource));
-  const foreignInterceptors = firewallMapForeignInterceptors(chains);
+  const foreignInfo = firewallMapForeignInterceptors(chains);
+  const foreignInterceptors = foreignInfo.all;
+  const foreignEarlier = foreignInfo.earlierOrEqual;
+  const foreignLabel = foreignInterceptors.join(', ');
+  const foreignEarlierLabel = foreignEarlier.join(', ');
 
   // Kill Switch runs BEFORE `selectedModeEmpty` and BEFORE regular `deviceMode === 'selected'`
   // (but AFTER `deviceMode === 'exclude'` return in internal/firewall/firewall.go).
+  // Only static CIDR/IP entries in `killSwitchIps` are statically populated in `@killswitch4`;
+  // domain entries (`nftset`) depend on dnsmasq having resolved and populated `@killswitch4`.
   const ksNftPresent = firewallMapHasRuOpenRayKillSwitch(chains);
   const ksDeviceMode = String(fwStatus.killSwitchDeviceMode || 'all');
   const ksDevices = Array.isArray(fwStatus.killSwitchDevices) ? fwStatus.killSwitchDevices : [];
@@ -361,20 +390,23 @@ function computeFirewallMapSim(state, chains) {
   const targetIp = String(res.ip || (parseIPv4Int(res.target) !== null ? res.target : ''));
   const ksMatchesIp = Boolean(targetIp && ksIps.some((entry) => ipv4MatchesCidr(targetIp, entry)));
   const ksMatchesDomain = Boolean(res.domain && ksDomainMode === 'nftset' && ksDomains.some((entry) => domainMatchesEntry(res.domain, entry)));
-  const interceptByKillSwitch = Boolean(ksCanIntercept && (selectedModeEmpty || sourceNotSelected) && (ksMatchesIp || ksMatchesDomain));
+  const interceptByKillSwitch = Boolean(ksCanIntercept && (selectedModeEmpty || sourceNotSelected) && ksMatchesIp);
   const killSwitchMayIntercept = Boolean(
     ksCanIntercept
     && (selectedModeEmpty || sourceNotSelected)
     && !interceptByKillSwitch
     && (
-      (ksNftPresent && ksIps.length === 0 && ksDomains.length === 0)
+      ksMatchesDomain
+      || (ksNftPresent && ksIps.length === 0 && ksDomains.length === 0)
       || (res.domain && !targetIp && ksIps.length > 0)
       || (targetIp && !res.domain && ksDomainMode === 'nftset' && ksDomains.length > 0)
     )
   );
   const sourceExcluded = (selectedModeEmpty || sourceNotSelected || sourceInExclude) && !interceptByKillSwitch;
-  const hasForeignTproxy = !interceptByKillSwitch && (!xrayInterceptActive || sourceExcluded) && !killSwitchMayIntercept && foreignInterceptors.length > 0;
-  const foreignLabel = foreignInterceptors.join(', ');
+  const ruOpenRayWouldIntercept = (xrayInterceptActive && !sourceExcluded) || interceptByKillSwitch;
+  const foreignShadowsRuOpenRay = ruOpenRayWouldIntercept && foreignEarlier.length > 0;
+  const hasLaterForeignTproxy = ruOpenRayWouldIntercept && !foreignShadowsRuOpenRay && foreignInterceptors.length > 0;
+  const hasForeignTproxy = !ruOpenRayWouldIntercept && !killSwitchMayIntercept && foreignInterceptors.length > 0;
   const sourceLease = leases.find((item) => item.ip === selectedSource);
   const sourceLabel = selectedSource
     ? (state?.privacyMode
@@ -396,27 +428,41 @@ function computeFirewallMapSim(state, chains) {
       ? 'Фильтрация AdGuard, DoH напрямую'
       : (lanDns.active || adguardRunning ? 'Домен виден маршрутизации' : 'Стандартное разрешение DNS'));
 
-  const interceptOk = (xrayInterceptActive && !sourceExcluded) || interceptByKillSwitch;
-  const interceptTitle = interceptByKillSwitch
-    ? `Перехват Kill Switch (${fwMode})`
-    : killSwitchMayIntercept
-      ? (selectedModeEmpty ? 'Список устройств пуст · есть Kill Switch' : 'Вне списка · есть Kill Switch')
-      : !xrayInterceptActive
-        ? 'Перехват LAN выключен'
-        : (selectedModeEmpty
-          ? 'Список выбранных устройств пуст'
-          : sourceInExclude ? 'Устройство в исключениях' : sourceNotSelected ? 'Устройство не в списке перехвата' : `Перехват активен (${fwMode})`);
-  const interceptSub = interceptByKillSwitch
-    ? 'Kill Switch срабатывает раньше списка устройств и передаёт трафик в Xray'
-    : killSwitchMayIntercept
-      ? 'Цель может попасть в @killswitch4 и уйти в Xray — прямой выход не гарантирован'
-      : hasForeignTproxy
-        ? `В PREROUTING найден сторонний перехват (${foreignLabel}) — прямой WAN не гарантирован`
+  const interceptOk = ruOpenRayWouldIntercept && !foreignShadowsRuOpenRay;
+  const interceptTitle = foreignShadowsRuOpenRay
+    ? `Конфликт перехвата (${foreignEarlierLabel})`
+    : interceptByKillSwitch
+      ? (isRedirectMode ? 'Перехват Kill Switch (REDIRECT: TCP · UDP drop)' : `Перехват Kill Switch (${fwMode})`)
+      : killSwitchMayIntercept
+        ? (ksMatchesDomain
+          ? 'Домен в Kill Switch (nftset · @killswitch4)'
+          : (selectedModeEmpty ? 'Список устройств пуст · есть Kill Switch' : 'Вне списка · есть Kill Switch'))
         : !xrayInterceptActive
-          ? 'Пакет идёт напрямую в WAN мимо Xray'
+          ? 'Перехват LAN выключен'
           : (selectedModeEmpty
-            ? 'Ни одно устройство не выбрано — пакет пойдёт в WAN мимо Xray'
-            : sourceExcluded ? 'Пакет пойдёт в WAN мимо Xray' : 'PREROUTING передаёт трафик в Xray');
+            ? 'Список выбранных устройств пуст'
+            : sourceInExclude ? 'Устройство в исключениях' : sourceNotSelected ? 'Устройство не в списке перехвата' : (isRedirectMode ? 'Перехват активен (REDIRECT · только TCP)' : `Перехват активен (${fwMode})`));
+  const interceptSub = foreignShadowsRuOpenRay
+    ? `В PREROUTING есть сторонний перехват (${foreignEarlierLabel}) раньше/наравне с RuOpenRay`
+    : interceptByKillSwitch
+      ? (isRedirectMode
+        ? 'Kill Switch в REDIRECT отправляет TCP в Xray, а UDP отбрасывает (UDP guard)'
+        : `Kill Switch срабатывает раньше списка устройств и передаёт трафик в Xray${hasLaterForeignTproxy ? ` · ниже есть таблица ${foreignLabel}` : ''}`)
+      : killSwitchMayIntercept
+        ? (ksMatchesDomain
+          ? `Перехват сработает, если dnsmasq добавил IP домена в @killswitch4${isRedirectMode ? ' (в REDIRECT: TCP → Xray, UDP → drop)' : ''}${foreignInterceptors.length ? ` · сторонний перехват: ${foreignLabel}` : ''}`
+          : `Цель может попасть в @killswitch4 и уйти в Xray${isRedirectMode ? ' (UDP → drop)' : ''} — прямой выход не гарантирован${foreignInterceptors.length ? ` · сторонний перехват: ${foreignLabel}` : ''}`)
+        : hasForeignTproxy
+          ? `В PREROUTING найден сторонний перехват (${foreignLabel}) — прямой WAN не гарантирован`
+          : !xrayInterceptActive
+            ? 'Пакет идёт напрямую в WAN мимо Xray'
+            : (selectedModeEmpty
+              ? 'Ни одно устройство не выбрано — пакет пойдёт в WAN мимо Xray'
+              : sourceExcluded
+                ? 'Пакет пойдёт в WAN мимо Xray'
+                : isRedirectMode
+                  ? `В режиме REDIRECT в Xray идёт только TCP (UDP не перехватывается)${hasLaterForeignTproxy ? ` · ниже есть таблица ${foreignLabel}` : ''}`
+                  : `PREROUTING передаёт трафик в Xray${hasLaterForeignTproxy ? ` · ниже в PREROUTING есть ${foreignLabel}` : ''}`);
 
   const matched = res.matched;
   const rawMatchedBy = Array.isArray(matched?.matchedBy) ? matched.matchedBy : [];
@@ -470,11 +516,18 @@ function computeFirewallMapSim(state, chains) {
   let exitTone = 'is-vpn';
   let exitSub = proto ? `Туннель ${proto.toUpperCase()} через Xray` : 'Через туннель Xray';
   if (!interceptOk) {
-    if (killSwitchMayIntercept) {
+    if (foreignShadowsRuOpenRay) {
+      exitKind = 'external';
+      exitTitle = `Конфликт с ${foreignEarlierLabel}`;
+      exitTone = 'is-warn';
+      exitSub = `Сторонняя таблица (${foreignEarlierLabel}) может перехватить пакет до RuOpenRay; иначе — ${plannedDestLabel}`;
+    } else if (killSwitchMayIntercept) {
       exitKind = 'uncertain';
       exitTitle = 'Зависит от Kill Switch (@killswitch4)';
       exitTone = 'is-warn';
-      exitSub = `Если IP совпадёт с @killswitch4, трафик уйдёт в Xray (${plannedDestLabel}); иначе — мимо Xray`;
+      exitSub = ksMatchesDomain
+        ? `Если IP домена есть в @killswitch4: ${isRedirectMode ? `TCP → ${plannedDestLabel}, UDP → блокировка` : `уйдёт в Xray (${plannedDestLabel})`}; иначе — мимо Xray`
+        : `Если IP совпадёт с @killswitch4: ${isRedirectMode ? `TCP → ${plannedDestLabel}, UDP → блокировка` : `уйдёт в Xray (${plannedDestLabel})`}; иначе — мимо Xray`;
     } else if (hasForeignTproxy) {
       exitKind = 'external';
       exitTitle = `Внешний перехват (${foreignLabel})`;
@@ -508,36 +561,61 @@ function computeFirewallMapSim(state, chains) {
     exitTone = 'is-vpn';
     exitSub = 'Автовыбор рабочего сервера';
   }
+  if (interceptOk && isRedirectMode && exitKind !== 'block') {
+    if (interceptByKillSwitch) {
+      exitTitle = `TCP: ${exitTitle} · UDP: блок`;
+      exitSub = `${exitSub} · UDP отбрасывается (Kill Switch UDP guard)`;
+    } else {
+      exitTitle = `TCP: ${exitTitle}`;
+      exitSub = `${exitSub} · в режиме REDIRECT перехватывается только TCP (UDP идёт мимо Xray)`;
+    }
+  }
 
   const verdictTone = !interceptOk ? 'is-warn' : (exitTone === 'is-block' ? 'is-block' : 'is-ok');
-  const verdictHeadline = killSwitchMayIntercept
-    ? `${res.target}: обычный перехват не сработает, но активен Kill Switch (@killswitch4)`
-    : hasForeignTproxy
-      ? `${res.target} идёт мимо Xray, но в PREROUTING найден сторонний перехват (${foreignLabel})`
-      : !xrayInterceptActive
-        ? `${res.target} сейчас пойдёт напрямую через провайдера (мимо Xray)`
-        : sourceExcluded
-          ? `${res.target} с устройства ${sourceLabel} пойдёт мимо Xray`
-          : `${res.target} пойдёт через ${plannedDestLabel}`;
-  const verdictDetail = killSwitchMayIntercept
-    ? `Обычный перехват не сработает (${selectedModeEmpty ? 'список выбранных устройств пуст' : 'устройство не в списке'}), но правило Kill Switch стоит выше в PREROUTING. Если резолвнутый IP попадёт в @killswitch4, пакет уйдёт в Xray («${ruleName}» → ${plannedDestLabel}).`
-    : hasForeignTproxy
-      ? `Перехват RuOpenRay не применяется, однако сторонняя таблица nftables (${foreignLabel}) содержит TPROXY/REDIRECT в PREROUTING — пакет может быть перехвачен ею, а не пойти напрямую через провайдера. При включении перехвата RuOpenRay сработает «${ruleName}» → ${plannedDestLabel}.`
-      : interceptByKillSwitch
-        ? `Обычный список устройств не перехватывает этот клиент, но выше в PREROUTING срабатывает Kill Switch (${fwMode}) и передаёт соединение в Xray, где применяется «${ruleName}» (${ruleDetail}).`
-        : !xrayInterceptActive
-          ? `На роутере выключен перехват LAN-трафика, поэтому правила Xray к устройствам сети сейчас не применяются. Если включить перехват, сработает «${ruleName}» и трафик пойдёт в ${plannedDestLabel}.`
-          : selectedModeEmpty
-            ? `В разделе «Перехват» выбран режим «только выбранные», но список устройств пуст — поэтому трафик идёт напрямую в WAN мимо Xray.`
-            : sourceInExclude
-              ? `Это устройство добавлено в исключения в разделе «Перехват», поэтому его трафик идёт напрямую в WAN мимо Xray.`
-              : sourceNotSelected
-                ? `Это устройство не входит в список перехватываемых в разделе «Перехват», поэтому его трафик идёт напрямую в WAN.`
-                : `Перехват ${fwMode} передаёт соединение в Xray, где срабатывает «${ruleName}» (${ruleDetail}).`;
+  const verdictHeadline = foreignShadowsRuOpenRay
+    ? `${res.target}: в PREROUTING найден сторонний перехват (${foreignEarlierLabel}), который может сработать раньше Xray`
+    : killSwitchMayIntercept
+      ? (ksMatchesDomain
+        ? `${res.target}: домен указан в Kill Switch (nftset), перехват зависит от @killswitch4`
+        : `${res.target}: обычный перехват не сработает, но активен Kill Switch (@killswitch4)`)
+      : hasForeignTproxy
+        ? `${res.target} идёт мимо Xray, но в PREROUTING найден сторонний перехват (${foreignLabel})`
+        : interceptByKillSwitch && isRedirectMode
+          ? `${res.target}: TCP пойдёт через ${plannedDestLabel}, а UDP блокируется (Kill Switch REDIRECT)`
+          : !xrayInterceptActive
+            ? `${res.target} сейчас пойдёт напрямую через провайдера (мимо Xray)`
+            : sourceExcluded
+              ? `${res.target} с устройства ${sourceLabel} пойдёт мимо Xray`
+              : isRedirectMode
+                ? `${res.target} (TCP) пойдёт через ${plannedDestLabel}`
+                : `${res.target} пойдёт через ${plannedDestLabel}`;
+  const verdictDetail = foreignShadowsRuOpenRay
+    ? `В PREROUTING одновременно активны RuOpenRay (${fwMode}) и сторонняя таблица (${foreignEarlierLabel}) с более ранним или равным приоритетом — стороннее правило может перехватить пакет до Xray. Если пакет дойдёт до RuOpenRay, сработает «${ruleName}» → ${plannedDestLabel}.`
+    : killSwitchMayIntercept
+      ? (ksMatchesDomain
+        ? `Обычный перехват не сработает (${selectedModeEmpty ? 'список выбранных устройств пуст' : 'устройство не в списке'}). Домен есть в списке Kill Switch (nftset), но набор @killswitch4 наполняется динамически через dnsmasq и не читается в снимке — перехват в Xray («${ruleName}» → ${plannedDestLabel}${isRedirectMode ? ', а UDP → drop' : ''}) сработает только при наличии его IP в @killswitch4.${foreignInterceptors.length ? ` В PREROUTING также есть сторонний перехват (${foreignLabel}).` : ''}`
+        : `Обычный перехват не сработает (${selectedModeEmpty ? 'список выбранных устройств пуст' : 'устройство не в списке'}), но правило Kill Switch стоит выше в PREROUTING. Если резолвнутый IP попадёт в @killswitch4, пакет уйдёт в Xray («${ruleName}» → ${plannedDestLabel}${isRedirectMode ? ', а UDP → drop' : ''}).${foreignInterceptors.length ? ` В PREROUTING также есть сторонний перехват (${foreignLabel}).` : ''}`)
+      : hasForeignTproxy
+        ? `Перехват RuOpenRay не применяется, однако сторонняя таблица nftables (${foreignLabel}) содержит TPROXY/REDIRECT в PREROUTING — пакет может быть перехвачен ею, а не пойти напрямую через провайдера. При включении перехвата RuOpenRay сработает «${ruleName}» → ${plannedDestLabel}.`
+        : interceptByKillSwitch
+          ? (isRedirectMode
+            ? `В режиме REDIRECT Kill Switch перенаправляет в Xray только TCP («${ruleName}» — ${ruleDetail}), а весь UDP к целям Kill Switch отбрасывается правилом UDP guard.${hasLaterForeignTproxy ? ` Ниже в PREROUTING также обнаружена сторонняя таблица (${foreignLabel}).` : ''}`
+            : `Обычный список устройств не перехватывает этот клиент, но выше в PREROUTING срабатывает Kill Switch (${fwMode}) и передаёт соединение в Xray, где применяется «${ruleName}» (${ruleDetail}).${hasLaterForeignTproxy ? ` Ниже в PREROUTING также обнаружена сторонняя таблица (${foreignLabel}).` : ''}`)
+          : !xrayInterceptActive
+            ? `На роутере выключен перехват LAN-трафика, поэтому правила Xray к устройствам сети сейчас не применяются. Если включить перехват, сработает «${ruleName}» и трафик пойдёт в ${plannedDestLabel}.`
+            : selectedModeEmpty
+              ? `В разделе «Перехват» выбран режим «только выбранные», но список устройств пуст — поэтому трафик идёт напрямую в WAN мимо Xray.`
+              : sourceInExclude
+                ? `Это устройство добавлено в исключения в разделе «Перехват», поэтому его трафик идёт напрямую в WAN мимо Xray.`
+                : sourceNotSelected
+                  ? `Это устройство не входит в список перехватываемых в разделе «Перехват», поэтому его трафик идёт напрямую в WAN.`
+                  : isRedirectMode
+                    ? `Перехват REDIRECT передаёт в Xray только TCP-соединения («${ruleName}» — ${ruleDetail}); UDP в режиме REDIRECT не перехватывается.${hasLaterForeignTproxy ? ` Ниже в PREROUTING также обнаружена сторонняя таблица (${foreignLabel}).` : ''}`
+                    : `Перехват ${fwMode} передаёт соединение в Xray, где срабатывает «${ruleName}» (${ruleDetail}).${hasLaterForeignTproxy ? ` Ниже в PREROUTING также обнаружена сторонняя таблица (${foreignLabel}).` : ''}`;
 
   // Exact Netfilter SVG trace for this packet:
   const blockedInRouter = interceptOk && exitKind === 'block';
-  const stopsAtPrerouting = !interceptOk && (killSwitchMayIntercept || hasForeignTproxy);
+  const stopsAtPrerouting = !interceptOk && (killSwitchMayIntercept || hasForeignTproxy || foreignShadowsRuOpenRay);
   const mapTone = !interceptOk ? 'warn' : (exitKind === 'b4' ? 'b4' : exitKind === 'awg' ? 'awg' : exitKind === 'block' ? 'block' : 'xray');
   const mapRoutes = interceptOk
     ? {
@@ -589,8 +667,9 @@ function computeFirewallMapSim(state, chains) {
   );
 
   return {
-    res, sourceLabel, dnsTitle, dnsSub, interceptOk, interceptByKillSwitch, killSwitchMayIntercept, hasForeignTproxy,
-    xrayInterceptActive, sourceExcluded, fwMode,
+    res, sourceLabel, dnsTitle, dnsSub, interceptOk, interceptByKillSwitch, killSwitchMayIntercept, ksMatchesDomain,
+    hasForeignTproxy, foreignShadowsRuOpenRay, hasLaterForeignTproxy, foreignLabel, foreignEarlierLabel,
+    xrayInterceptActive, sourceExcluded, selectedModeEmpty, sourceInExclude, sourceNotSelected, fwMode, isRedirectMode,
     interceptTitle, interceptSub, ruleName, ruleDetail, tag, plannedDestLabel,
     exitKind, exitTitle, exitTone, exitSub,
     verdictTone, verdictHeadline, verdictDetail,
@@ -695,7 +774,7 @@ function firewallMapDiagram(state, chains, hook, scenario, e) {
   const r = sim?.mapRoutes;
   const simBanner = sim
     ? `<div class="fm-diagram-sim-strip is-${simTone}">
-        <span><strong>На карте подсвечен реальный путь ${e(sim.res.target)}</strong> · ${e(sim.interceptOk ? (sim.blockedInRouter ? 'Перехват Xray → блокировка внутри роутера' : `Перехват ${sim.interceptByKillSwitch ? 'Kill Switch' : sim.fwMode} → Xray (${sim.ruleName}) → ${sim.exitTitle}`) : (sim.killSwitchMayIntercept || sim.hasForeignTproxy) ? `Зависит от PREROUTING → ${sim.exitTitle}` : `Мимо Xray → ${sim.exitTitle}`)}</span>
+        <span><strong>На карте подсвечен реальный путь ${e(sim.res.target)}</strong> · ${e(sim.interceptOk ? (sim.blockedInRouter ? 'Перехват Xray → блокировка внутри роутера' : `Перехват ${sim.interceptByKillSwitch ? 'Kill Switch' : sim.fwMode} → Xray (${sim.ruleName}) → ${sim.exitTitle}`) : (sim.killSwitchMayIntercept || sim.hasForeignTproxy || sim.foreignShadowsRuOpenRay) ? `Зависит от PREROUTING → ${sim.exitTitle}` : `Мимо Xray → ${sim.exitTitle}`)}</span>
         <button type="button" class="btn secondary compact" data-firewall-map-sim-clear>Сбросить трассу</button>
       </div>`
     : '';
@@ -1066,15 +1145,35 @@ function firewallMapSimulator(state, chains, e) {
       : '';
     const fixAction = !sim.xrayInterceptActive
       ? `<button type="button" class="btn warning compact" data-routing-view="intercept">Настроить перехват LAN</button>`
-      : sim.sourceExcluded
+      : (sim.sourceExcluded || sim.killSwitchMayIntercept)
         ? `<button type="button" class="btn secondary compact" data-routing-view="intercept">Изменить список устройств</button>`
         : '';
 
-    const xrayStepHeader = sim.interceptOk ? '4. Правило Xray' : '4. Xray · пропущено';
-    const xrayStepTitle = sim.interceptOk ? sim.ruleName : 'Не применяется';
+    const xrayConditional = sim.killSwitchMayIntercept || sim.foreignShadowsRuOpenRay;
+    const xrayStepHeader = sim.interceptOk
+      ? '4. Правило Xray'
+      : sim.killSwitchMayIntercept
+        ? '4. Правило Xray · условно'
+        : sim.foreignShadowsRuOpenRay
+          ? '4. Правило Xray · под вопросом'
+          : '4. Xray · пропущено';
+    const xrayStepTitle = (sim.interceptOk || xrayConditional) ? sim.ruleName : 'Не применяется';
     const xrayStepSub = sim.interceptOk
       ? sim.ruleDetail
-      : `Перехват выключен · при включении сработает «${sim.ruleName}»`;
+      : sim.killSwitchMayIntercept
+        ? `Сработает, если IP окажется в @killswitch4 (${sim.ruleDetail})`
+        : sim.foreignShadowsRuOpenRay
+          ? `Сработает, только если сторонний перехват (${sim.foreignEarlierLabel}) пропустит пакет`
+          : !sim.xrayInterceptActive
+            ? `Перехват выключен · при включении сработает «${sim.ruleName}»`
+            : sim.selectedModeEmpty
+              ? `Список выбранных устройств пуст · иначе сработает «${sim.ruleName}»`
+              : sim.sourceInExclude
+                ? `Устройство в исключениях · иначе сработает «${sim.ruleName}»`
+                : `Устройство не в списке перехвата · иначе сработает «${sim.ruleName}»`;
+    const xrayArrowSymbol = sim.interceptOk ? '→' : (xrayConditional ? '?' : '⊘');
+    const xrayArrowTitle = sim.interceptOk ? 'Передача в Xray' : (xrayConditional ? 'Зависит от PREROUTING' : 'Идёт мимо Xray');
+    const xrayStepClass = sim.interceptOk ? '' : (xrayConditional ? 'is-warn' : 'is-skipped');
 
     traceMarkup = `<div class="fm-sim-result">
       <div class="fm-sim-verdict ${sim.verdictTone}" role="status">
@@ -1093,8 +1192,8 @@ function firewallMapSimulator(state, chains, e) {
         <div class="fm-sim-node" role="listitem"><small>2. DNS</small><strong>${e(sim.dnsTitle)}</strong><span>${e(sim.dnsSub)}</span></div>
         <span class="fm-sim-arrow" aria-hidden="true">→</span>
         <div class="fm-sim-node ${sim.interceptOk ? 'is-ok' : 'is-warn'}" role="listitem"><small>3. Перехват LAN</small><strong>${e(sim.interceptTitle)}</strong><span>${e(sim.interceptSub)}</span></div>
-        <span class="fm-sim-arrow ${sim.interceptOk ? '' : 'is-skip'}" aria-hidden="true" title="${sim.interceptOk ? 'Передача в Xray' : 'Идёт мимо Xray'}">${sim.interceptOk ? '→' : '⊘'}</span>
-        <div class="fm-sim-node ${sim.interceptOk ? '' : 'is-skipped'}" role="listitem"><small>${e(xrayStepHeader)}</small><strong>${e(xrayStepTitle)}</strong><span>${e(xrayStepSub)}</span></div>
+        <span class="fm-sim-arrow ${sim.interceptOk ? '' : 'is-skip'}" aria-hidden="true" title="${xrayArrowTitle}">${xrayArrowSymbol}</span>
+        <div class="fm-sim-node ${xrayStepClass}" role="listitem"><small>${e(xrayStepHeader)}</small><strong>${e(xrayStepTitle)}</strong><span>${e(xrayStepSub)}</span></div>
         <span class="fm-sim-arrow" aria-hidden="true">→</span>
         <div class="fm-sim-node ${sim.exitTone}" role="listitem"><small>5. Реальный выход</small><strong>${e(sim.exitTitle)}</strong><span>${e(sim.exitSub)}</span></div>
       </div>
