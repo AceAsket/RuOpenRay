@@ -41,6 +41,16 @@ const fieldLabels = {
 const payloadLabels = { saddr: 'Адрес источника', daddr: 'Адрес назначения', sport: 'Порт источника', dport: 'Порт назначения' };
 const short = (text, max = 320) => text.length > max ? `${text.slice(0, max)}…` : text;
 
+const nfprotoLabels = { 2: 'IPv4', 10: 'IPv6', 7: 'Bridge', 3: 'ARP' };
+const l4protoLabels = { 1: 'ICMP', 6: 'TCP', 17: 'UDP', 58: 'ICMPv6' };
+
+function formatMaskOperand(val) {
+  if (typeof val === 'number' && Number.isInteger(val) && val >= 16) {
+    return `0x${val.toString(16)}`;
+  }
+  return firewallMapValue(val);
+}
+
 export function firewallMapValue(value, depth = 0) {
   if (depth > 8) return '…';
   if (value === null || value === undefined) return '—';
@@ -54,7 +64,23 @@ export function firewallMapValue(value, depth = 0) {
   if (Array.isArray(value.range)) return value.range.map(nested).join('–');
   if (value.set) return `{ ${nested(value.set)} }`;
   if (Array.isArray(value.concat)) return value.concat.map(nested).join(' · ');
+  for (const op of ['&', '|', '^', '<<', '>>']) {
+    if (Array.isArray(value[op]) && value[op].length === 2) {
+      return `${nested(value[op][0])} ${op} ${formatMaskOperand(value[op][1])}`;
+    }
+  }
   return short(JSON.stringify(value));
+}
+
+function formatMatchRight(left, right) {
+  const metaKey = left && typeof left === 'object' ? left.meta?.key : '';
+  if (metaKey === 'nfproto' && typeof right === 'number' && nfprotoLabels[right]) {
+    return nfprotoLabels[right];
+  }
+  if (metaKey === 'l4proto' && typeof right === 'number' && l4protoLabels[right]) {
+    return l4protoLabels[right];
+  }
+  return firewallMapValue(right);
 }
 
 export function firewallMapRuleText(rule) {
@@ -64,7 +90,7 @@ export function firewallMapRuleText(rule) {
     for (const [kind, value] of Object.entries(expression)) {
       if (kind === 'counter') continue;
       if (kind === 'match') {
-        conditions.push(`${firewallMapValue(value?.left)} ${value?.op || '='} ${firewallMapValue(value?.right)}`);
+        conditions.push(`${firewallMapValue(value?.left)} ${value?.op || '='} ${formatMatchRight(value?.left, value?.right)}`);
       } else if (kind === 'accept') actions.push('Разрешить');
       else if (kind === 'drop') actions.push('Отбросить');
       else if (kind === 'reject') actions.push('Отклонить');

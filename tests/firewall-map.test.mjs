@@ -228,3 +228,71 @@ test('selected mode with empty device list, Kill Switch, and foreign TPROXY repo
   assert.match(htmlBoth, /4\. Правило Xray · под вопросом/);
   assert.doesNotMatch(htmlBoth, /Перехват выключен · при включении/);
 });
+
+test('firewall map formats bitwise masks and nfproto cleanly and groups stage spotlight rules by owner', () => {
+  const bitRule = {
+    handle: '71',
+    packets: '1250',
+    expr: [
+      { match: { left: { payload: { protocol: 'udp', field: 'dport' } }, op: '==', right: { set: [53, 3053] } } },
+      { match: { left: { '&': [{ meta: { key: 'mark' } }, 81440] }, op: '==', right: 0 } },
+      { jump: { target: 'mark_meta_to_ct' } },
+    ],
+    targets: [{ id: 'child-mark', name: 'mark_meta_to_ct', kind: 'jump', exists: true }],
+  };
+  const v6Drop = {
+    handle: '72',
+    packets: '42',
+    expr: [
+      { match: { left: { meta: { key: 'nfproto' } }, op: '==', right: 10 } },
+      { drop: null },
+    ],
+    targets: [],
+  };
+  const parsedBit = firewallMapRuleText(bitRule);
+  assert.match(parsedBit.conditions.join(' · '), /Метка пакета & 0x13e20 == 0/);
+  assert.doesNotMatch(parsedBit.conditions.join(' · '), /\{"&":/);
+  const parsedV6 = firewallMapRuleText(v6Drop);
+  assert.match(parsedV6.conditions.join(' · '), /Семейство == IPv6/);
+
+  const state = fixture();
+  state.firewallMap.chains[1].rules = [
+    { handle: '10', comment: 'RuOpenRay DNAT reply bypass', expr: [{ return: null }], packets: '88', targets: [] },
+  ];
+  state.firewallMap.chains.push(
+    chain('vpn-pre', 'inet', 'vpn_table', 'PREROUTING', 'prerouting', -120, [v6Drop, bitRule]),
+    chain('child-mark', 'inet', 'vpn_table', 'mark_meta_to_ct', '', null, [])
+  );
+  const html = firewallMapPanel(state, escapeHtml);
+  assert.match(html, /fm-spot-groups/);
+  assert.match(html, /fm-spot-owner is-managed[^>]*>RuOpenRay/);
+  assert.match(html, /fm-spot-owner is-system[^>]*>OpenWrt fw4/);
+  assert.match(html, /fm-spot-owner is-foreign[^>]*>Сторонняя таблица/);
+  assert.match(html, /Отбрасывание IPv6-пакетов в этой цепочке/);
+  assert.match(html, /Пропуск ответных пакетов пробросов портов \(DNAT\)/);
+  assert.match(html, /data-firewall-map-chain="child-mark"/);
+  assert.doesNotMatch(html, /\{"&amp;":/);
+});
+
+test('firewall map simulator exposes searchable LAN client combobox for >60 devices and respects privacyMode', () => {
+  const leases = Array.from({ length: 70 }, (_, idx) => ({
+    ip: `192.168.50.${101 + idx}`,
+    name: idx === 65 ? 'HONOR-Magic8-Pro' : `Device-${idx + 1}`,
+    mac: `aa:bb:cc:dd:ee:${String(idx).padStart(2, '0')}`,
+    offline: false,
+  }));
+  const state = fixture();
+  state.leases = leases;
+  state.firewallMapSimSource = '192.168.50.166';
+  const html = firewallMapPanel(state, escapeHtml);
+  assert.match(html, /id="firewallMapSimSource"[^>]*role="combobox"/);
+  assert.match(html, /value="HONOR-Magic8-Pro \(192\.168\.50\.166\)"/);
+  assert.match(html, /data-firewall-map-source-pick="192\.168\.50\.170"/);
+  assert.match(html, /data-firewall-map-source-clear/);
+
+  // Privacy mode must not leak IPs or device names in combobox search tokens
+  state.privacyMode = true;
+  const htmlPrivate = firewallMapPanel(state, escapeHtml);
+  assert.doesNotMatch(htmlPrivate, /HONOR-Magic8-Pro/);
+  assert.doesNotMatch(htmlPrivate, /data-search="[^"]*192\.168\.50\.166/);
+});
