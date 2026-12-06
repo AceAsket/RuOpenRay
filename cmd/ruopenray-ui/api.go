@@ -877,7 +877,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			events, _ := payload["events"].([]domainmon.Event)
 			newest := ""
 			if len(events) > 0 {
-				newest = events[0].Timestamp + "|" + events[0].Domain + "|" + events[0].Client
+				newest = fmt.Sprintf("%d|%s|%s", events[0].Timestamp, events[0].Host, events[0].SourceIP)
 			}
 			digestSrc, _ := json.Marshal(map[string]any{
 				"running": payload["running"],
