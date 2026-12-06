@@ -30,6 +30,7 @@ export function firewallMapPanel(state, escapeHtml) {
     <p class="fm-explanation">Подсветка показывает схему выбранного сценария, а не трассу конкретного пакета. Условия правил, NAT, метки и policy routing могут изменить или завершить его путь.</p>
     ${snapshot.flowtables ? '<p class="fm-counter-note">В ruleset есть flowtable: ускоренный трафик может проходить мимо счётчиков показанных правил.</p>' : ''}
     ${all ? '' : `${firewallMapDiagram(chains, hook, scenario, e)}
+      ${firewallMapWalkthrough(state, chains, scenario, e)}
       <div class="fm-hook-buttons" role="group" aria-label="Этапы Netfilter">${firewallMapHooks.map(([key,label])=>`<button type="button" class="btn secondary compact ${key===hook?'fm-hook-selected':''}" data-firewall-map-hook="${key}" aria-pressed="${key===hook}">${label} <small>${firewallMapBases(chains,key).length}</small></button>`).join('')}</div>`}
     <div class="fm-inspector-grid">
       <section class="fm-chain-browser" aria-label="Цепочки nftables">
@@ -38,7 +39,8 @@ export function firewallMapPanel(state, escapeHtml) {
         <div class="fm-chain-list">${(all?chains:bases).map((chain)=>{
           const search = `${chain.family} ${chain.table} ${chain.name}`.toLowerCase();
           const hidden = all && state.firewallMapQuery && !search.includes(state.firewallMapQuery.trim().toLowerCase());
-          return `<button type="button" class="fm-chain-choice ${chain.id===selected?.id?'is-selected':''} ${chain.table==='ruopenray'?'is-managed':''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-search-text="${e(search)}" aria-pressed="${chain.id===selected?.id}" ${hidden?'hidden':''}>
+          const empty = !Array.isArray(chain.rules) || chain.rules.length === 0;
+          return `<button type="button" class="fm-chain-choice ${chain.id===selected?.id?'is-selected':''} ${chain.table==='ruopenray'?'is-managed':''} ${empty?'is-empty':''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-search-text="${e(search)}" aria-pressed="${chain.id===selected?.id}" ${hidden?'hidden':''}>
             <span class="fm-chain-title"><strong>${e(chain.name)}</strong>${chain.table==='ruopenray'?'<small class="fm-managed-badge">RuOpenRay</small>':''}</span>
             <span>${e(chain.family)} · ${e(chain.table)}${chain.hook?` · ${e(chain.hook)}`:''}</span>
             <small>${chain.priority===null||chain.priority===undefined?'':`Приоритет ${e(chain.priority)} · `}${ruleCount(chain.rules.length)}${chain.policy?` · policy ${e(chain.policy)}`:''}</small></button>`;
@@ -170,6 +172,76 @@ function firewallMapDiagram(chains, hook, scenario, e) {
     <span class="fm-legend-state"><i class="fm-pill-sample is-live"></i>активно в nftables</span>
     <span class="fm-legend-state"><i class="fm-pill-sample is-planned"></i>точка подключения</span>
   </div></div>`;
+}
+
+function firewallMapWalkthrough(state, chains, scenario, e) {
+  const xrayRuleCount = Array.isArray(state?.config?.routing?.rules)
+    ? state.config.routing.rules.length
+    : Number(state?.status?.config?.routingRules || 0);
+  const steps = scenario.hooks.map((hookKey, idx) => {
+    const label = firewallMapHooks.find(([name]) => name === hookKey)?.[1] || hookKey;
+    const bases = firewallMapBases(chains, hookKey);
+    const nonEmpty = bases.filter((c) => Array.isArray(c.rules) && c.rules.length > 0);
+    const engines = firewallMapHookEngines(chains, hookKey);
+    const engineNotes = engines.map((eng) => {
+      if (eng.key === 'xray') {
+        return `<div class="fm-step-engine is-xray ${eng.active ? 'is-live' : 'is-planned'}">
+          <strong>Xray</strong>
+          <span>${eng.active
+            ? `перехват активен — трафик уходит в маршрутизацию Xray (${ruleCount(xrayRuleCount)})`
+            : `перехват сейчас выключен в firewall — пакет идёт мимо Xray (${ruleCount(xrayRuleCount)} в конфиге Xray)`}</span>
+        </div>`;
+      }
+      if (eng.key === 'b4') {
+        return `<div class="fm-step-engine is-b4 ${eng.active ? 'is-live' : 'is-planned'}">
+          <strong>B4</strong>
+          <span>${eng.active ? 'очередь NFQUEUE активна — исходящие пакеты проходят DPI-обход' : 'NFQUEUE сейчас не активен в этом хуке'}</span>
+        </div>`;
+      }
+      return `<div class="fm-step-engine is-awg ${eng.active ? 'is-live' : 'is-planned'}">
+        <strong>AWG</strong>
+        <span>${eng.active ? 'правила AmneziaWG активны в этом хуке' : 'правила AmneziaWG сейчас не активны'}</span>
+      </div>`;
+    }).join('');
+    const ruleItems = nonEmpty.flatMap((chain) => chain.rules.slice(0, 4).map((rule) => {
+      const parsed = firewallMapRuleText(rule);
+      const cond = parsed.conditions.length ? parsed.conditions.join(' · ') : 'любой пакет';
+      const act = parsed.actions.length ? parsed.actions.join(', ') : 'продолжить';
+      return `<li class="fm-walk-rule">
+        <button type="button" class="fm-walk-chain-link" data-firewall-map-chain="${e(chain.id)}" title="Открыть цепочку ${e(chain.name)} ниже">${e(chain.table)}/${e(chain.name)}</button>
+        <span class="fm-walk-cond">${e(rule.comment || cond)}</span>
+        <strong class="fm-walk-act">→ ${e(act)}</strong>
+      </li>`;
+    }));
+    const hiddenTotal = nonEmpty.reduce((sum, c) => sum + Math.max(0, c.rules.length - 4), 0);
+    return `<article class="fm-walk-step">
+      <div class="fm-walk-step-head">
+        <span class="fm-walk-num">${idx + 1}</span>
+        <div>
+          <strong>${hookKey.toUpperCase()}</strong>
+          <span>${e(label)}</span>
+        </div>
+        <button type="button" class="btn secondary compact" data-firewall-map-hook="${hookKey}">${ruleCount(nonEmpty.reduce((s, c) => s + c.rules.length, 0))}</button>
+      </div>
+      ${engineNotes}
+      ${ruleItems.length
+        ? `<ul class="fm-walk-rules">${ruleItems.join('')}${hiddenTotal ? `<li class="fm-walk-more">+ ещё ${ruleCount(hiddenTotal)} в инспекторе ниже</li>` : ''}</ul>`
+        : '<p class="fm-walk-empty">Активных правил nftables на этом этапе нет (действует policy по умолчанию).</p>'}
+    </article>`;
+  }).join('');
+  return `<section class="fm-walkthrough" aria-label="Порядок срабатывания правил по сценарию">
+    <div class="fm-walkthrough-head">
+      <div>
+        <h3>Как сработает пакет: ${e(scenario.label)}</h3>
+        <span>Все непустые правила nftables по шагам сценария и точки перехвата Xray / B4 / AWG. Клик по цепочке откроет её правила ниже.</span>
+      </div>
+      <div class="split-actions">
+        <button type="button" class="btn secondary compact" data-routing-view="rules">Правила Xray (${xrayRuleCount})</button>
+        <button type="button" class="btn secondary compact" data-routing-view="firewall">Настроить перехват</button>
+      </div>
+    </div>
+    <div class="fm-walk-grid">${steps}</div>
+  </section>`;
 }
 
 function firewallMapChainDetail(state, chain, e) {
