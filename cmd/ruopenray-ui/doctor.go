@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -22,9 +23,9 @@ func (s *serverState) runDoctorChecks() map[string]any {
 	now := time.Now()
 
 	// 1. Xray core binary & running state
-	svc := s.serviceStatus()
-	core := s.coreStatus()
-	coreAvail := boolPayload(core, "available", false)
+	svc := s.cachedXrayServiceStatus()
+	coreVer := s.cachedXrayVersion()
+	coreAvail := boolPayload(coreVer, "ok", false)
 	svcRunning := boolPayload(svc, "running", false)
 	switch {
 	case !coreAvail:
@@ -48,16 +49,14 @@ func (s *serverState) runDoctorChecks() map[string]any {
 			FixAction: "fix:start-xray",
 		})
 	default:
-		ver := strings.TrimSpace(fmt.Sprint(core["version"]))
-		if ver == "" || ver == "<nil>" {
-			ver = "установлен"
-		}
+		stdout, _ := coreVer["stdout"].(string)
+		ver := firstLine(stdout, "установлен")
 		checks = append(checks, doctorCheck{
 			ID:       "xray-service",
 			Category: "core",
 			Title:    "Сервис Xray",
 			Status:   "ok",
-			Detail:   fmt.Sprintf("Сервис запущен (Xray %s).", ver),
+			Detail:   fmt.Sprintf("Сервис запущен (%s).", ver),
 		})
 	}
 
@@ -438,32 +437,27 @@ func (s *serverState) runDoctorChecks() map[string]any {
 }
 
 func (s *serverState) detectForeignPreroutingInterceptors() []string {
-	snap := s.firewallMapSnapshot()
-	if snap["ok"] != true {
+	snap := s.firewallMap()
+	if snap == nil || !snap.OK {
 		return nil
-	}
-	chains, _ := snap["chains"].([]map[string]any)
-	if len(chains) == 0 {
-		if rawList, ok := snap["chains"].([]any); ok {
-			for _, item := range rawList {
-				if m, ok := item.(map[string]any); ok {
-					chains = append(chains, m)
-				}
-			}
-		}
 	}
 	seen := map[string]bool{}
 	tables := []string{}
-	for _, ch := range chains {
-		hook := strings.ToLower(strings.TrimSpace(fmt.Sprint(ch["hook"])))
-		tbl := strings.TrimSpace(fmt.Sprint(ch["table"]))
+	for _, ch := range snap.Chains {
+		hook := strings.ToLower(strings.TrimSpace(ch.Hook))
+		tbl := strings.TrimSpace(ch.Table)
 		if hook != "prerouting" || tbl == "" || tbl == "ruopenray" || seen[tbl] {
 			continue
 		}
-		for _, ruleAny := range anySlice(ch["rules"]) {
-			rule, _ := ruleAny.(map[string]any)
-			for _, exprAny := range anySlice(rule["expr"]) {
-				expr, _ := exprAny.(map[string]any)
+		for _, rule := range ch.Rules {
+			if len(rule.Expr) == 0 {
+				continue
+			}
+			var exprs []map[string]any
+			if err := json.Unmarshal(rule.Expr, &exprs); err != nil {
+				continue
+			}
+			for _, expr := range exprs {
 				if _, ok := expr["tproxy"]; ok {
 					seen[tbl] = true
 					tables = append(tables, tbl)
