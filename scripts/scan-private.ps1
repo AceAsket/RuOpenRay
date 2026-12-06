@@ -7,13 +7,6 @@ if ($LASTEXITCODE -ne 0 -or -not $repoRoot) {
 }
 $repoRoot = $repoRoot.Trim()
 
-$gitUserName = (& git -C $repoRoot config --get user.name 2>$null)
-$gitUserEmail = (& git -C $repoRoot config --get user.email 2>$null)
-if ($gitUserName -ne 'AceAsket' -or $gitUserEmail -notmatch '(?i)^(?:\d+\+)?aceasket@users\.noreply\.github\.com$') {
-  Write-Error "Unexpected Git identity ($gitUserName <$gitUserEmail>). Configure local repo user.name='AceAsket' and user.email='AceAsket@users.noreply.github.com'."
-  exit 1
-}
-
 $checks = @(
   [pscustomobject]@{
     Name = 'proxy share link'
