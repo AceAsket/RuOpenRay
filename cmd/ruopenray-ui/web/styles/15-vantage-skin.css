@@ -1091,8 +1091,23 @@ body[data-theme] .cmdk-input:focus {
     overflow: hidden;
   }
 
+  body[data-theme] .topbar-left,
+  body[data-theme] .topbar-crumbs {
+    min-width: 0;
+    overflow: hidden;
+    flex: 1 1 auto;
+  }
+
+  body[data-theme] .topbar-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   body[data-theme] .topbar-right {
     min-width: 0;
+    flex: 0 0 auto;
     gap: 5px;
     overflow: hidden;
   }
@@ -1434,6 +1449,11 @@ body[data-theme] .dash-hero .metric-stat > div > strong {
   font-variant-numeric: tabular-nums;
 }
 
+body[data-theme] .dash-hero .metric-stat.traffic-metric > div > strong {
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+
 body[data-theme] .dash-hero .metric-stat > div > small {
   font-size: 11.5px;
   color: var(--muted);
@@ -1487,6 +1507,52 @@ body[data-theme] .dashboard-workspace .panel {
 
 body[data-theme] .dashboard-connections-panel .dashboard-server-traffic.stats-disabled {
   display: none;
+}
+
+body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick {
+  grid-template-columns: 78px minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 10px;
+}
+
+body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
+  grid-template-columns: 78px minmax(0, 1fr) auto minmax(0, auto);
+}
+
+body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-side {
+  min-width: 0;
+  max-width: 248px;
+  justify-items: end;
+  text-align: right;
+}
+
+body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-check-pill {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-tech {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick,
+  body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-side {
+    max-width: 100%;
+    justify-items: start;
+    text-align: left;
+  }
 }
 
 /* Vantage-inspired Network Path canvas — grid directly on card, fits right rail naturally */
