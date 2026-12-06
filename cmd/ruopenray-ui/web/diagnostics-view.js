@@ -75,7 +75,7 @@ export function createDiagnosticsView(deps) {
           }
         ].map((group) => `
           <div class="settings-subnav-group" role="presentation">
-            <span>${escapeHtml(group.label)}</span>
+            <span>${group.label}</span>
             <div class="settings-subnav" role="presentation">
               ${group.tabs.map(([value, label]) => `<button type="button" role="tab" aria-selected="${activeView === value ? 'true' : 'false'}" class="${activeView === value ? 'active' : ''}" data-diagnostics-view="${value}">${label}</button>`).join('')}
             </div>
