@@ -2709,3 +2709,155 @@ body[data-theme] .setup-launch-summary {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Action scope pills: explicit Draft vs Live indicator */
+body[data-theme] .action-scope-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: middle;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+body[data-theme] .action-scope-badge.is-draft {
+  border: 1px solid color-mix(in srgb, #f59e0b 48%, var(--line));
+  background: color-mix(in srgb, #f59e0b 12%, transparent);
+  color: #fbbf24;
+}
+
+body[data-theme] .action-scope-badge.is-live {
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-strong);
+}
+
+body[data-theme="light"] .action-scope-badge.is-draft {
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+}
+
+/* Compat embedded orientation bar */
+body[data-theme] .compat-orient-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--s2);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+body[data-theme] .compat-orient-bar strong {
+  color: var(--text);
+}
+
+/* Grouped subnav inside routing & dns nav panels */
+body[data-theme] :is(.routing-nav-panel, .dns-nav-panel) > .settings-subnav-groups {
+  margin-bottom: 0;
+}
+
+/* Setup Wizard Smart Readiness Strip */
+body[data-theme] .setup-readiness-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+body[data-theme] .setup-readiness-strip.is-warn {
+  border-left-color: var(--warn, #f59e0b);
+}
+
+body[data-theme] .setup-readiness-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+body[data-theme] .setup-readiness-head strong {
+  display: block;
+  font-size: 14px;
+  color: var(--text);
+}
+
+body[data-theme] .setup-readiness-head span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+body[data-theme] .setup-readiness-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body[data-theme] .setup-readiness-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--s2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+body[data-theme] .setup-readiness-pill:hover {
+  border-color: var(--accent-line, var(--accent));
+  background: var(--s3);
+}
+
+body[data-theme] .setup-readiness-pill i {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 11.5px;
+}
+
+body[data-theme] .setup-readiness-pill.ok i {
+  color: var(--accent-strong, var(--accent));
+}
+
+body[data-theme] .setup-readiness-pill.warn {
+  border-color: color-mix(in srgb, #f59e0b 48%, var(--line));
+}
+
+body[data-theme] .setup-readiness-pill.warn i {
+  color: #f59e0b;
+}
+
+body[data-theme] .setup-readiness-pill b {
+  font-weight: 600;
+}
+
+body[data-theme] .setup-readiness-pill span {
+  color: var(--muted);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

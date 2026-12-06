@@ -66,7 +66,7 @@ function settingsPanel() {
   const loggingSections = `
     <section class="panel settings-section">
       <div class="panel-title">
-        <div><h2>Журнал Xray</h2><span>Для постоянной работы обычно достаточно предупреждений или ошибок.</span></div>
+        <div><h2>Журнал Xray <span class="action-scope-badge is-live">Применяется сразу</span></h2><span>Для постоянной работы обычно достаточно предупреждений или ошибок.</span></div>
         <button class="btn warning ${state.loggingSaving ? 'is-busy' : ''}" data-action="saveLoggingSettings" ${state.loggingSaving ? 'disabled' : ''}>${state.loggingSaving ? 'Сохраняю...' : 'Сохранить'}</button>
       </div>
       <div class="settings-log-layout">
@@ -215,7 +215,7 @@ function settingsPanel() {
   const localProxySection = `
     <section class="panel settings-section">
       <div class="panel-title">
-        <div><h2>Локальные прокси Xray</h2><span>SOCKS5 и HTTP-входы для ручной настройки приложений. Они используют те же правила маршрутизации Xray, что и остальная конфигурация.</span></div>
+        <div><h2>Локальные прокси Xray <span class="action-scope-badge is-draft">Черновик Xray</span></h2><span>SOCKS5 и HTTP-входы для ручной настройки приложений. Они используют те же правила маршрутизации Xray, что и остальная конфигурация.</span></div>
       </div>
       <datalist id="localProxyListenPresets">
         <option value="127.0.0.1">только на роутере</option>
@@ -252,7 +252,7 @@ function settingsPanel() {
     <div class="settings-bento-grid">
       <section class="panel settings-section">
         <div class="panel-title">
-          <div><h2>Пароль панели</h2><span>PBKDF2-SHA256. После смены активные сессии будут сброшены.</span></div>
+          <div><h2>Пароль панели <span class="action-scope-badge is-live">Применяется сразу</span></h2><span>PBKDF2-SHA256. После смены активные сессии будут сброшены.</span></div>
         </div>
         ${defaultPasswordActive ? '<div class="settings-warning compact danger"><strong>Стандартный пароль admin</strong><span>Смените пароль по умолчанию перед постоянной работой в сети.</span></div>' : ''}
         <div class="settings-form">
@@ -514,7 +514,7 @@ function settingsPanel() {
   const serviceSection = `
     <section class="panel settings-section">
       <div class="panel-title">
-        <div><h2>Сервис и пути</h2><span>Задержки старта, лимиты памяти панели и зеркало загрузки релизов.</span></div>
+        <div><h2>Сервис и пути <span class="action-scope-badge is-live">Применяется сразу</span></h2><span>Задержки старта, лимиты памяти панели и зеркало загрузки релизов.</span></div>
         <button class="btn warning ${state.serviceSettingsSaving ? 'is-busy' : ''}" data-action="saveServiceSettings" ${state.serviceSettingsSaving ? 'disabled' : ''}>${state.serviceSettingsSaving ? 'Сохраняю...' : 'Сохранить сервис'}</button>
       </div>
       <div class="settings-env-strip">

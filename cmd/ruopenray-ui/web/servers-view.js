@@ -536,14 +536,14 @@ function serversPanel() {
     ${view === 'list' ? `
     <section class="panel">
       <div class="panel-title">
-        <div><h2>Прокси</h2><span>Адреса, транспорт${state.status?.xrayStats?.enabled ? ', трафик по outbound' : ''}, ручная проверка и выбор активного proxy-направления.</span></div>
+        <div><h2>Прокси <span class="action-scope-badge is-draft">Черновик Xray</span></h2><span>Адреса, транспорт${state.status?.xrayStats?.enabled ? ', трафик по outbound' : ''}, ручная проверка и выбор активного proxy-направления.</span></div>
         <div class="split-actions server-validation-actions">
           <button type="button" class="btn secondary" data-action="test" ${state.configTesting || state.configApplying ? 'disabled' : ''}>${state.configTesting ? 'Проверяю Xray...' : 'Проверить конфигурацию серверов'}</button>
           <button class="btn secondary" data-action="checkServers" data-busy="0" ${state.serverChecking ? 'disabled' : ''}>Проверить все</button>
           <button class="btn" data-import-dialog="choose">Добавить прокси</button>
         </div>
       </div>
-      <p class="server-config-validation-note">Проверка конфигурации выполняется установленным Xray без применения изменений. Доступность в сети проверяется отдельно кнопкой «Проверить все».</p>
+      <p class="server-config-validation-note" data-help-fold="1">Проверка конфигурации выполняется установленным Xray без применения изменений. Доступность в сети проверяется отдельно кнопкой «Проверить все».</p>
       <div class="server-list">
         ${state.serverChecking ? operationProgressView() : ''}
         ${serverEntries

@@ -48,10 +48,10 @@ function adguardClientRedirectSection(state, escapeHtml) {
   return `<section class="adguard-dns-clients" aria-label="Реальные IP клиентов в AdGuard Home">
     <div class="panel-title"><div><h3>Реальные клиенты в AdGuard Home</h3><span>Перенаправление LAN DNS (:53 → :${port || 10536}) для разбивки по устройствам в самом AdGuard.</span></div>
       <strong class="status-chip ${chipClass}">${chipLabel}</strong></div>
-    <p class="muted">Добавляет LAN-интерфейс роутера${lanIp ? ` (${escapeHtml(lanIp)}:${port || 10536})` : ''} в <code>bind_hosts</code> AdGuard Home (WAN остаётся закрыт), настраивает обратный PTR и домен <code>.${escapeHtml(localDomain)}</code> через dnsmasq и включает UCI-правило DNAT для LAN-клиентов. Xray TPROXY не затрагивается.</p>
+    <p class="muted" data-help-fold="1">Добавляет LAN-интерфейс роутера${lanIp ? ` (${escapeHtml(lanIp)}:${port || 10536})` : ''} в <code>bind_hosts</code> AdGuard Home (WAN остаётся закрыт), настраивает обратный PTR и домен <code>.${escapeHtml(localDomain)}</code> через dnsmasq и включает UCI-правило DNAT для LAN-клиентов. Xray TPROXY не затрагивается.</p>
     ${!available && redirect.reason ? `<p class="settings-warning">${escapeHtml(redirect.reason)}</p>` : ''}
     ${partial ? '<p class="settings-warning">Конфигурация AdGuard и правило firewall частично расходятся. Нажмите кнопку ниже, чтобы привести состояние в порядок.</p>' : ''}
-    <p class="muted">Перед применением выполняется проверка <code>AdGuardHome --check-config</code> и резервная копия; при ошибке настройки откатываются автоматически. Возможна пауза DNS на 1–2 секунды.</p>
+    <p class="muted" data-help-fold="1">Перед применением выполняется проверка <code>AdGuardHome --check-config</code> и резервная копия; при ошибке настройки откатываются автоматически. Возможна пауза DNS на 1–2 секунды.</p>
     <div class="split-actions">
       <button class="btn ${enabled ? 'secondary' : 'primary'}" data-action="adguardClientRedirect" ${!available || busy ? 'disabled' : ''}>${state.busyAction === 'adguardClientRedirect' ? 'Применяю…' : enabled ? 'Выключить реальные IP клиентов' : 'Включить реальные IP клиентов'}</button>
     </div>
@@ -66,9 +66,9 @@ function dnsClientJournal(state) {
   return `<section class="adguard-dns-clients" aria-label="DNS-запросы по устройствам">
     <div class="panel-title"><div><h3>DNS-запросы по устройствам</h3><span>IP клиента и имя из DHCP в журнале RuOpenRay.</span></div>
       <strong class="status-chip ${known ? (enabled ? 'ok' : 'warn') : ''}">${known ? (enabled ? 'Журнал включён' : 'Журнал выключен') : 'Статус недоступен'}</strong></div>
-    <p class="muted">В схеме dnsmasq → AdGuard Home журнал AdGuard показывает локального посредника — 127.0.0.1. RuOpenRay берёт исходный IP устройства из журнала dnsmasq; адрес клиента в самом AdGuard не изменится.</p>
+    <p class="muted" data-help-fold="1">В схеме dnsmasq → AdGuard Home журнал AdGuard показывает локального посредника — 127.0.0.1. RuOpenRay берёт исходный IP устройства из журнала dnsmasq; адрес клиента в самом AdGuard не изменится.</p>
     ${enabled && monitor.running === false ? '<p class="settings-warning">Монитор доменов остановлен. Запустите его в Диагностике, чтобы видеть DNS-запросы устройств.</p>' : ''}
-    <p class="muted">Включение и выключение перезапускает dnsmasq: возможна короткая пауза DNS. Запросы записываются в системный журнал; VPN и маршрут DoH не меняются.</p>
+    <p class="muted" data-help-fold="1">Включение и выключение перезапускает dnsmasq: возможна короткая пауза DNS. Запросы записываются в системный журнал; VPN и маршрут DoH не меняются.</p>
     <div class="split-actions">
       <button class="btn ${enabled ? 'secondary' : 'primary'}" data-action="${enabled ? 'disableDnsmasqLogqueries' : 'enableDnsmasqLogqueries'}" ${!known || state.busyAction ? 'disabled' : ''}>${busy ? 'Сохраняю…' : enabled ? 'Выключить журнал DNS' : 'Включить журнал DNS'}</button>
       <button class="btn secondary" data-tab-jump="diagnostics" data-diagnostics-jump="domains">Открыть журнал RuOpenRay</button>
@@ -84,7 +84,7 @@ export function adguardSection(state, escapeHtml, pageUrl = globalThis.location?
   const chain = state.lanDnsStatus?.adguardHome || {};
   const adminUrl = status.configured ? adguardAdminUrl(status.url, pageUrl) : '';
   return `<section class="panel settings-section adguard-section">
-    <div class="panel-title"><div><h2>Фильтрация рекламы — AdGuard Home</h2><span>Фильтрация на уровне DNS. Реклама с того же домена, что и контент, может оставаться.</span></div>
+    <div class="panel-title"><div><h2>Фильтрация рекламы — AdGuard Home <span class="action-scope-badge is-live">Применяется сразу</span></h2><span>Фильтрация на уровне DNS. Реклама с того же домена, что и контент, может оставаться.</span></div>
       <div class="split-actions adguard-header-actions">${adminUrl ? `<a class="btn secondary" href="${escapeHtml(adminUrl)}" target="_blank" rel="noopener noreferrer">Открыть AdGuard Home ↗</a>` : ''}
       <button class="btn secondary" data-action="adguardRefresh" ${busy ? 'disabled' : ''}>Обновить статус</button></div></div>
     ${status.error ? `<p class="settings-warning">${escapeHtml(status.error)}</p>` : ''}
@@ -119,7 +119,7 @@ export function adguardSection(state, escapeHtml, pageUrl = globalThis.location?
         <label class="field"><span>Пароль ${status.configured ? '(пусто — сохранить текущий)' : ''}</span><input id="adguardPassword" type="password" autocomplete="new-password"></label>
         <label class="field"><span>DoH для запуска VPN — по одному IP URL на строку</span><textarea id="adguardBootstrap">${escapeHtml(state.adguardBootstrap ?? (status.bootstrapDns || ['https://8.8.8.8/dns-query', 'https://1.1.1.1/dns-query']).join('\n'))}</textarea></label>
         <label class="check"><input id="adguardSyncEnabled" type="checkbox" ${(state.adguardSyncEnabled ?? status.enabled ?? true) ? 'checked' : ''}> Синхронизировать DNS для серверов VPN</label>
-        <p class="muted">При отключении автоматизации последний список DNS для VPN сохраняется, чтобы соединение восстановилось после перезагрузки. Новые серверы потребуют повторного включения синхронизации. Пароль хранится на роутере и не входит в экспорт профилей.</p>
+        <p class="muted" data-help-fold="1">При отключении автоматизации последний список DNS для VPN сохраняется, чтобы соединение восстановилось после перезагрузки. Новые серверы потребуют повторного включения синхронизации. Пароль хранится на роутере и не входит в экспорт профилей.</p>
         <div class="form-actions"><button class="btn primary" data-action="adguardConfigure" ${busy ? 'disabled' : ''}>Сохранить подключение</button><button class="btn secondary" data-action="adguardSync" ${disabled || !status.enabled ? 'disabled' : ''}>Синхронизировать сейчас</button></div>
         <p class="muted">VPN bootstrap: ${escapeHtml((status.domains || []).join(', ') || 'Нет доменов')}.</p>
       </div></details>
