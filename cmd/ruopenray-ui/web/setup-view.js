@@ -478,14 +478,14 @@ function setupPage() {
     <section class="setup-page">
       <div class="setup-guided-layout">
         <aside class="setup-guide-rail">
-          <div class="setup-rail-bar">
-            ${setupWizardStepper(steps)}
+          ${setupWizardStepper(steps)}
+          <div class="setup-rail-side">
+            ${setupWizardSummary(steps)}
             <div class="split-actions setup-rail-actions">
               <button class="btn secondary compact" type="button" data-action="openInstallWizard">Установка Xray</button>
               <button class="btn secondary compact" type="button" data-tab-jump="dashboard">На панель</button>
             </div>
           </div>
-          ${setupWizardSummary(steps)}
         </aside>
         <div class="setup-guide-workspace">
           ${setupStepNotice()}
