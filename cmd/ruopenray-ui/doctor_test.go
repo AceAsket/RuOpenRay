@@ -72,4 +72,8 @@ func TestDoctorChecksAndSupportSummaryRedaction(t *testing.T) {
 	if strings.Contains(wgRedacted, "ABCDEF123456") || strings.Contains(wgRedacted, "XYZ987654") {
 		t.Fatalf("redactSupportText failed to mask wg show keys: %q", wgRedacted)
 	}
+	agRedacted := redactSupportText("[/vpn1.example.com/vpn2.example.com/]https://8.8.8.8/dns-query")
+	if strings.Contains(agRedacted, "vpn1.example.com") || !strings.Contains(agRedacted, "[/[masked-domains]/]https://8.8.8.8/dns-query") {
+		t.Fatalf("redactSupportText failed to mask AdGuard upstream domains: %q", agRedacted)
+	}
 }

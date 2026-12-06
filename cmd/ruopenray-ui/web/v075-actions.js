@@ -379,7 +379,11 @@ export function createV075Actions({
       if (tab === 'settings' && subview) state.settingsView = subview;
       if (tab === 'diagnostics' && subview) state.diagnosticsView = subview;
       state.mobileNavOpen = false;
+      state.message = '';
       render();
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
       if (typeof handleTabLoaded === 'function') handleTabLoaded(state.tab);
       return;
     }

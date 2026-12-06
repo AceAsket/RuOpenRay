@@ -355,11 +355,16 @@ var supportRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*')[^']*'`),
 	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*")[^"]*"`),
 	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)[=:\s]+)[^'"\s]+`),
+	regexp.MustCompile(`(\[/)[^/\]]+(?:/[^/\]]+)*(/\]\S*)`),
 }
 
 func redactSupportText(value string) string {
 	out := value
-	for _, re := range supportRedactors {
+	for i, re := range supportRedactors {
+		if i == len(supportRedactors)-1 {
+			out = re.ReplaceAllString(out, "${1}[masked-domains]${2}")
+			continue
+		}
 		out = re.ReplaceAllString(out, "${1}[masked]")
 	}
 	return out
