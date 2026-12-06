@@ -1,4 +1,5 @@
 import { firewallMapHooks, firewallMapScenarios, firewallMapSelection, firewallMapBases, firewallMapRuleText, firewallMapCounter } from './firewall-map-model.js';
+import { proxyDisplayName } from './proxy-label.js';
 
 const countLabel = (count, forms) => {
   const tail = count % 100;
@@ -291,14 +292,19 @@ function firewallMapSimulator(state, chains, e) {
     const sourceLease = leases.find((item) => item.ip === selectedSource);
     const sourceLabel = sourceLease ? (sourceLease.hostname && sourceLease.hostname !== '*' ? `${sourceLease.hostname} · ${sourceLease.ip}` : sourceLease.ip) : (selectedSource || 'Любое устройство LAN');
 
-    const lanDns = state?.status?.lanDns || {};
-    const adguardRunning = Boolean(state?.status?.adguard?.running || state?.adguardStatus?.running);
+    const lanDns = state?.lanDnsStatus || state?.status?.lanDns || {};
+    const agPath = lanDns.adguardHome?.dnsPath || '';
+    const adguardRunning = Boolean(lanDns.adguardLanActive || state?.status?.adguard?.running || state?.adguardStatus?.running);
     const dnsTitle = res.ip && !res.domain
       ? 'IP напрямую'
-      : (adguardRunning ? 'AdGuard → Xray DNS' : (lanDns.mode === 'xray' ? 'Xray DNS' : (lanDns.mode === 'upstream' ? 'Внешний DNS' : 'Системный dnsmasq')));
+      : (adguardRunning
+        ? (agPath === 'doh-direct' ? 'AdGuard → DoH напрямую' : agPath === 'doh-vpn' ? 'AdGuard → Xray DNS' : 'AdGuard Home')
+        : (lanDns.mode === 'xray' ? 'Xray DNS' : (lanDns.mode === 'upstream' ? 'Внешний DNS' : 'Системный dnsmasq')));
     const dnsSub = res.ip && !res.domain
       ? 'DNS-запрос не требуется'
-      : (lanDns.active || adguardRunning ? 'Домен виден маршрутизации' : 'Стандартное разрешение DNS');
+      : (agPath === 'doh-direct'
+        ? 'Фильтрация AdGuard, DoH напрямую'
+        : (lanDns.active || adguardRunning ? 'Домен виден маршрутизации' : 'Стандартное разрешение DNS'));
 
     const interceptOk = xrayInterceptActive && !sourceExcluded;
     const interceptTitle = !xrayInterceptActive
@@ -317,12 +323,13 @@ function firewallMapSimulator(state, chains, e) {
       : `Из ${res.rulesScanned || 0} правил совпадений нет`;
 
     const dest = String(res.destination || '');
-    const tag = matched?.balancerTag
+    const rawTag = matched?.balancerTag
       ? matched.balancerTag
       : (matched?.outboundTag || res.fallback || dest.replace(/^(outbound|balancer):/, ''));
+    const tag = rawTag ? proxyDisplayName(rawTag, state?.serverMeta?.[rawTag]) : '';
     const isBalancer = dest.startsWith('balancer:') || Boolean(matched?.balancerTag);
     const outbounds = Array.isArray(state?.config?.outbounds) ? state.config.outbounds : [];
-    const ob = outbounds.find((item) => item?.tag === tag);
+    const ob = outbounds.find((item) => item?.tag === rawTag);
     const proto = String(ob?.protocol || '').toLowerCase();
     let exitTitle = `VPN / Прокси: ${tag || '—'}`;
     let exitTone = 'is-vpn';
@@ -331,16 +338,16 @@ function firewallMapSimulator(state, chains, e) {
       exitTitle = b4NftLive ? 'Напрямую (WAN + B4)' : 'Напрямую (WAN)';
       exitTone = 'is-warn';
       exitSub = `Если включить перехват → ${tag || dest || 'direct'}`;
-    } else if (proto === 'blackhole' || /^(block|blackhole)$/i.test(tag)) {
+    } else if (proto === 'blackhole' || /^(block|blackhole)$/i.test(rawTag)) {
       exitTitle = `Блокировка (${tag || 'block'})`;
       exitTone = 'is-block';
       exitSub = 'Соединение будет отклонено Xray';
-    } else if (proto === 'freedom' || /^direct/i.test(tag)) {
-      const viaB4 = /b4/i.test(tag) || b4NftLive;
+    } else if (proto === 'freedom' || /^direct/i.test(rawTag)) {
+      const viaB4 = /b4/i.test(rawTag) || b4NftLive;
       exitTitle = viaB4 ? `Напрямую + B4 (${tag})` : `Напрямую (${tag || 'direct'})`;
       exitTone = viaB4 ? 'is-b4' : 'is-direct';
       exitSub = viaB4 ? 'Прямой выход с DPI-обходом B4' : 'Через провайдера без VPN';
-    } else if (/amnezia|awg/i.test(tag) || (awgNftLive && /wg/i.test(tag))) {
+    } else if (/amnezia|awg/i.test(rawTag) || (awgNftLive && /wg/i.test(rawTag))) {
       exitTitle = `AmneziaWG (${tag})`;
       exitTone = 'is-awg';
       exitSub = 'Через туннель AmneziaWG (fwmark)';
