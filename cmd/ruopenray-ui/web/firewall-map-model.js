@@ -26,7 +26,10 @@ export function firewallMapSelection(state) {
   const chains = firewallMapChains(state.firewallMap, family);
   const bases = firewallMapBases(chains, hook);
   const selected = chains.find((chain) => chain.id === state.firewallMapChain)
-    || bases.find((chain) => chain.table === 'ruopenray') || bases[0] || chains[0];
+    || bases.find((chain) => chain.table === 'ruopenray')
+    || bases.find((chain) => Array.isArray(chain.rules) && chain.rules.length > 0)
+    || bases[0]
+    || chains[0];
   const scenario = firewallMapScenarios[state.firewallMapScenario] || firewallMapScenarios.forward;
   return { family, hook, chains, bases, selected, scenario };
 }

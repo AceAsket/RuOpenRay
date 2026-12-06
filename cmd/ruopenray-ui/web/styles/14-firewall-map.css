@@ -149,6 +149,35 @@ body[data-theme="light"] .fm-engine-chip.is-awg.is-live text { fill: #4338ca; }
 .fm-chain-browser > .muted, .fm-chain-detail > .muted { font-size: 12px; line-height: 1.5; }
 .fm-chain-list { display: grid; gap: 8px; max-height: 540px; overflow-y: auto; margin-top: 12px; }
 .fm-chain-choice { text-align: left; min-width: 0; display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--panel-2); }
+.fm-chain-choice.is-empty { opacity: 0.56; }
+.fm-chain-choice.is-empty.is-selected, .fm-chain-choice.is-empty:hover { opacity: 1; }
+.fm-walkthrough { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--s2, var(--panel-2)); }
+.fm-walkthrough-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 14px; margin-bottom: 12px; }
+.fm-walkthrough-head h3 { font-size: 14.5px; margin: 0 0 2px; }
+.fm-walkthrough-head span { font-size: 12px; color: var(--muted); }
+.fm-walk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; align-items: start; }
+.fm-walk-step { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+.fm-walk-step-head { display: flex; align-items: center; gap: 10px; }
+.fm-walk-step-head > div { min-width: 0; flex: 1 1 auto; }
+.fm-walk-step-head strong { display: block; font-size: 12px; font-family: var(--font-mono, monospace); letter-spacing: 0.05em; color: var(--accent-strong, var(--accent)); }
+.fm-walk-step-head span { display: block; font-size: 12px; color: var(--muted); }
+.fm-walk-num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 11px; font-weight: 700; color: var(--accent-strong, var(--accent)); border: 1px solid var(--accent-line, var(--accent)); background: var(--accent-soft, transparent); }
+.fm-step-engine { display: flex; align-items: baseline; gap: 7px; padding: 6px 9px; border-radius: 8px; font-size: 11.5px; line-height: 1.35; border: 1px dashed var(--line-2, var(--line)); color: var(--muted); }
+.fm-step-engine strong { font-family: var(--font-mono, monospace); font-size: 11px; flex: none; }
+.fm-step-engine.is-xray.is-live { border-style: solid; border-color: #36d1bd; background: color-mix(in srgb, #36d1bd 12%, transparent); color: var(--text); }
+.fm-step-engine.is-xray strong { color: #36d1bd; }
+.fm-step-engine.is-b4.is-live { border-style: solid; border-color: #f59e0b; background: color-mix(in srgb, #f59e0b 12%, transparent); color: var(--text); }
+.fm-step-engine.is-b4 strong { color: #f59e0b; }
+.fm-step-engine.is-awg.is-live { border-style: solid; border-color: #818cf8; background: color-mix(in srgb, #818cf8 12%, transparent); color: var(--text); }
+.fm-step-engine.is-awg strong { color: #818cf8; }
+.fm-walk-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fm-walk-rule { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; padding: 6px 8px; border-radius: 7px; background: var(--s2, var(--panel-2)); font-size: 12px; line-height: 1.35; }
+.fm-walk-chain-link { padding: 1px 6px; border: 1px solid var(--line-2, var(--line)); border-radius: 5px; background: var(--panel); color: var(--soft, var(--text)); font-family: var(--font-mono, monospace); font-size: 10.5px; cursor: pointer; }
+.fm-walk-chain-link:hover { border-color: var(--accent); color: var(--accent-strong, var(--accent)); }
+.fm-walk-cond { color: var(--muted); overflow-wrap: anywhere; }
+.fm-walk-act { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.fm-walk-more { font-size: 11px; color: var(--muted); padding-left: 4px; }
+.fm-walk-empty { margin: 0; font-size: 12px; color: var(--muted); }
 .fm-chain-choice.is-selected { border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
 .fm-chain-choice[hidden] { display: none; }
 .fm-chain-title { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }

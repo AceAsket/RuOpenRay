@@ -223,7 +223,14 @@ function setupWizardSummary(steps) {
 
 function setupStepPrimaryLabel(step, isLast) {
   if (state.setupApplying) return 'Запускаю RuOpenRay...';
-  if (isLast || step === 'launch') return 'Запустить RuOpenRay';
+  if (isLast || step === 'launch') {
+    const running = state.status?.service?.running === true;
+    const fw = state.firewallStatus || {};
+    const fwActive = Boolean(fw.active && (fw.routerMode === 'redirect' || (fw.ipRule && fw.ipRoute)));
+    if (running && fwActive) return 'Применить настройки мастера';
+    if (running && !fwActive) return 'Включить перехват и применить';
+    return 'Запустить RuOpenRay';
+  }
   return 'Продолжить';
 }
 
@@ -246,6 +253,7 @@ function setupLanDnsLabel() {
 function setupStepNotice() {
   const notice = state.setupStepNotice;
   if (!notice || notice.step !== state.setupStep) return '';
+  if (state.setupStep === 'launch' && notice.level === 'ok') return '';
   return `<section class="setup-step-notice ${escapeHtml(notice.level || 'warn')}" role="status">
     <strong>${escapeHtml(notice.title || 'Проверьте шаг')}</strong>
     <span>${escapeHtml(notice.detail || '')}</span>
@@ -352,17 +360,59 @@ function setupWizardStepBody(readiness, diskFree, snapshot, result, rollback) {
   const complete = result?.phase === 'complete' && result.ok;
   const connectionVerified = complete && result.connectionVerified === true;
   const coreReady = Boolean(state.status?.core?.available);
+  const serviceRunning = state.status?.service?.running === true;
+  const fw = state.firewallStatus || {};
+  const fwActive = Boolean(fw.active && (fw.routerMode === 'redirect' || (fw.ipRule && fw.ipRoute)));
+  const launchTitle = state.setupApplying
+    ? 'Запускаю RuOpenRay'
+    : complete
+      ? 'RuOpenRay запущен'
+      : !launchReady
+        ? 'Осталось завершить настройку'
+        : serviceRunning && fwActive
+          ? 'RuOpenRay уже работает на роутере'
+          : serviceRunning
+            ? 'Xray запущен, но перехват LAN выключен'
+            : 'Всё готово к запуску';
+  const launchSubtitle = state.setupApplying
+    ? 'Проверяю настройки и последовательно включаю подключение, DNS и перехват.'
+    : connectionVerified
+      ? 'Проверка подключения пройдена, настройки сохранены на роутере.'
+      : complete
+        ? 'Настройки применены. Работоспособность подключения ещё не подтверждена.'
+        : !launchReady
+          ? 'Вернитесь к предыдущим шагам: добавьте подключение и выберите сценарии либо весь интернет.'
+          : serviceRunning && fwActive
+            ? 'Xray запущен и перехват локальной сети уже активен. Повторное применение нужно только если вы изменили сервер, правила или DNS.'
+            : serviceRunning
+              ? 'Процесс Xray уже работает на роутере, но трафик домашних устройств пока идёт мимо него. Нажмите кнопку ниже, чтобы включить перехват локальной сети и применить правила.'
+              : 'Проверьте итог. После запуска мастер сам настроит Xray, DNS и перехват локальной сети.';
+  const runtimeStatusTitle = !coreReady
+    ? 'Ядро не установлено'
+    : serviceRunning && fwActive
+      ? 'Xray и перехват работают'
+      : serviceRunning
+        ? 'Xray запущен · перехват выключен'
+        : 'Xray остановлен';
+  const runtimeStatusDetail = !coreReady
+    ? 'Установите Xray перед запуском'
+    : serviceRunning && fwActive
+      ? `Активен ${String(fw.routerMode || fwMode).toUpperCase()}`
+      : serviceRunning
+        ? 'Трафик LAN пока идёт напрямую'
+        : 'Сервис не запущен';
   const exitsText = `${proxyCount} ${ruPlural(proxyCount, 'доступный выход', 'доступных выхода', 'доступных выходов')}`;
   const rulesText = `${readiness.proxyRuleCount} ${ruPlural(readiness.proxyRuleCount, 'правило', 'правила', 'правил')}`;
   return `<section class="setup-step-panel setup-simple-step setup-launch-step ${complete ? 'complete' : ''}">
     <div class="setup-simple-hero">
       <span class="setup-kicker">Шаг 3</span>
-      <h3>${state.setupApplying ? 'Запускаю RuOpenRay' : complete ? 'RuOpenRay запущен' : launchReady ? 'Всё готово к запуску' : 'Осталось завершить настройку'}</h3>
-      <p>${state.setupApplying ? 'Проверяю настройки и последовательно включаю подключение, DNS и перехват.' : connectionVerified ? 'Проверка подключения пройдена, настройки сохранены на роутере.' : complete ? 'Настройки применены. Работоспособность подключения ещё не подтверждена.' : launchReady ? 'Проверьте итог. После запуска мастер сам настроит Xray, DNS и перехват локальной сети.' : 'Вернитесь к предыдущим шагам: добавьте подключение и выберите сценарии либо весь интернет.'}</p>
+      <h3>${launchTitle}</h3>
+      <p>${launchSubtitle}</p>
     </div>
     ${complete && !connectionVerified ? '<section class="setup-callout warn"><div><strong>Проверьте соединение</strong><span>Успешное применение настроек не подтверждает доступность VPN. Откройте панель и запустите проверку соединения.</span></div><button class="btn secondary" type="button" data-tab-jump="dashboard">Открыть панель</button></section>' : ''}
     ${coreReady ? '' : '<section class="setup-callout warn"><div><strong>Сначала установите Xray</strong><span>Без ядра Xray мастер не сможет запустить подключение.</span></div><button class="btn warning" type="button" data-action="openInstallWizard">Установить Xray</button></section>'}
     <div class="setup-launch-summary">
+      <article><span>Сейчас на роутере</span><strong>${escapeHtml(runtimeStatusTitle)}</strong><small>${escapeHtml(runtimeStatusDetail)}</small></article>
       <article><span>Подключение</span><strong>${proxyCount ? escapeHtml(activeProxyName()) : 'Не выбрано'}</strong><small>${setupTrafficTarget(state)?.kind === 'balancer' ? 'Группа серверов' : 'Сервер'} · ${exitsText}</small></article>
       <article><span>Через подключение</span><strong>${allTraffic ? 'Весь интернет' : rulesText}</strong><small>${allTraffic ? 'Кроме локальной сети и служебных адресов' : 'Остальной интернет — напрямую'}</small></article>
       <article><span>Устройства</span><strong>Локальная сеть</strong><small>Охват можно ограничить позднее</small></article>
