@@ -279,6 +279,9 @@ func apiEndpoints() []apiEndpoint {
 		{"post", "/warp/config", "Servers", "Save Cloudflare WARP settings", "Updates or imports Cloudflare WARP endpoint, MTU, dialerProxy chaining, or WireGuard keys.", "GenericObject", "Object"},
 		{"post", "/warp/outbound-draft", "Servers", "Build out-warp Xray outbound draft", "Builds an Xray wireguard outbound (with optional dialerProxy chaining) for the saved WARP profile.", "GenericObject", "Object"},
 		{"delete", "/warp", "Servers", "Remove Cloudflare WARP profile", "Deletes the saved Cloudflare WARP profile from router storage.", "", "Object"},
+		{"get", "/diagnostics/doctor", "Diagnostics", "Run Router Health Doctor", "Runs 10 deterministic router checks (Xray, firewall, foreign TPROXY, DNS, geo, AmneziaWG mark, NTP clock, flash storage, password) with 1-click remediation hints.", "", "Object"},
+		{"post", "/diagnostics/doctor/fix", "Diagnostics", "Apply safe 1-click Doctor fix", "Runs an allowlisted safe remediation action (fix:start-xray or fix:sync-ntp) and returns the refreshed Doctor report.", "GenericObject", "Object"},
+		{"get", "/diagnostics/support-summary", "Diagnostics", "Get redacted Support Bundle JSON summary", "Returns a compact, redacted diagnostic JSON report suitable for pasting into chat or issue trackers without leaking secrets.", "", "Object"},
 	}
 }
 

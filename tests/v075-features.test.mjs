@@ -11,6 +11,7 @@ import {
   ruleLogicPreviewMarkup,
 } from '../cmd/ruopenray-ui/web/topbar-tools-view.js';
 import { warpPanelView } from '../cmd/ruopenray-ui/web/warp-view.js';
+import { doctorPanelView } from '../cmd/ruopenray-ui/web/doctor-view.js';
 import { createV075Actions } from '../cmd/ruopenray-ui/web/v075-actions.js';
 
 test('quickAddMenuView renders popover items when open', () => {
@@ -154,4 +155,64 @@ test('v075 actions upsert out-warp outbound draft cleanly without clobbering exi
   assert.equal(state.config.outbounds.length, 3);
   assert.equal(state.config.outbounds[2].tag, 'out-warp');
   assert.equal(state.config.outbounds[2].streamSettings.sockopt.dialerProxy, 'proxy-eu');
+});
+
+test('doctorPanelView separates problems from passed checks and exposes Support Bundle actions', () => {
+  const html = doctorPanelView({
+    state: {
+      doctorReport: {
+        ok: true,
+        score: 77,
+        summary: { ok: 7, warn: 2, fail: 1, total: 10 },
+        checkedAt: '2026-12-06T17:30:00Z',
+        checks: [
+          { id: 'xray-service', title: 'Сервис Xray', status: 'fail', detail: 'Остановлен', fixLabel: 'Запустить Xray', fixAction: 'fix:start-xray' },
+          { id: 'default-password', title: 'Пароль веб-панели', status: 'warn', detail: 'Стандартный пароль', fixLabel: 'Сменить пароль', fixAction: 'jump:settings/security' },
+          { id: 'system-clock', title: 'Системное время', status: 'ok', detail: 'В норме' },
+        ],
+      },
+      supportSummaryText: '{"ok":true,"redacted":true}',
+    },
+    escapeHtml,
+  });
+  assert.match(html, /Доктор роутера/);
+  assert.match(html, /Найдены критические проблемы \(1\)/);
+  assert.match(html, /data-doctor-fix="fix:start-xray"/);
+  assert.match(html, /data-doctor-fix="jump:settings\/security"/);
+  assert.match(html, /Показать \(1\)/);
+  assert.match(html, /Обезличенный Support Bundle/);
+  assert.match(html, /Скачать Support Bundle \(\.tar\.gz\)/);
+  assert.match(html, /"redacted":true/);
+});
+
+test('v075 Doctor actions navigate on jump: fixes and call API on backend fix:', async () => {
+  const state = { tab: 'diagnostics', diagnosticsView: 'doctor' };
+  const calls = [];
+  const actions = createV075Actions({
+    state,
+    render() {},
+    handleTabLoaded(tab) { calls.push(`loaded:${tab}`); },
+    async request(url, opts) {
+      calls.push(`${opts?.method || 'GET'} ${url}`);
+      if (url === '/api/diagnostics/doctor/fix') {
+        return { ok: true, message: 'Сервис Xray запущен.', doctor: { ok: true, score: 100, summary: { ok: 10, warn: 0, fail: 0, total: 10 }, checks: [] } };
+      }
+      if (url === '/api/diagnostics/support-summary') {
+        return { ok: true, redacted: true };
+      }
+      return { ok: true };
+    },
+  });
+  await actions.executeDoctorFix('jump:routing/intercept');
+  assert.equal(state.tab, 'routing');
+  assert.equal(state.routingView, 'intercept');
+  assert.ok(calls.includes('loaded:routing'));
+
+  await actions.executeDoctorFix('fix:start-xray');
+  assert.ok(calls.includes('POST /api/diagnostics/doctor/fix'));
+  assert.equal(state.doctorReport?.score, 100);
+
+  await actions.copySupportSummary();
+  assert.ok(calls.includes('GET /api/diagnostics/support-summary'));
+  assert.match(state.supportSummaryText, /"redacted": true/);
 });

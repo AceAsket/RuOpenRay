@@ -229,6 +229,8 @@ function clearAuth() {
   state.deviceRegistry = [];
   state.dnsSpeedTestResult = null;
   state.warpStatus = null;
+  state.doctorReport = null;
+  state.supportSummaryText = '';
   clearAuthToken({ preserveRemember: true });
   state.message = 'Сессия устарела. Войдите заново.';
   configureLogTimer?.();
@@ -2376,6 +2378,7 @@ function currentCommandPaletteItems() {
 function handleTabLoaded(tab) {
   if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
   if (tab === 'servers' && state.serversView === 'warp') void v075Actions.refreshWarpStatus();
+  if (tab === 'diagnostics' && state.diagnosticsView === 'doctor') void v075Actions.runDoctor();
   if (tab === 'settings' && state.settingsView === 'security') {
     void refreshReadOnlyToken();
     void refreshTLSSettings();
@@ -2431,6 +2434,12 @@ function executeCommandPaletteItem(item) {
         state.dnsView = 'servers';
         render();
         return v075Actions.runDnsSpeedTest();
+      },
+      runDoctorJump: () => {
+        state.tab = 'diagnostics';
+        state.diagnosticsView = 'doctor';
+        render();
+        return v075Actions.runDoctor();
       },
       toggleSidebar,
       refresh,
@@ -3079,6 +3088,8 @@ function bind() {
       saveWarpConfig: v075Actions.saveWarpConfig,
       applyWarpOutboundDraft: v075Actions.applyWarpOutboundDraft,
       deleteWarp: v075Actions.deleteWarp,
+      runDoctor: v075Actions.runDoctor,
+      copySupportSummary: v075Actions.copySupportSummary,
       dnsWizardSecure: () => applyDnsGuardPreset('secure'),
       dnsWizardRu: () => applyDnsGuardPreset('ru'),
       dnsWizardStrict: () => applyDnsGuardPreset('strict'),

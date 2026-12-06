@@ -117,6 +117,8 @@ type diagnosticsNamedPayload struct {
 
 func (s *serverState) diagnosticsStatusPayloads() []diagnosticsNamedPayload {
 	return []diagnosticsNamedPayload{
+		{name: "status/doctor.json", payload: s.runDoctorChecks()},
+		{name: "status/warp.json", payload: redactDiagnosticAny(s.warpStatusMap(), nil, "", "")},
 		{name: "status/system.json", payload: s.systemMetrics()},
 		{name: "status/storage.json", payload: s.storageReport()},
 		{name: "status/logging.json", payload: s.loggingSettings()},
@@ -341,7 +343,7 @@ func diagnosticsSensitiveKey(key string, parentKey string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
 	parent := strings.ToLower(parentKey)
 	switch normalized {
-	case "password", "pass", "secret", "token", "privatekey", "presharedkey", "apikey", "authorization", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "address", "server", "servername", "sni", "host", "dest", "publickey", "email", "url", "subscriptionurl":
+	case "password", "pass", "secret", "secretkey", "token", "accesstoken", "privatekey", "presharedkey", "apikey", "authorization", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "address", "server", "servername", "sni", "host", "dest", "publickey", "peerpublickey", "email", "url", "subscriptionurl", "mac", "customname", "licensekey":
 		return true
 	}
 	return parent == "headers" && normalized == "host"
@@ -350,9 +352,9 @@ func diagnosticsSensitiveKey(key string, parentKey string) bool {
 var supportRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(://)[^/@\s:]+:[^/@\s]+@`),
 	regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)\S+`),
-	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|preshared_?key|api_?key|short_?id|token)\s*=\s*')[^']*'`),
-	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|preshared_?key|api_?key|short_?id|token)\s*=\s*")[^"]*"`),
-	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|preshared_?key|api_?key|short_?id|token)[=:\s]+)[^'"\s]+`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*')[^']*'`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*")[^"]*"`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)[=:\s]+)[^'"\s]+`),
 }
 
 func redactSupportText(value string) string {

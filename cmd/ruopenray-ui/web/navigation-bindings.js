@@ -95,6 +95,7 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
     button.addEventListener('click', () => {
       state.diagnosticsView = button.dataset.diagnosticsView;
       finishNavigation();
+      onTabChange?.('diagnostics');
     });
   });
   document.querySelectorAll('[data-amnezia-view]').forEach((button) => {

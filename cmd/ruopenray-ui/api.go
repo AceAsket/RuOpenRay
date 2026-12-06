@@ -583,6 +583,10 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.diagnostics())
 	case path == "/diagnostics/package" && r.Method == http.MethodGet:
 		s.downloadDiagnosticsPackage(w, r)
+	case path == "/diagnostics/support-summary" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.supportSummaryPayload())
+	case path == "/diagnostics/doctor" || strings.HasPrefix(path, "/diagnostics/doctor/"):
+		s.handleDoctorAPI(w, r, strings.TrimPrefix(path, "/diagnostics/doctor"))
 	case path == "/diagnostics/http-probe" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, routerHTTPProbe(payload))

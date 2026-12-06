@@ -2,6 +2,7 @@ import { createDiagnosticsDomainView } from './diagnostics-domain-view.js';
 import { createDiagnosticsObservatoryView } from './diagnostics-observatory-view.js';
 import { createDiagnosticsTrafficView } from './diagnostics-traffic-view.js';
 import { tlsStabilityView } from './tls-stability-view.js';
+import { doctorPanelView } from './doctor-view.js';
 
 export function createDiagnosticsView(deps) {
   const {
@@ -30,6 +31,7 @@ export function createDiagnosticsView(deps) {
     const checks = Object.values(state.serverChecks);
     const alive = checks.filter((item) => item?.ok).length;
     const views = {
+      doctor: () => doctorPanelView({ state, escapeHtml: deps.escapeHtml }),
       live: diagnosticsLiveView,
       chain: diagnosticsChainView,
       dpi: diagnosticsDpiView,
@@ -59,6 +61,7 @@ export function createDiagnosticsView(deps) {
           {
             label: 'Проверки',
             tabs: [
+              ['doctor', 'Доктор'],
               ['chain', 'Проверка'],
               ['dpi', 'DPI'],
               ['tls', 'TLS'],

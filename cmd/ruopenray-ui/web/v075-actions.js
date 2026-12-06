@@ -350,6 +350,87 @@ export function createV075Actions({
     }
   }
 
+  async function runDoctor() {
+    if (state.doctorLoading) return;
+    state.doctorLoading = true;
+    state.doctorError = '';
+    render();
+    try {
+      const res = await request('/api/diagnostics/doctor');
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось выполнить проверки Доктора');
+      state.doctorReport = res;
+    } catch (error) {
+      state.doctorError = error.message || 'Не удалось выполнить проверки Доктора';
+    } finally {
+      state.doctorLoading = false;
+      render();
+    }
+  }
+
+  async function executeDoctorFix(action) {
+    const clean = String(action || '').trim();
+    if (!clean) return;
+    if (clean.startsWith('jump:')) {
+      const [tab, subview] = clean.slice(5).split('/');
+      if (tab) state.tab = tab;
+      if (tab === 'routing' && subview) state.routingView = subview;
+      if (tab === 'servers' && subview) state.serversView = subview;
+      if (tab === 'dns' && subview) state.dnsView = subview;
+      if (tab === 'settings' && subview) state.settingsView = subview;
+      if (tab === 'diagnostics' && subview) state.diagnosticsView = subview;
+      state.mobileNavOpen = false;
+      render();
+      if (typeof handleTabLoaded === 'function') handleTabLoaded(state.tab);
+      return;
+    }
+    if (state.doctorFixing) return;
+    state.doctorFixing = clean;
+    state.doctorError = '';
+    render();
+    try {
+      const res = await request('/api/diagnostics/doctor/fix', {
+        method: 'POST',
+        body: JSON.stringify({ action: clean }),
+      });
+      if (res?.doctor?.ok) state.doctorReport = res.doctor;
+      if (!res?.ok) throw new Error(res?.message || res?.error || 'Не удалось применить исправление');
+      state.message = res.message || 'Исправление выполнено.';
+      if (typeof refresh === 'function') void refresh();
+    } catch (error) {
+      state.doctorError = error.message || 'Не удалось применить исправление';
+    } finally {
+      state.doctorFixing = '';
+      render();
+    }
+  }
+
+  async function copySupportSummary() {
+    if (state.supportSummaryLoading) return;
+    state.supportSummaryLoading = true;
+    state.supportSummaryCopied = false;
+    render();
+    try {
+      const res = await request('/api/diagnostics/support-summary');
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось собрать обезличенную сводку');
+      const text = JSON.stringify(res, null, 2);
+      state.supportSummaryText = text;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          state.supportSummaryCopied = true;
+        } catch {}
+      }
+      state.message = state.supportSummaryCopied
+        ? 'Обезличенная JSON-сводка скопирована в буфер обмена.'
+        : 'Обезличенная JSON-сводка сформирована ниже — её можно скопировать вручную.';
+    } catch (error) {
+      state.message = error.message || 'Не удалось собрать обезличенную сводку';
+    } finally {
+      state.supportSummaryLoading = false;
+      render();
+    }
+  }
+
   function bindControls() {
     document.querySelectorAll('[data-quick-add]').forEach((btn) => {
       btn.addEventListener('click', (event) => {
@@ -395,6 +476,10 @@ export function createV075Actions({
     document.querySelector('#warpAddressV6')?.addEventListener('input', (e) => { state.warpAddressV6 = e.target.value; });
     document.querySelector('#warpReserved')?.addEventListener('input', (e) => { state.warpReserved = e.target.value; });
 
+    document.querySelectorAll('[data-doctor-fix]').forEach((btn) => {
+      btn.addEventListener('click', () => void executeDoctorFix(btn.dataset.doctorFix || ''));
+    });
+
     const refreshRuleLogicPreview = () => {
       const box = document.querySelector('.route-logic-preview');
       if (!box) return;
@@ -436,6 +521,9 @@ export function createV075Actions({
     saveWarpConfig,
     applyWarpOutboundDraft,
     deleteWarp,
+    runDoctor,
+    executeDoctorFix,
+    copySupportSummary,
     bindControls,
   };
 }
