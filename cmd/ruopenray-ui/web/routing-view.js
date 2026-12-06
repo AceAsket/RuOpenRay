@@ -430,7 +430,7 @@ function routingBalancersPanel() {
                 <span class="server-chip ${observer.tone}">${escapeHtml(observer.label)}</span>
               </div>
               <strong>${escapeHtml(proxyDisplayName(balancer.tag || 'без имени'))}</strong>
-              <span>${isFailoverBalancer(balancer, state.config) ? 'Основной → резервный' : escapeHtml(balancerStrategyLabel(strategy))} · выбор: ${escapeHtml(selectors ? (balancer.selector || []).map((tag) => proxyDisplayName(tag, state.serverMeta?.[tag])).join(', ') : 'не задан')} · правил: ${used}${archived ? ` · отключено: ${archived}` : ''}${balancer.fallbackTag ? ` · при отказе: ${escapeHtml(proxyDisplayName(balancer.fallbackTag, state.serverMeta?.[balancer.fallbackTag]))}` : ''}</span>
+              <span>${isFailoverBalancer(balancer, state.config) ? 'Основной → резервный' : escapeHtml(balancerStrategyLabel(strategy))} · выбор: ${escapeHtml(selectors ? (state.privacyMode ? `${(balancer.selector || []).length} серверов` : (balancer.selector || []).map((tag) => proxyDisplayName(tag, state.serverMeta?.[tag])).join(', ')) : 'не задан')} · правил: ${used}${archived ? ` · отключено: ${archived}` : ''}${balancer.fallbackTag ? ` · при отказе: ${escapeHtml(state.privacyMode && !/^(direct|block|blackhole)$/i.test(balancer.fallbackTag) ? 'Сервер' : proxyDisplayName(balancer.fallbackTag, state.serverMeta?.[balancer.fallbackTag]))}` : ''}</span>
               ${balancerMembersView(matched)}
               ${balancerHistoryView(matched)}
             </div>

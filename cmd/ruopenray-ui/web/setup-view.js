@@ -492,7 +492,9 @@ function resultBlock(result, rollback) {
 
 function activeProxyName() {
   const tag = setupTrafficTarget(state)?.tag;
-  return tag ? proxyDisplayName(tag, state.serverMeta?.[tag]) : 'не выбран';
+  if (!tag) return 'не выбран';
+  if (state.privacyMode) return 'Сервер';
+  return proxyDisplayName(tag, state.serverMeta?.[tag]);
 }
 
 function setupReadinessStrip(readiness) {
