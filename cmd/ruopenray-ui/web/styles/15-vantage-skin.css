@@ -2509,6 +2509,34 @@ body[data-theme] .dns-empty-state span {
   line-height: 1.45;
 }
 
+body[data-theme] .dns-add-panel .dns-inline-check {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+body[data-theme] .dns-add-panel .dns-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+body[data-theme] .dns-add-panel .dns-check input {
+  width: 100%;
+  min-width: 0;
+}
+
+body[data-theme] .dns-servers-panel .panel-title .split-actions {
+  flex-shrink: 0;
+}
+
+body[data-theme] .dns-servers-panel .panel-title .split-actions .btn {
+  white-space: nowrap;
+}
+
 body[data-theme] .dns-server-row {
   grid-template-columns: auto 54px minmax(0, 1fr) auto 34px;
 }
