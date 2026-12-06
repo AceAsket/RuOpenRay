@@ -12,7 +12,7 @@ const subViewEntries = [
   { id: 'sub:diagnostics:domains', group: 'Разделы', title: 'Диагностика › Монитор доменов', keywords: 'domain monitor аномалии шторм dns', tab: 'diagnostics', diagnosticsView: 'domains', icon: 'diagnostics' },
   { id: 'sub:diagnostics:traffic', group: 'Разделы', title: 'Диагностика › Трафик и статистика', keywords: 'traffic stats speed bytes', tab: 'diagnostics', diagnosticsView: 'traffic', icon: 'diagnostics' },
   { id: 'sub:diagnostics:live', group: 'Разделы', title: 'Диагностика › Журнал Xray', keywords: 'logs журнал ошибки', tab: 'diagnostics', diagnosticsView: 'live', icon: 'diagnostics' },
-  { id: 'sub:dns:adguard', group: 'Разделы', title: 'DNS › Рекламорезка (AdGuard Home)', keywords: 'adguard doh фильтры реклама', tab: 'dns', dnsView: 'adguard', icon: 'dns' },
+  { id: 'sub:dns:adguard', group: 'Разделы', title: 'DNS › AdGuard Home', keywords: 'adguard doh фильтры реклама рекламорезка', tab: 'dns', dnsView: 'adguard', icon: 'dns' },
   { id: 'sub:settings:security', group: 'Разделы', title: 'Настройки › Доступ и токены', keywords: 'password пароль token mcp readonly tls', tab: 'settings', settingsView: 'security', icon: 'settings' },
   { id: 'sub:settings:storage', group: 'Разделы', title: 'Настройки › Хранилище и резервные копии', keywords: 'backup restore архив бэкап хранилище память', tab: 'settings', settingsView: 'storage', icon: 'settings' },
   { id: 'sub:settings:updates', group: 'Разделы', title: 'Настройки › Обновления', keywords: 'update core xray релиз', tab: 'settings', settingsView: 'updates', icon: 'settings' },
