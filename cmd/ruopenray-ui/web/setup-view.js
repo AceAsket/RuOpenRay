@@ -515,11 +515,14 @@ function setupReadinessStrip(readiness) {
     : (serviceRunning ? 'Клиенты сети пока идут мимо Xray — откройте шаг «Запуск» или раздел «Перехват».' : 'Перейдите на шаг «Запуск», чтобы запустить сервис и маршрутизацию.');
   const quickAction = allWorking
     ? '<button class="btn secondary compact" type="button" data-tab-jump="dashboard">На панель</button>'
-    : '<button class="btn warning compact" type="button" data-setup-step="launch">К шагу «Запуск»</button>';
+    : (state.setupStep === 'launch'
+      ? '<button class="btn secondary compact" type="button" data-tab-jump="routing">Открыть «Перехват»</button>'
+      : '<button class="btn warning compact" type="button" data-setup-step="launch">К шагу «Запуск»</button>');
+  const ruleCnt = Number(readiness.proxyRuleCount || 0);
   const items = [
     { ok: serviceRunning, label: 'Ядро Xray', detail: serviceRunning ? 'работает' : 'остановлен', attr: 'data-action="openInstallWizard"' },
     { ok: true, label: 'Подключение', detail: activeProxyName(), attr: 'data-tab-jump="servers"' },
-    { ok: rulesReady, label: 'Правила', detail: state.setupFallbackMode === 'proxy' ? 'весь трафик' : `${readiness.proxyRuleCount || 0} правил`, attr: 'data-tab-jump="routing"' },
+    { ok: rulesReady, label: 'Правила', detail: state.setupFallbackMode === 'proxy' ? 'весь трафик' : `${ruleCnt} ${ruPlural(ruleCnt, 'правило', 'правила', 'правил')}`, attr: 'data-tab-jump="routing"' },
     { ok: fwActive, label: 'Перехват LAN', detail: fwActive ? String(fw.routerMode || 'tproxy').toUpperCase() : 'выключен', attr: 'data-setup-step="launch"' },
     { ok: dnsOk, label: 'DNS', detail: dnsLabel, attr: 'data-tab-jump="dns"' },
   ];
