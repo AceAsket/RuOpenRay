@@ -136,14 +136,14 @@ function observatoryPanel() {
         </article>
       </div>
       <div class="observatory-tags">
-        ${allSelectors.length ? allSelectors.map((selector) => `<span>${escapeHtml(proxyDisplayName(selector))}</span>`).join('') : '<span class="muted">серверы для автопроверки Xray пока не выбраны</span>'}
+        ${allSelectors.length ? allSelectors.map((selector, idx) => `<span>${escapeHtml(state.privacyMode ? `Сервер #${idx + 1}` : proxyDisplayName(selector))}</span>`).join('') : '<span class="muted">серверы для автопроверки Xray пока не выбраны</span>'}
       </div>
       ${matched.length ? `<div class="observatory-targets">
-        ${matched.map((outbound) => {
+        ${matched.map((outbound, idx) => {
           const check = checkForTag(outbound.tag);
           return `<article>
-            <strong>${escapeHtml(proxyDisplayName(outbound.tag))}</strong>
-            <span>${escapeHtml(outboundAddress(outbound))}</span>
+            <strong>${escapeHtml(state.privacyMode ? `Сервер #${idx + 1}` : proxyDisplayName(outbound.tag))}</strong>
+            <span data-sensitive>${escapeHtml(outboundAddress(outbound))}</span>
             <b class="check-badge ${check?.ok ? 'ok' : check ? 'bad' : ''}">${escapeHtml(checkLabel(check))}</b>
           </article>`;
         }).join('')}

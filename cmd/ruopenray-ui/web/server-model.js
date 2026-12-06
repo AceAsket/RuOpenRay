@@ -273,11 +273,11 @@ export function createServerModel({
   function balancerMembersView(tags = []) {
     if (!tags.length) return '<div class="balancer-members muted">серверы не выбраны</div>';
     return `<div class="balancer-members">
-      ${tags.slice(0, 6).map((tag) => {
+      ${tags.slice(0, 6).map((tag, idx) => {
         const outbound = proxyOutbounds().find((item) => item?.tag === tag);
         const check = checkForTag(tag);
-        return `<span class="${check?.ok ? 'ok' : check ? 'warn' : ''}" title="${escapeHtml(outboundAddress(outbound))}">
-          ${escapeHtml(proxyOptionLabel(outbound || { tag }, state.serverMeta?.[tag]))}
+        return `<span class="${check?.ok ? 'ok' : check ? 'warn' : ''}" title="${state.privacyMode ? 'Сервер' : escapeHtml(outboundAddress(outbound))}">
+          ${escapeHtml(state.privacyMode ? `Сервер #${idx + 1}` : proxyOptionLabel(outbound || { tag }, state.serverMeta?.[tag]))}
         </span>`;
       }).join('')}
       ${tags.length > 6 ? `<span>+${tags.length - 6}</span>` : ''}

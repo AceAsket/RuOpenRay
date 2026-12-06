@@ -106,7 +106,9 @@ function firewallMapExitSummary(state, chains) {
   const balancers = Array.isArray(state?.config?.routing?.balancers) ? state.config.routing.balancers : [];
   const rules = Array.isArray(state?.config?.routing?.rules) ? state.config.routing.rules : [];
   const activeTag = state?.activeServerTag || proxies[0]?.tag || '';
-  const activeName = activeTag ? proxyDisplayName(activeTag, state?.serverMeta?.[activeTag]) : '';
+  const activeName = state?.privacyMode
+    ? (proxies.length ? 'Сервер' : '')
+    : (activeTag ? proxyDisplayName(activeTag, state?.serverMeta?.[activeTag]) : '');
   const shortName = activeName.length > 22 ? `${activeName.slice(0, 21)}…` : activeName;
   const xrayTitle = balancers.length
     ? `VPN / Xray · ${proxies.length} прокси · ${balancers.length} гр.`
@@ -220,7 +222,11 @@ function computeFirewallMapSim(state, chains) {
   const selectedDevices = Array.isArray(fwStatus.devices) ? fwStatus.devices : (Array.isArray(state?.firewallSelectedDevices) ? state.firewallSelectedDevices : []);
   const sourceExcluded = Boolean(selectedSource && deviceMode === 'selected' && selectedDevices.length > 0 && !selectedDevices.includes(selectedSource));
   const sourceLease = leases.find((item) => item.ip === selectedSource);
-  const sourceLabel = sourceLease ? (sourceLease.hostname && sourceLease.hostname !== '*' ? `${sourceLease.hostname} · ${sourceLease.ip}` : sourceLease.ip) : (selectedSource || 'Любое устройство LAN');
+  const sourceLabel = selectedSource
+    ? (state?.privacyMode
+      ? 'Устройство LAN'
+      : (sourceLease ? (sourceLease.hostname && sourceLease.hostname !== '*' ? `${sourceLease.hostname} · ${sourceLease.ip}` : sourceLease.ip) : selectedSource))
+    : 'Любое устройство LAN';
 
   const lanDns = state?.lanDnsStatus || state?.status?.lanDns || {};
   const agPath = lanDns.adguardHome?.dnsPath || '';
@@ -266,8 +272,11 @@ function computeFirewallMapSim(state, chains) {
   const rawTag = matched?.balancerTag
     ? matched.balancerTag
     : (matched?.outboundTag || res.fallback || dest.replace(/^(outbound|balancer):/, ''));
-  const tag = rawTag ? proxyDisplayName(rawTag, state?.serverMeta?.[rawTag]) : '';
   const isBalancer = dest.startsWith('balancer:') || Boolean(matched?.balancerTag);
+  const isSystemTag = /^(direct|direct-b4|block|blackhole|out-amnezia)$/i.test(rawTag);
+  const tag = rawTag
+    ? (state?.privacyMode && !isSystemTag ? (isBalancer ? 'Группа серверов' : 'Сервер') : proxyDisplayName(rawTag, state?.serverMeta?.[rawTag]))
+    : '';
   const outbounds = Array.isArray(state?.config?.outbounds) ? state.config.outbounds : [];
   const ob = outbounds.find((item) => item?.tag === rawTag);
   const proto = String(ob?.protocol || '').toLowerCase();
@@ -773,8 +782,10 @@ function firewallMapChainBrowser(state, chains, bases, selected, hook, all, e) {
 function firewallMapSimulator(state, chains, e) {
   const leases = Array.isArray(state?.leases) ? state.leases.filter((item) => item?.ip) : [];
   const selectedSource = String(state?.firewallMapSimSource || '');
-  const leaseOptions = leases.slice(0, 60).map((item) => {
-    const label = item.hostname && item.hostname !== '*' ? `${item.hostname} (${item.ip})` : item.ip;
+  const leaseOptions = leases.slice(0, 60).map((item, idx) => {
+    const label = state?.privacyMode
+      ? `Устройство LAN #${idx + 1}`
+      : (item.hostname && item.hostname !== '*' ? `${item.hostname} (${item.ip})` : item.ip);
     return `<option value="${e(item.ip)}" ${selectedSource === item.ip ? 'selected' : ''}>${e(label)}</option>`;
   }).join('');
   const loading = Boolean(state?.firewallMapSimLoading);
