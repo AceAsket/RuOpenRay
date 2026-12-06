@@ -118,7 +118,15 @@ export function createFirewallMapController({ state, request, render }) {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); }
       });
     });
-    document.querySelectorAll('[data-firewall-map-chain]').forEach((button) => button.addEventListener('click', () => selectChain(button.dataset.firewallMapChain, button.dataset.firewallMapFrom)));
+    document.querySelectorAll('[data-firewall-map-chain]').forEach((button) => button.addEventListener('click', () => {
+      selectChain(button.dataset.firewallMapChain, button.dataset.firewallMapFrom);
+      if (button.dataset.firewallMapScrollInspector === '1') {
+        document.querySelector('#firewallMapInspector')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
+    }));
+    document.querySelectorAll('[data-firewall-map-scroll-inspector]:not([data-firewall-map-chain])').forEach((button) => button.addEventListener('click', () => {
+      document.querySelector('#firewallMapInspector')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }));
     document.querySelector('[data-firewall-map-back]')?.addEventListener('click', () => {
       const trail = [...(state.firewallMapTrail || [])];
       state.firewallMapChain = trail.pop() || ''; state.firewallMapTrail = trail; state.firewallMapRuleLimit = 200; render();

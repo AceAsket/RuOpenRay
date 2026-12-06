@@ -477,10 +477,10 @@ function dnsPoliciesSection(dns) {
           <div class="form-row">
             <label>DNS-сервер</label>
             <select id="dnsPolicyServer" ${servers.length ? '' : 'disabled'}>
-              ${servers.map((server, index) => {
+              ${servers.length ? servers.map((server, index) => {
                 const info = describeDnsServer(server);
                 return `<option value="${index}" ${index === safeIndex ? 'selected' : ''}>${index + 1}. ${escapeHtml(info.address)}</option>`;
-              }).join('')}
+              }).join('') : '<option value="">Сначала добавьте DNS-сервер в Xray</option>'}
             </select>
           </div>
           <div class="form-row dns-policy-domains-row">
@@ -505,7 +505,7 @@ function dnsPoliciesSection(dns) {
               ${(info.domains || []).length > 8 ? `<span class="dns-policy-chip more">+${info.domains.length - 8}</span>` : ''}
             </div>
             <button class="btn secondary compact" type="button" data-dns-policy-edit="${index}">Править</button>
-          </article>`).join('') || '<p class="muted">Пока нет DNS-политик. Все DNS-серверы работают как общий список fallback.</p>'}
+          </article>`).join('') || '<div class="empty-state compact dns-empty-state"><strong>Пока нет DNS-политик</strong><span>Все DNS-серверы работают как общий список fallback. Добавьте домены или категории слева, чтобы привязать их к конкретному DNS.</span></div>'}
         </div>
       </div>
     </section>
