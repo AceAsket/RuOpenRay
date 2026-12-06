@@ -2711,6 +2711,21 @@ body[data-theme] .setup-launch-summary {
 }
 
 /* Action scope pills: explicit Draft vs Live indicator */
+body[data-theme] .panel-heading-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+body[data-theme] .panel-heading-line h2 {
+  margin: 0;
+}
+
+body[data-theme] .panel-heading-line .action-scope-badge {
+  margin-left: 0;
+}
+
 body[data-theme] .action-scope-badge {
   display: inline-flex;
   align-items: center;
