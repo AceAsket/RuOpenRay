@@ -366,6 +366,7 @@ func (t *firewallTransaction) rollback() map[string]any {
 }
 
 func (s *serverState) firewallCommit(body, hotplug string, payload map[string]any) map[string]any {
+	defer s.firewallStatusCache.invalidate()
 	paths := []string{ruOpenRayFirewallNftPath, ruOpenRayFirewallLegacyNftPath, ruOpenRayFirewallHotplugPath, ruOpenRayFirewallEventPath, ruOpenRayKillSwitchDNSPath, "/etc/config/dhcp"}
 	return s.firewallCommitWith(body, hotplug, payload, paths, runTimeout, func() []map[string]any {
 		return applyFirewallDNSMasqProtection(payload)

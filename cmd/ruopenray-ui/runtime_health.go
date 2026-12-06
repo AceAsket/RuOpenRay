@@ -301,8 +301,12 @@ func (s *serverState) runtimeHealthConfig(path string) map[string]any {
 func (s *serverState) waitXrayReady() map[string]any {
 	var last string
 	stable := 0
-	for i := 0; i < 15; i++ {
-		time.Sleep(time.Second)
+	// Poll quickly at 300ms intervals so healthy restarts confirm in ~1.2s
+	// instead of spending 4+ seconds sleeping, while keeping a 12s budget.
+	for i := 0; i < 40; i++ {
+		if i > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
 		now := s.xrayServiceStatus()
 		pid := fmt.Sprint(now["pid"])
 		if now["managed"] == true && pid != "<nil>" && pid != "0" {

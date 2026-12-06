@@ -161,42 +161,83 @@ func defaultServiceSettings() map[string]any {
 }
 
 func (s *serverState) readServiceRuntimeSettings() map[string]any {
+	s.serviceSettingsMu.Lock()
+	if s.serviceSettingsCache != nil && time.Since(s.serviceSettingsAt) < 60*time.Second {
+		copied := make(map[string]any, len(s.serviceSettingsCache))
+		for k, v := range s.serviceSettingsCache {
+			copied[k] = v
+		}
+		s.serviceSettingsMu.Unlock()
+		return copied
+	}
+	s.serviceSettingsMu.Unlock()
+
 	settings := defaultServiceSettings()
 	body, err := os.ReadFile(s.serviceSettingsPath())
 	if err != nil {
 		if runtime.GOOS != "windows" && commandExists("uci") {
-			if value := firstLine(fmt.Sprint(run("uci", "-q", "get", "ruopenray-ui.main.start_delay")["stdout"]), ""); value != "" {
-				settings["startupDelaySec"] = number(value, 0)
-			}
-			if value := firstLine(fmt.Sprint(run("uci", "-q", "get", "ruopenray-ui.main.apply_delay")["stdout"]), ""); value != "" {
-				settings["applyDelaySec"] = number(value, 0)
-			}
-			if value := firstLine(fmt.Sprint(run("uci", "-q", "get", "ruopenray-ui.main.go_memlimit")["stdout"]), ""); value != "" {
-				settings["goMemLimit"] = value
-			}
-			if value := firstLine(fmt.Sprint(run("uci", "-q", "get", "ruopenray-ui.main.go_gc")["stdout"]), ""); value != "" {
-				settings["goGC"] = number(value, 60)
-			}
-			if value := firstLine(fmt.Sprint(run("uci", "-q", "get", "ruopenray-ui.main.download_mirror")["stdout"]), ""); value != "" {
-				settings["downloadMirror"] = value
-			}
-			if value := firstLine(fmt.Sprint(run("uci", "-q", "get", "ruopenray-ui.main.mirror_prefix")["stdout"]), ""); value != "" {
-				settings["mirrorPrefix"] = value
+			out := runTimeout(3*time.Second, "uci", "-q", "show", "ruopenray-ui.main")
+			for _, line := range strings.Split(fmt.Sprint(out["stdout"]), "\n") {
+				line = strings.TrimSpace(line)
+				idx := strings.IndexByte(line, '=')
+				if idx <= 0 {
+					continue
+				}
+				key := strings.TrimPrefix(line[:idx], "ruopenray-ui.main.")
+				val := strings.Trim(line[idx+1:], `'"`)
+				switch key {
+				case "start_delay":
+					if val != "" {
+						settings["startupDelaySec"] = number(val, 0)
+					}
+				case "apply_delay":
+					if val != "" {
+						settings["applyDelaySec"] = number(val, 0)
+					}
+				case "go_memlimit":
+					if val != "" {
+						settings["goMemLimit"] = val
+					}
+				case "go_gc":
+					if val != "" {
+						settings["goGC"] = number(val, 60)
+					}
+				case "download_mirror":
+					if val != "" {
+						settings["downloadMirror"] = val
+					}
+				case "mirror_prefix":
+					if val != "" {
+						settings["mirrorPrefix"] = val
+					}
+				}
 			}
 		}
-		return settings
+	} else {
+		var saved map[string]any
+		if json.Unmarshal(body, &saved) == nil {
+			for key, value := range saved {
+				settings[key] = value
+			}
+		}
 	}
-	var saved map[string]any
-	if json.Unmarshal(body, &saved) != nil {
-		return settings
+
+	s.serviceSettingsMu.Lock()
+	cached := make(map[string]any, len(settings))
+	for k, v := range settings {
+		cached[k] = v
 	}
-	for key, value := range saved {
-		settings[key] = value
-	}
+	s.serviceSettingsCache = cached
+	s.serviceSettingsAt = time.Now()
+	s.serviceSettingsMu.Unlock()
 	return settings
 }
 
 func (s *serverState) writeServiceRuntimeSettings(settings map[string]any) error {
+	s.serviceSettingsMu.Lock()
+	s.serviceSettingsCache = nil
+	s.serviceSettingsAt = time.Time{}
+	s.serviceSettingsMu.Unlock()
 	if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
 		return err
 	}
@@ -722,11 +763,10 @@ func (s *serverState) clearLogFiles() map[string]any {
 func (s *serverState) startLogMaintenance() {
 	go func() {
 		runLocked := func() {
-			unlock, err := s.beginMutation()
-			if err != nil {
+			if !s.logMaintMu.TryLock() {
 				return
 			}
-			defer unlock()
+			defer s.logMaintMu.Unlock()
 			s.maintainLogFiles(false)
 		}
 		ticker := time.NewTicker(debugLogMaintenanceEvery)

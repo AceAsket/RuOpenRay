@@ -60,6 +60,21 @@ type serverState struct {
 	ipv6CacheAt          time.Time
 	b4StatusCache        integrationStatusCache
 	amneziaStatusCache   integrationStatusCache
+	firewallStatusCache  integrationStatusCache
+	lanDnsStatusCache    integrationStatusCache
+	storageReportCache   integrationStatusCache
+	geoStatusCache       integrationStatusCache
+	domainMonitorCache   integrationStatusCache
+	logMaintMu           sync.Mutex
+	dnsmasqLogQueriesMu  sync.Mutex
+	dnsmasqLogQueriesAt  time.Time
+	dnsmasqLogQueriesVal bool
+	dnsmasqLogQueriesSet bool
+	serviceSettingsMu    sync.Mutex
+	serviceSettingsCache map[string]any
+	serviceSettingsAt    time.Time
+	appReleaseMu         sync.Mutex
+	appReleaseCache      map[string]cachedAppRelease
 	logCacheKey          string
 	logCacheText         string
 	logCacheAt           time.Time

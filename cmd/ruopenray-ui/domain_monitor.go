@@ -26,6 +26,15 @@ func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 	if limit > 4000 {
 		limit = 4000
 	}
+	if limit == 1000 || limit == 1200 {
+		return s.domainMonitorCache.get(2500*time.Millisecond, func() map[string]any {
+			return s.buildDomainMonitorPayload(limit)
+		})
+	}
+	return s.buildDomainMonitorPayload(limit)
+}
+
+func (s *serverState) buildDomainMonitorPayload(limit int) map[string]any {
 	leases := dhcpLeases(s.cfg.DataDir)
 	devices := map[string]string{}
 	knownDevices := []domainmon.Device{}
@@ -139,21 +148,29 @@ func (s *serverState) adGuardMonitorEvents(devices map[string]string, limit int)
 }
 
 func (s *serverState) domainMonitorEvents(devices map[string]string, limit int) ([]domainmon.Event, string, string, map[string]any) {
-	content, path := s.monitorLogContent()
+	logreadAll := ""
+	if runtime.GOOS != "windows" {
+		if result := runTimeout(3*time.Second, "logread", "-l", "1500"); result["ok"] == true {
+			logreadAll = fmt.Sprint(result["stdout"])
+		}
+	}
+	content, path := s.monitorLogContentWithLogread(logreadAll)
 	events := domainmon.ParseXrayDomainLines(content, devices)
 	sources := []string{}
 	if len(events) > 0 || path != "" {
 		sources = append(sources, "xray-access")
 	}
-	dnsmasqContent, dnsmasqPath := s.dnsmasqLogContent()
-	dnsmasqEvents := domainmon.ParseDnsmasqLines(dnsmasqContent, devices)
-	if len(dnsmasqEvents) > 0 {
-		events = append(events, dnsmasqEvents...)
-		sources = append(sources, "dnsmasq")
-		if path != "" {
-			path += ", "
+	if boolMap(s.dnsmasqMonitorInfo(), "logqueries") {
+		dnsmasqContent, dnsmasqPath := filterLogreadLines(logreadAll, "dnsmasq", "logread:dnsmasq")
+		dnsmasqEvents := domainmon.ParseDnsmasqLines(dnsmasqContent, devices)
+		if len(dnsmasqEvents) > 0 {
+			events = append(events, dnsmasqEvents...)
+			sources = append(sources, "dnsmasq")
+			if path != "" {
+				path += ", "
+			}
+			path += dnsmasqPath
 		}
-		path += dnsmasqPath
 	}
 	adguardEvents, adguardInfo := s.adGuardMonitorEvents(devices, limit)
 	if len(adguardEvents) > 0 {
@@ -268,6 +285,10 @@ func (s *serverState) setDnsmasqLogqueries(enabled bool) map[string]any {
 			break
 		}
 	}
+	s.dnsmasqLogQueriesMu.Lock()
+	s.dnsmasqLogQueriesSet = false
+	s.dnsmasqLogQueriesMu.Unlock()
+	s.domainMonitorCache.invalidate()
 	stdout := "dnsmasq parser выключен: новые DNS-запросы dnsmasq больше не будут писаться в logread"
 	if enabled {
 		stdout = "dnsmasq parser включен: RuOpenRay будет читать query[] из logread и привязывать DNS к LAN-устройствам"
@@ -283,6 +304,7 @@ func (s *serverState) setDnsmasqLogqueries(enabled bool) map[string]any {
 }
 
 func (s *serverState) clearDomainMonitorLogs() map[string]any {
+	s.domainMonitorCache.invalidate()
 	return map[string]any{
 		"ok": true, "deleted": 0, "freed": int64(0), "status": s.domainMonitorRuntime(),
 		"stdout": "Монитор доменов читает текущие логи Xray и logread. Файлы не очищались; для очистки используйте Настройки -> Логи.",
@@ -290,6 +312,28 @@ func (s *serverState) clearDomainMonitorLogs() map[string]any {
 }
 
 func (s *serverState) monitorLogContent() (string, string) {
+	return s.monitorLogContentWithLogread("")
+}
+
+func filterLogreadLines(raw, needle, label string) (string, string) {
+	if raw == "" {
+		return "", ""
+	}
+	var out strings.Builder
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.Contains(strings.ToLower(line), needle) {
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+	}
+	text := strings.TrimSpace(out.String())
+	if text == "" {
+		return "", ""
+	}
+	return text, label
+}
+
+func (s *serverState) monitorLogContentWithLogread(logreadAll string) (string, string) {
 	var blocks []string
 	var sourcePaths []string
 	paths := []string{
@@ -321,7 +365,12 @@ func (s *serverState) monitorLogContent() (string, string) {
 		}
 	}
 	if runtime.GOOS != "windows" {
-		if result := runTimeout(3*time.Second, "logread", "-e", "xray"); result["ok"] == true {
+		if logreadAll != "" {
+			if output, label := filterLogreadLines(logreadAll, "xray", "logread:xray"); output != "" {
+				blocks = append(blocks, output)
+				sourcePaths = append(sourcePaths, label)
+			}
+		} else if result := runTimeout(3*time.Second, "logread", "-l", "1500", "-e", "xray"); result["ok"] == true {
 			if output := strings.TrimSpace(fmt.Sprint(result["stdout"])); output != "" && output != "<nil>" {
 				blocks = append(blocks, output)
 				sourcePaths = append(sourcePaths, "logread:xray")
@@ -335,7 +384,7 @@ func (s *serverState) dnsmasqLogContent() (string, string) {
 	if runtime.GOOS == "windows" {
 		return "", ""
 	}
-	result := runTimeout(3*time.Second, "logread", "-e", "dnsmasq")
+	result := runTimeout(3*time.Second, "logread", "-l", "1500", "-e", "dnsmasq")
 	if result["ok"] != true {
 		return "", ""
 	}
@@ -347,7 +396,27 @@ func (s *serverState) dnsmasqLogContent() (string, string) {
 }
 
 func (s *serverState) dnsmasqMonitorInfo() map[string]any {
-	logqueries := strings.TrimSpace(fmt.Sprint(runTimeout(3*time.Second, "uci", "-q", "get", "dhcp.@dnsmasq[0].logqueries")["stdout"])) == "1"
+	s.dnsmasqLogQueriesMu.Lock()
+	if s.dnsmasqLogQueriesSet && time.Since(s.dnsmasqLogQueriesAt) < 60*time.Second {
+		val := s.dnsmasqLogQueriesVal
+		s.dnsmasqLogQueriesMu.Unlock()
+		return map[string]any{
+			"logqueries": val,
+			"source":     "logread:dnsmasq",
+			"hint":       "Если включить logqueries в dnsmasq, RuOpenRay сможет парсить строки query[...] и привязывать DNS-домены к IP LAN-клиента.",
+		}
+	}
+	s.dnsmasqLogQueriesMu.Unlock()
+
+	logqueries := false
+	if runtime.GOOS != "windows" {
+		logqueries = strings.TrimSpace(fmt.Sprint(runTimeout(3*time.Second, "uci", "-q", "get", "dhcp.@dnsmasq[0].logqueries")["stdout"])) == "1"
+	}
+	s.dnsmasqLogQueriesMu.Lock()
+	s.dnsmasqLogQueriesVal = logqueries
+	s.dnsmasqLogQueriesSet = true
+	s.dnsmasqLogQueriesAt = time.Now()
+	s.dnsmasqLogQueriesMu.Unlock()
 	return map[string]any{
 		"logqueries": logqueries,
 		"source":     "logread:dnsmasq",

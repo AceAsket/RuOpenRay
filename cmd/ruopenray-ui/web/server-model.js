@@ -22,12 +22,31 @@ export function createServerModel({
   escapeHtml,
   splitRouteValues
 }) {
+  let cachedUsageRulesRef = null;
+  let cachedUsageCounts = null;
+
+  function explicitUsageMap() {
+    const rules = routeRules();
+    if (cachedUsageCounts && cachedUsageRulesRef === rules) return cachedUsageCounts;
+    const map = new Map();
+    for (let i = 0; i < rules.length; i += 1) {
+      const t = rules[i]?.outboundTag;
+      if (t) map.set(t, (map.get(t) || 0) + 1);
+    }
+    cachedUsageRulesRef = rules;
+    cachedUsageCounts = map;
+    return map;
+  }
+
   function explicitOutboundUsage(tag) {
-    return routeRules().filter((rule) => rule.outboundTag === tag).length;
+    return explicitUsageMap().get(tag) || 0;
   }
 
   function outboundUsage(tag) {
-    return routeRules().filter((rule) => rule.outboundTag === tag || (rule.outboundTag === 'proxy' && activeProxyTag() === tag)).length;
+    const map = explicitUsageMap();
+    const direct = map.get(tag) || 0;
+    const viaAlias = tag && activeProxyTag() === tag ? (map.get('proxy') || 0) : 0;
+    return tag === 'proxy' ? direct : direct + viaAlias;
   }
 
   function serverStats() {

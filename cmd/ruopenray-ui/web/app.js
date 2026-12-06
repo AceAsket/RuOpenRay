@@ -1938,12 +1938,29 @@ function loadingDashboard() {
 const settingsView = createSettingsView({ state, byteSize, escapeHtml });
 const { settingsPanel } = settingsView;
 
+let cachedDraftRaw = null;
+let cachedDraftNormalized = '';
+let cachedDraftParsed = null;
+let cachedAppliedRaw = null;
+let cachedAppliedParsed = null;
+let cachedPendingAppliedRaw = null;
+let cachedPendingDraftRaw = null;
+let cachedPendingItems = [];
+let cachedHotRoutingLabel = '';
+
 function normalizedConfigDraftText() {
+  const raw = state.jsonDraft || '';
+  if (raw === cachedDraftRaw) return cachedDraftNormalized;
+  cachedDraftRaw = raw;
   try {
-    return JSON.stringify(JSON.parse(state.jsonDraft || '{}'), null, 2);
+    const parsed = JSON.parse(raw || '{}');
+    cachedDraftParsed = parsed;
+    cachedDraftNormalized = JSON.stringify(parsed, null, 2);
   } catch {
-    return state.jsonDraft || '';
+    cachedDraftParsed = null;
+    cachedDraftNormalized = raw;
   }
+  return cachedDraftNormalized;
 }
 
 function configHasUnappliedChanges() {
@@ -1951,8 +1968,16 @@ function configHasUnappliedChanges() {
 }
 
 function parseConfigText(text) {
+  const raw = text || '';
+  if (raw === state.appliedConfigText && raw === cachedAppliedRaw) return cachedAppliedParsed;
+  if (raw === state.jsonDraft && raw === cachedDraftRaw) return cachedDraftParsed;
   try {
-    return JSON.parse(text || '{}');
+    const parsed = JSON.parse(raw || '{}');
+    if (raw === state.appliedConfigText) {
+      cachedAppliedRaw = raw;
+      cachedAppliedParsed = parsed;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -1990,12 +2015,31 @@ function configTagDiff(beforeTags, afterTags) {
   return parts.join(' · ');
 }
 
-function pendingXrayChangeItems() {
-  if (!configHasUnappliedChanges()) return [];
-  const before = parseConfigText(state.appliedConfigText);
-  const after = parseConfigText(normalizedConfigDraftText());
-  if (!after) return ['Xray: черновик JSON не читается, сначала исправьте синтаксис'];
-  if (!before) return ['Xray: будет применен новый черновик конфигурации'];
+function computePendingXrayDiff() {
+  const applied = state.appliedConfigText || '';
+  const draft = state.jsonDraft || '';
+  if (applied === cachedPendingAppliedRaw && draft === cachedPendingDraftRaw) {
+    return { items: cachedPendingItems, hotLabel: cachedHotRoutingLabel };
+  }
+  cachedPendingAppliedRaw = applied;
+  cachedPendingDraftRaw = draft;
+  if (!configHasUnappliedChanges()) {
+    cachedPendingItems = [];
+    cachedHotRoutingLabel = '';
+    return { items: cachedPendingItems, hotLabel: cachedHotRoutingLabel };
+  }
+  const before = parseConfigText(applied);
+  const after = parseConfigText(draft);
+  if (!after) {
+    cachedPendingItems = ['Xray: черновик JSON не читается, сначала исправьте синтаксис'];
+    cachedHotRoutingLabel = '';
+    return { items: cachedPendingItems, hotLabel: cachedHotRoutingLabel };
+  }
+  if (!before) {
+    cachedPendingItems = ['Xray: будет применен новый черновик конфигурации'];
+    cachedHotRoutingLabel = '';
+    return { items: cachedPendingItems, hotLabel: cachedHotRoutingLabel };
+  }
 
   const items = [];
   const beforeProxyTags = configProxyTags(before);
@@ -2027,7 +2071,13 @@ function pendingXrayChangeItems() {
   if (!sameJsonValue(before?.log, after?.log)) items.push('Xray: настройки логирования изменены');
   if (!sameJsonValue(before?.observatory, after?.observatory) || !sameJsonValue(before?.burstObservatory, after?.burstObservatory)) items.push('Xray: наблюдение серверов изменено');
 
-  return items.length ? items : ['Xray: черновик конфигурации отличается от примененной версии'];
+  cachedPendingItems = items.length ? items : ['Xray: черновик конфигурации отличается от примененной версии'];
+  cachedHotRoutingLabel = hotRoutingChangeLabel(before, after) || '';
+  return { items: cachedPendingItems, hotLabel: cachedHotRoutingLabel };
+}
+
+function pendingXrayChangeItems() {
+  return computePendingXrayDiff().items;
 }
 
 function firewallHasUnappliedChanges() {
@@ -2092,10 +2142,11 @@ function pendingChangesBanner() {
     ? firewallPendingReasons(state.firewallStatus || {})
     : [];
   const visibleFirewallReasons = firewallReasons.slice(0, 4);
-  const xrayReasons = pendingXrayChangeItems();
+  const pendingDiff = configDirty ? computePendingXrayDiff() : { items: [], hotLabel: '' };
+  const xrayReasons = pendingDiff.items;
   const visibleXrayReasons = xrayReasons.slice(0, 5);
   const changeItems = [
-    configDirty ? hotRoutingChangeLabel(parseConfigText(state.appliedConfigText), parseConfigText(state.jsonDraft)) : '',
+    configDirty ? pendingDiff.hotLabel : '',
     firewallDirty ? 'Firewall: nftables и policy routing применятся без перезапуска Xray' : '',
     ...visibleXrayReasons,
     firewallDirty ? `Firewall: ${visibleFirewallReasons.join(' · ') || 'выбранные настройки перехвата будут применены в nftables'}` : '',
@@ -2384,6 +2435,15 @@ function handleTabLoaded(tab) {
   if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
   if (tab === 'servers' && state.serversView === 'warp') void v075Actions.refreshWarpStatus();
   if (tab === 'diagnostics' && state.diagnosticsView === 'doctor') void v075Actions.runDoctor();
+  if (tab === 'diagnostics' && ['domains', 'devices'].includes(state.diagnosticsView) && !state.domainMonitor) {
+    void refreshDomainMonitor(false);
+  }
+  if (tab === 'diagnostics' && state.diagnosticsView === 'live' && !state.logs) {
+    void refreshLogs(false);
+  }
+  if (tab === 'settings' && state.settingsView === 'storage' && !state.storageReport) {
+    void refreshStorageReport();
+  }
   if (tab === 'settings' && state.settingsView === 'security') {
     void refreshReadOnlyToken();
     void refreshTLSSettings();
@@ -3186,167 +3246,201 @@ function bind() {
       }
     });
   }
-  bindSettingsControls({
-    state,
-    render,
-    setUiTheme,
-    installPasswordStorageKey,
-    githubInstallCommand,
+  document.querySelectorAll('[data-ui-theme]').forEach((button) => {
+    button.addEventListener('click', () => setUiTheme(button.dataset.uiTheme));
   });
-  bindGeoControls({
-    state,
-    render,
-    toggleGeoSourceEnabled,
-    removeGeoSource,
-    editGeoPreset,
-    resetGeoPresetOverride,
-    editGeoSource,
-    cancelGeoSourceEdit,
-    deleteGeoFile,
-    toggleGeoListEnabled,
-    removeGeoList,
-    editGeoList,
-    cancelGeoListEdit,
-    loadGeoCatalog,
-    openGeoCatalogCategory,
-    saveGeoCatalogCategory,
-    addGeoListToRouting,
-  });
-  bindDeviceControls({
-    state,
-    render,
-    updateDeviceRule,
-    removeDeviceRule,
-  });
-  bindDnsControls({
-    state,
-    render,
-    removeDnsServer,
-    moveDnsServer,
-    prioritizeDohDnsServers,
-    editDnsHost,
-    removeDnsHost,
-    editDnsPolicy,
-    setDnsModeDraft,
-  });
-  bindRoutingControls({
-    state,
-    render,
-    addRoutingPreset,
-    editRoutingPreset,
-    deleteCustomRoutePreset,
-    deleteRoutePresetSource,
-    toggleRoutePresetSource,
-    updateRoutePresetSources,
-    removeRoutingRule,
-    removeRoutingRuleRange,
-    disableRoutingRule,
-    disableRoutingRuleRange,
-    removeSelectedRoutingRules,
-    disableSelectedRoutingRules,
-    restoreDisabledRouteRule,
-    deleteDisabledRouteRule,
-    moveRoutingRule,
-    moveRoutingRuleInsideGroup,
-    reorderRoutingRuleInsideGroup,
-    moveRoutingRuleRange,
-    toggleRouteRuleSelection,
-    toggleRouteRuleSelectionIndexes,
-    setRouteDefaultLast: routingActions.setRouteDefaultLast,
-    isRuOpenRayManagedRoute,
-    groupRoutingRuleWithNext,
-    renameRoutingRuleGroup,
-    openRoutingRuleGroupEditor,
-    openRoutingRuleEditor,
-    duplicateRoutingRule,
-    setBitTorrentPolicy,
-    explainRouteRemote: async (target, context = {}) => {
-      state.routeExplainLoading = true;
-      state.routeExplainRemote = null;
-      render();
-      try {
-        state.routeExplainRemote = await request('/api/routing/explain', {
-          method: 'POST',
-          body: JSON.stringify({
-            target,
-            network: context.network || '',
-            port: context.port || '',
-            source: context.source || '',
-            inbound: context.inbound || '',
-            protocol: context.protocol || '',
-            config: state.config || {},
-          }),
-        });
-      } catch (error) {
-        state.routeExplainRemote = { ok: false, error: error.message || 'Не удалось выполнить route_explain' };
-      } finally {
-        state.routeExplainLoading = false;
-        render();
-      }
-    },
-    openRouteBalancerDialog,
-    removeRouteBalancer,
-    setFirewallBypassMode,
-    setFirewallRouterMode,
-    setFirewallDeviceMode,
-    toggleFirewallDevice,
-    reorderRoutingRule,
-    reorderRoutingRuleRange,
-    routeRules,
-    describeRouteRule,
-    routeTargetFlagMarkup,
-    routeTargetStatus,
-    updateRoutingTarget,
-    updateRoutingTargetRange,
-    removeOutbound,
-    openServerEditor,
-    setServerEditCountry,
-    updateServerEditField,
-    setSubscriptionScheduleEnabled,
-    routeAllToOutbound,
-    checkServers,
-    setSnifferDraft,
-    setQuicPolicy,
-    currentSnifferSettings,
-    setFirewallPortMode,
-    setFirewallBlockQuic,
-    setFirewallKillSwitchEnabled,
-    setFirewallKillSwitchDomainMode,
-    setFirewallKillSwitchDeviceMode,
-    toggleFirewallKillSwitchDevice,
-    setFirewallKillSwitchTargets,
-    applyLeaseSearch,
-    setRouteBalancerSelector,
-    moveRouteBalancerSelector,
-    balancerOptions,
-  });
-  bindDiagnosticsControls({
-    state,
-    render,
-    domainMonitorFilterStorageKey,
-    activeProxyTag,
-    runDpiDiagnostics,
-    probeMonitoredDomain,
-    focusSniResult,
-    refreshLogs,
-    configureLogTimer,
-    scrollLogsToBottom,
-  });
-  bindProfileControls({ state, render, activateProfile, openProfileEditor, deleteProfile, downloadProfile });
-  bindConfigControls({ state, scheduleServerDraftSave });
-  bindImportControls({ state, render });
-  bindB4Controls({ state });
-  bindServerCheckControls({ state, render });
-  firewallMapController.bind();
-  v075Actions.bindControls();
-  document.querySelectorAll('[data-server-mode-field]').forEach((input) => {
-    input.addEventListener('input', () => updateServerModeField(input));
-    input.addEventListener('change', () => {
-      updateServerModeField(input);
-      if (input.dataset.serverModeField === 'enabled') setServerModeEnabled(input.checked);
-      else render();
+  const activeTab = state.tab;
+  const hasRoutingDialog = Boolean(
+    state.routeRuleDialog || state.routeBalancerDialog || state.routePresetDialog ||
+    state.routeTargetReplaceDialog || state.selectedRouteGroupDialog
+  );
+  if (activeTab === 'settings' || activeTab === 'setup') {
+    bindSettingsControls({
+      state,
+      render,
+      setUiTheme,
+      installPasswordStorageKey,
+      githubInstallCommand,
     });
-  });
+  }
+  if (activeTab === 'routing' && state.routingView === 'geo') {
+    bindGeoControls({
+      state,
+      render,
+      toggleGeoSourceEnabled,
+      removeGeoSource,
+      editGeoPreset,
+      resetGeoPresetOverride,
+      editGeoSource,
+      cancelGeoSourceEdit,
+      deleteGeoFile,
+      toggleGeoListEnabled,
+      removeGeoList,
+      editGeoList,
+      cancelGeoListEdit,
+      loadGeoCatalog,
+      openGeoCatalogCategory,
+      saveGeoCatalogCategory,
+      addGeoListToRouting,
+    });
+  }
+  if (activeTab === 'devices' || (activeTab === 'routing' && state.routingView === 'devices')) {
+    bindDeviceControls({
+      state,
+      render,
+      updateDeviceRule,
+      removeDeviceRule,
+    });
+  }
+  if (activeTab === 'dns') {
+    bindDnsControls({
+      state,
+      render,
+      removeDnsServer,
+      moveDnsServer,
+      prioritizeDohDnsServers,
+      editDnsHost,
+      removeDnsHost,
+      editDnsPolicy,
+      setDnsModeDraft,
+    });
+  }
+  if (activeTab === 'routing' || activeTab === 'servers' || activeTab === 'dashboard' || hasRoutingDialog) {
+    bindRoutingControls({
+      state,
+      render,
+      addRoutingPreset,
+      editRoutingPreset,
+      deleteCustomRoutePreset,
+      deleteRoutePresetSource,
+      toggleRoutePresetSource,
+      updateRoutePresetSources,
+      removeRoutingRule,
+      removeRoutingRuleRange,
+      disableRoutingRule,
+      disableRoutingRuleRange,
+      removeSelectedRoutingRules,
+      disableSelectedRoutingRules,
+      restoreDisabledRouteRule,
+      deleteDisabledRouteRule,
+      moveRoutingRule,
+      moveRoutingRuleInsideGroup,
+      reorderRoutingRuleInsideGroup,
+      moveRoutingRuleRange,
+      toggleRouteRuleSelection,
+      toggleRouteRuleSelectionIndexes,
+      setRouteDefaultLast: routingActions.setRouteDefaultLast,
+      isRuOpenRayManagedRoute,
+      groupRoutingRuleWithNext,
+      renameRoutingRuleGroup,
+      openRoutingRuleGroupEditor,
+      openRoutingRuleEditor,
+      duplicateRoutingRule,
+      setBitTorrentPolicy,
+      explainRouteRemote: async (target, context = {}) => {
+        state.routeExplainLoading = true;
+        state.routeExplainRemote = null;
+        render();
+        try {
+          state.routeExplainRemote = await request('/api/routing/explain', {
+            method: 'POST',
+            body: JSON.stringify({
+              target,
+              network: context.network || '',
+              port: context.port || '',
+              source: context.source || '',
+              inbound: context.inbound || '',
+              protocol: context.protocol || '',
+              config: state.config || {},
+            }),
+          });
+        } catch (error) {
+          state.routeExplainRemote = { ok: false, error: error.message || 'Не удалось выполнить route_explain' };
+        } finally {
+          state.routeExplainLoading = false;
+          render();
+        }
+      },
+      openRouteBalancerDialog,
+      removeRouteBalancer,
+      setFirewallBypassMode,
+      setFirewallRouterMode,
+      setFirewallDeviceMode,
+      toggleFirewallDevice,
+      reorderRoutingRule,
+      reorderRoutingRuleRange,
+      routeRules,
+      describeRouteRule,
+      routeTargetFlagMarkup,
+      routeTargetStatus,
+      updateRoutingTarget,
+      updateRoutingTargetRange,
+      removeOutbound,
+      openServerEditor,
+      setServerEditCountry,
+      updateServerEditField,
+      setSubscriptionScheduleEnabled,
+      routeAllToOutbound,
+      checkServers,
+      setSnifferDraft,
+      setQuicPolicy,
+      currentSnifferSettings,
+      setFirewallPortMode,
+      setFirewallBlockQuic,
+      setFirewallKillSwitchEnabled,
+      setFirewallKillSwitchDomainMode,
+      setFirewallKillSwitchDeviceMode,
+      toggleFirewallKillSwitchDevice,
+      setFirewallKillSwitchTargets,
+      applyLeaseSearch,
+      setRouteBalancerSelector,
+      moveRouteBalancerSelector,
+      balancerOptions,
+    });
+  }
+  if (activeTab === 'diagnostics' || activeTab === 'dashboard') {
+    bindDiagnosticsControls({
+      state,
+      render,
+      domainMonitorFilterStorageKey,
+      activeProxyTag,
+      runDpiDiagnostics,
+      probeMonitoredDomain,
+      focusSniResult,
+      refreshLogs,
+      configureLogTimer,
+      scrollLogsToBottom,
+    });
+  }
+  if (activeTab === 'profiles') {
+    bindProfileControls({ state, render, activateProfile, openProfileEditor, deleteProfile, downloadProfile });
+  }
+  if (activeTab === 'config' || (activeTab === 'dashboard' && state.configExpanded)) {
+    bindConfigControls({ state, scheduleServerDraftSave });
+  }
+  if (state.importDialog || activeTab === 'servers' || activeTab === 'setup') {
+    bindImportControls({ state, render });
+  }
+  if (activeTab === 'compat') {
+    bindB4Controls({ state });
+  }
+  if (activeTab === 'servers' || activeTab === 'dashboard') {
+    bindServerCheckControls({ state, render });
+  }
+  if (activeTab === 'routing' && state.routingView === 'map') {
+    firewallMapController.bind();
+  }
+  v075Actions.bindControls();
+  if (activeTab === 'serverMode') {
+    document.querySelectorAll('[data-server-mode-field]').forEach((input) => {
+      input.addEventListener('input', () => updateServerModeField(input));
+      input.addEventListener('change', () => {
+        updateServerModeField(input);
+        if (input.dataset.serverModeField === 'enabled') setServerModeEnabled(input.checked);
+        else render();
+      });
+    });
+  }
   document.querySelectorAll('[data-server-mode-access-base]').forEach((select) => {
     select.addEventListener('change', () => setServerModeAccessMode(select));
   });

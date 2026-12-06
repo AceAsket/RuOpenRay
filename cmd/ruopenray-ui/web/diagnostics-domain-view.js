@@ -246,8 +246,8 @@ function diagnosticsDomainView() {
   `;
 }
 
-function domainMonitorFilterBar() {
-  const counts = domainMonitorFilterCounts();
+function domainMonitorFilterBar(precomputedCounts = null) {
+  const counts = precomputedCounts || domainMonitorFilterCounts();
   const filters = [
     ['domains', 'Домены', counts.domains],
     ['anomalies', 'Проблемные', counts.anomalies],
@@ -470,13 +470,46 @@ function domainMonitorItemHtml(item, { event = false } = {}) {
   </article>`;
 }
 
+function sortDomainRows(rows) {
+  if (state.domainMonitorSort === 'last') return rows.sort((a, b) => (b.lastSeenTs || 0) - (a.lastSeenTs || 0));
+  if (state.domainMonitorSort === 'name') {
+    return rows.sort((a, b) => {
+      const ha = String(domainMonitorHost(a));
+      const hb = String(domainMonitorHost(b));
+      return ha < hb ? -1 : ha > hb ? 1 : 0;
+    });
+  }
+  return rows.sort((a, b) => (b.hits || 0) - (a.hits || 0));
+}
+
+function buildDeviceDomainMap() {
+  const query = String(state.domainMonitorQuery || '').trim().toLowerCase();
+  const rows = domainMonitorRows();
+  const byDevice = new Map();
+  for (let i = 0; i < rows.length; i += 1) {
+    const item = rows[i];
+    if (!domainMonitorMatchesFilter(item) || !domainMonitorMatchesQuery(item, query)) continue;
+    const rawClients = Array.isArray(item.clients) && item.clients.length
+      ? item.clients
+      : [item.client || item.ip || 'router'];
+    for (let j = 0; j < rawClients.length; j += 1) {
+      const key = String(rawClients[j] || 'router').trim() || 'router';
+      let bucket = byDevice.get(key);
+      if (!bucket) {
+        bucket = [];
+        byDevice.set(key, bucket);
+      }
+      bucket.push(item);
+    }
+  }
+  return byDevice;
+}
+
 function domainMonitorDeviceDomainRows(deviceKey) {
   const query = String(state.domainMonitorQuery || '').trim().toLowerCase();
   const rows = domainMonitorRows()
     .filter((item) => domainMonitorMatchesDevice(item, deviceKey) && domainMonitorMatchesFilter(item) && domainMonitorMatchesQuery(item, query));
-  if (state.domainMonitorSort === 'last') return rows.sort((a, b) => (b.lastSeenTs || 0) - (a.lastSeenTs || 0));
-  if (state.domainMonitorSort === 'name') return rows.sort((a, b) => String(domainMonitorHost(a)).localeCompare(String(domainMonitorHost(b))));
-  return rows.sort((a, b) => (b.hits || 0) - (a.hits || 0));
+  return sortDomainRows(rows);
 }
 
 function domainMonitorSample(item = {}) {
@@ -529,16 +562,21 @@ function domainMonitorDeviceRowsHtml(rows) {
   </div>`;
 }
 
-function domainMonitorRowsHtml(monitored, fallbackRows, rows) {
+function domainMonitorRowsHtml(monitored, fallbackRows, rows, eventsList = null) {
   const windowSize = ['compact', 'medium', 'large'].includes(state.domainMonitorListWindow || state.domainMonitorEventWindow) ? (state.domainMonitorListWindow || state.domainMonitorEventWindow) : 'medium';
   if (state.domainMonitorMode === 'devices') {
     const selected = selectedDomainMonitorDevice();
     const devices = monitoredDevices();
+    const deviceDomainMap = buildDeviceDomainMap();
     const deviceHtml = devices.slice(0, 80).map((item) => {
       const deviceKey = item.ip || 'router';
       const expanded = Boolean(state.domainMonitorExpandedDevices?.[deviceKey]);
-      const deviceRows = domainMonitorDeviceDomainRows(deviceKey);
-      const protocols = new Set(deviceRows.flatMap((row) => domainMonitorProtocols(row)));
+      const rawDeviceRows = deviceDomainMap.get(deviceKey) || [];
+      const deviceRows = expanded ? sortDomainRows([...rawDeviceRows]) : rawDeviceRows;
+      const protocols = new Set();
+      for (let i = 0; i < rawDeviceRows.length; i += 1) {
+        for (const proto of domainMonitorProtocols(rawDeviceRows[i])) protocols.add(proto);
+      }
       return `<article class="domain-monitor-device ${selected?.ip === deviceKey ? 'active' : ''} ${expanded ? 'expanded' : ''}" data-domain-device-card="${escapeHtml(deviceKey)}" role="button" tabindex="0">
       <button class="domain-monitor-device-toggle" type="button" data-domain-device-toggle="${escapeHtml(deviceKey)}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? '▾' : '▸'}</button>
       <div class="domain-monitor-kind">LAN</div>
@@ -559,7 +597,7 @@ function domainMonitorRowsHtml(monitored, fallbackRows, rows) {
     return `<div class="domain-monitor-scroll-window ${windowSize} devices">${deviceHtml}</div>`;
   }
   if (state.domainMonitorMode === 'events') {
-    const events = monitoredEvents();
+    const events = eventsList || monitoredEvents();
     return `<div class="domain-monitor-scroll-window domain-monitor-events-window ${windowSize} events">
       ${events.slice(0, 220).map((item) => domainMonitorItemHtml(item, { event: true })).join('') || '<p class="muted">Живых событий пока нет. Нажмите Start и проверьте, что access-логирование включено.</p>'}
     </div>`;
@@ -587,14 +625,17 @@ function diagnosticsDomainMonitorView() {
   const monitored = monitoredDomains();
   const selectedDevice = selectedDomainMonitorDevice();
   const stats = monitor?.stats || {};
-  const fallbackRows = aggregateLogDomains();
-  const rows = domainDiagnosticRows();
+  const fallbackRows = !monitored.length && state.domainMonitorFilter === 'all' ? aggregateLogDomains() : [];
+  const rows = !monitored.length && !fallbackRows.length ? domainDiagnosticRows() : [];
   const sourcePath = monitor?.sourcePath ? ` · ${monitor.sourcePath}` : '';
   const running = monitor?.running;
   const filterCounts = domainMonitorFilterCounts();
-  const topRealDomain = domainMonitorRows()
-    .filter((item) => domainMonitorMatchesFilter(item, 'domains'))
-    .sort((a, b) => (b.hits || 0) - (a.hits || 0))[0];
+  let topRealDomain = null;
+  for (const item of domainMonitorRows()) {
+    if (!domainMonitorMatchesFilter(item, 'domains')) continue;
+    if (!topRealDomain || (item.hits || 0) > (topRealDomain.hits || 0)) topRealDomain = item;
+  }
+  const eventsList = (selectedDevice || state.domainMonitorMode === 'events') ? monitoredEvents() : null;
   const filterActive = Boolean(String(state.domainMonitorQuery || '').trim()) || state.domainMonitorFilter !== 'all' || Boolean(selectedDevice);
   return `
     <section class="panel">
@@ -619,12 +660,12 @@ function diagnosticsDomainMonitorView() {
         ${stat('События', stats.total || 0, `${stats.tcp || 0} TCP · ${stats.udp || 0} UDP`)}
         ${stat('Домены', filterCounts.domains || monitored.length || 0, topRealDomain ? `топ: ${topRealDomain.host} (${topRealDomain.hits})` : 'ожидаю доменные события')}
       </section>
-      ${domainMonitorFilterBar()}
+      ${domainMonitorFilterBar(filterCounts)}
       ${selectedDevice ? `<div class="domain-monitor-device-filter">
         <div>
           <span>События выбранного устройства</span>
           <strong>${escapeHtml(selectedDevice.name || selectedDevice.ip)}</strong>
-          <small>${escapeHtml(selectedDevice.ip)} · ${Number(monitoredEvents().length || 0).toLocaleString('ru-RU')} событий в текущем фильтре</small>
+          <small>${escapeHtml(selectedDevice.ip)} · ${Number(eventsList?.length || 0).toLocaleString('ru-RU')} событий в текущем фильтре</small>
         </div>
         <button class="btn secondary compact" data-domain-clear-device>Показать все устройства</button>
       </div>` : ''}
@@ -651,7 +692,7 @@ function diagnosticsDomainMonitorView() {
         <div>
           <strong>${state.domainMonitorMode === 'events' ? 'Окно событий' : 'Окно списка'}</strong>
           <span>${state.domainMonitorMode === 'events'
-            ? `${Number(monitoredEvents().length || 0).toLocaleString('ru-RU')} событий в текущем фильтре${state.domainMonitorPaused ? ' · обновление на паузе' : ''}`
+            ? `${Number(eventsList?.length || 0).toLocaleString('ru-RU')} событий в текущем фильтре${state.domainMonitorPaused ? ' · обновление на паузе' : ''}`
             : `Список прокручивается отдельно от страницы${state.domainMonitorPaused ? ' · обновление на паузе' : ''}`}</span>
         </div>
         <div class="domain-monitor-events-actions">
@@ -666,7 +707,7 @@ function diagnosticsDomainMonitorView() {
         </div>
       </div>
       <div class="diagnostic-list domain-monitor-list">
-        ${domainMonitorRowsHtml(monitored, fallbackRows, rows)}
+        ${domainMonitorRowsHtml(monitored, fallbackRows, rows, eventsList)}
       </div>
     </section>
   `;

@@ -339,6 +339,9 @@ func SystemDiskInfo() map[string]any {
 }
 
 func DiskInfo(path string) map[string]any {
+	if info, ok := diskInfoPlatform(path); ok {
+		return info
+	}
 	target := path
 	if _, err := os.Stat(target); err != nil {
 		target = filepath.Dir(target)

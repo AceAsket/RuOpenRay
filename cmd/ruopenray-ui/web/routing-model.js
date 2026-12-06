@@ -404,14 +404,55 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
     ];
   }
   
+  let cachedProxyTagsOutbounds = null;
+  let cachedProxyTagsPools = null;
+  let cachedProxyTagsSet = null;
+
+  function currentProxyTagsSet() {
+    const outbounds = state.config?.outbounds || null;
+    const pools = state.subscriptionPools || null;
+    if (cachedProxyTagsSet && cachedProxyTagsOutbounds === outbounds && cachedProxyTagsPools === pools) {
+      return cachedProxyTagsSet;
+    }
+    const set = new Set(['proxy']);
+    for (const item of proxyOutbounds()) {
+      if (item?.tag) set.add(item.tag);
+    }
+    for (const pool of Array.isArray(pools) ? pools : []) {
+      if (pool?.tag) set.add(pool.tag);
+    }
+    cachedProxyTagsOutbounds = outbounds;
+    cachedProxyTagsPools = pools;
+    cachedProxyTagsSet = set;
+    return set;
+  }
+
+  let cachedStaticPresetSources = null;
+  function staticPresetSourceByJson() {
+    if (cachedStaticPresetSources) return cachedStaticPresetSources;
+    const map = new Map();
+    for (const preset of Object.values(routePresets || {})) {
+      if (preset?.rule) {
+        const key = JSON.stringify(preset.rule);
+        if (!map.has(key)) map.set(key, `Подборка: ${preset.title}`);
+      }
+    }
+    for (const bundle of Object.values(routeBundles || {})) {
+      for (const item of bundle?.rules || []) {
+        const key = JSON.stringify(item);
+        if (!map.has(key)) map.set(key, `Подборка: ${bundle.title}`);
+      }
+    }
+    cachedStaticPresetSources = map;
+    return map;
+  }
+
   function routeCategoryForRule(rule) {
     if (isRuOpenRayManagedRoute(rule)) return 'other';
     if (!rule?.outboundTag && rule?.balancerTag) return 'proxy';
     const outbound = rule?.outboundTag || '';
     if (isAmneziaDirectTag(outbound)) return 'other';
-    const subscriptionTags = (state.subscriptionPools || []).map((pool) => pool?.tag).filter(Boolean);
-    const proxyTags = new Set(['proxy', ...proxyOutbounds().map((item) => item?.tag).filter(Boolean), ...subscriptionTags]);
-    if (proxyTags.has(outbound)) return 'proxy';
+    if (currentProxyTagsSet().has(outbound)) return 'proxy';
     if (outbound === 'direct' || outbound === 'direct-b4') return 'direct';
     if (outbound === 'block') return 'block';
     return 'other';
@@ -419,13 +460,10 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
 
   function routeRuleSource(rule) {
     if (isRuOpenRayManagedRoute(rule)) return 'Служебное правило RuOpenRay';
-    const encoded = JSON.stringify(rule || {});
-    for (const [key, preset] of Object.entries(routePresets)) {
-      if (JSON.stringify(preset.rule) === encoded) return `Подборка: ${preset.title}`;
-    }
-    for (const [key, bundle] of Object.entries(routeBundles)) {
-      const match = (bundle.rules || []).some((item) => JSON.stringify(item) === encoded);
-      if (match) return `Подборка: ${bundle.title}`;
+    const staticSources = staticPresetSourceByJson();
+    if (staticSources.size > 0) {
+      const matched = staticSources.get(JSON.stringify(rule || {}));
+      if (matched) return matched;
     }
     if (Array.isArray(rule?.source) && rule.source.length) return 'Устройство LAN';
     if (state.routeNames[routeRuleKey(rule)]) return 'Пользовательское правило';

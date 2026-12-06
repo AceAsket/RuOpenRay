@@ -18,12 +18,17 @@ func (s *serverState) configDraftPath() string {
 func (s *serverState) readConfigDraft() map[string]any {
 	s.draftMu.Lock()
 	defer s.draftMu.Unlock()
-	result := s.readConfigDraftLocked()
-	if body, err := os.ReadFile(s.cfg.ActiveConfig); err == nil {
+	activeBody, activeErr := os.ReadFile(s.cfg.ActiveConfig)
+	activeRev := ""
+	if activeErr == nil {
+		activeRev = draftRevision(activeBody)
+	}
+	result := s.readConfigDraftLockedWithActive(activeRev)
+	if activeErr == nil {
 		var active map[string]any
-		if json.Unmarshal(body, &active) == nil && active != nil {
+		if json.Unmarshal(activeBody, &active) == nil && active != nil {
 			result["activeConfig"] = active
-			result["activeRevision"] = draftRevision(body)
+			result["activeRevision"] = activeRev
 		}
 	}
 	return result
@@ -35,11 +40,15 @@ func draftRevision(body []byte) string {
 }
 
 func (s *serverState) readConfigDraftLocked() map[string]any {
+	return s.readConfigDraftLockedWithActive(s.activeConfigRevision())
+}
+
+func (s *serverState) readConfigDraftLockedWithActive(activeRev string) map[string]any {
 	path := s.configDraftPath()
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return map[string]any{"ok": true, "exists": false, "revision": "", "activeRevision": s.activeConfigRevision()}
+			return map[string]any{"ok": true, "exists": false, "revision": "", "activeRevision": activeRev}
 		}
 		return map[string]any{"ok": false, "exists": false, "error": err.Error()}
 	}
@@ -60,7 +69,7 @@ func (s *serverState) readConfigDraftLocked() map[string]any {
 		"updatedAt":      info.ModTime().Format(time.RFC3339),
 		"path":           path,
 		"revision":       draftRevision(body),
-		"activeRevision": s.activeConfigRevision(),
+		"activeRevision": activeRev,
 	}
 }
 

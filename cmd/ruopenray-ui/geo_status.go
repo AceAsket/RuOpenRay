@@ -19,6 +19,10 @@ func geoFileInfo(path string) map[string]any {
 	return map[string]any{"exists": true, "path": path, "size": info.Size(), "modifiedAt": info.ModTime().Format(time.RFC3339)}
 }
 
+func (s *serverState) cachedGeoStatus() map[string]any {
+	return s.geoStatusCache.get(30*time.Second, s.geoStatus)
+}
+
 func (s *serverState) geoStatus() map[string]any {
 	extras := []map[string]any{}
 	for _, preset := range s.geoPresets() {

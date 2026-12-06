@@ -380,6 +380,10 @@ func sameStringSet(left, right []string) bool {
 	return true
 }
 
+func (s *serverState) cachedFirewallStatus() map[string]any {
+	return s.firewallStatusCache.get(8*time.Second, s.firewallStatus)
+}
+
 func (s *serverState) firewallStatus() map[string]any {
 	nftExists := false
 	nftBody := ""

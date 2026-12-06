@@ -61,9 +61,31 @@ func (s *serverState) writeActiveProfileName(name string) error {
 	return writeFileAtomic(s.activeProfilePath(), []byte(clean+"\n"), 0o600)
 }
 
+var (
+	profileNameCleanPattern = regexp.MustCompile(`[^\p{L}\p{M}\p{N}._-]+`)
+	outboundTagCleanPattern = regexp.MustCompile(`[^A-Za-z0-9._:-]+`)
+)
+
+func (s *serverState) countProfiles() int {
+	entries, err := os.ReadDir(s.cfg.ProfilesDir)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			count++
+		}
+	}
+	return count
+}
+
 func (s *serverState) listProfiles() ([]profileInfo, error) {
-	activeBody, _ := os.ReadFile(s.cfg.ActiveConfig)
 	activeName := s.readActiveProfileName()
+	var activeBody []byte
+	if activeName == "" {
+		activeBody, _ = os.ReadFile(s.cfg.ActiveConfig)
+	}
 	entries, err := os.ReadDir(s.cfg.ProfilesDir)
 	if err != nil {
 		return nil, err
@@ -73,15 +95,15 @@ func (s *serverState) listProfiles() ([]profileInfo, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		path := filepath.Join(s.cfg.ProfilesDir, entry.Name())
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		body, _ := os.ReadFile(path)
 		name := strings.TrimSuffix(entry.Name(), ".json")
 		active := name == activeName
 		if activeName == "" {
+			path := filepath.Join(s.cfg.ProfilesDir, entry.Name())
+			body, _ := os.ReadFile(path)
 			active = bytes.Equal(bytes.TrimSpace(body), bytes.TrimSpace(activeBody))
 		}
 		profiles = append(profiles, profileInfo{
@@ -99,12 +121,11 @@ func (s *serverState) listProfiles() ([]profileInfo, error) {
 }
 
 func cleanProfileName(name string) string {
-	re := regexp.MustCompile(`[^\p{L}\p{M}\p{N}._-]+`)
 	base := filepath.Base(strings.TrimSpace(name))
 	if base == "." {
 		base = ""
 	}
-	clean := re.ReplaceAllString(base, "-")
+	clean := profileNameCleanPattern.ReplaceAllString(base, "-")
 	if clean == "" {
 		clean = "profile"
 	}
@@ -131,7 +152,7 @@ func outboundTagFallback(value string) string {
 	}
 	clean = strings.TrimPrefix(clean, "outbound:")
 	clean = strings.TrimPrefix(clean, "balancer:")
-	clean = regexp.MustCompile(`[^A-Za-z0-9._:-]+`).ReplaceAllString(clean, "-")
+	clean = outboundTagCleanPattern.ReplaceAllString(clean, "-")
 	clean = strings.Trim(clean, "-_.:")
 	if len(clean) > 96 {
 		clean = clean[:96]

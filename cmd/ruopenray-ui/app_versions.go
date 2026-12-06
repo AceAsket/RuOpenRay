@@ -11,9 +11,11 @@ type releaseVersion struct {
 	pre     []string
 }
 
+var releaseVersionPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$`)
+
 func parseReleaseVersion(raw string) (releaseVersion, bool) {
 	var result releaseVersion
-	m := regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$`).FindStringSubmatch(raw)
+	m := releaseVersionPattern.FindStringSubmatch(raw)
 	if m == nil {
 		return result, false
 	}

@@ -220,6 +220,41 @@ func strconvParseMark(value string) (uint32, error) {
 }
 
 func (s *serverState) b4APIAction(payload map[string]any) map[string]any {
+	action := stringValue(payload["action"])
+	domain := b4Domain(stringValue(payload["domain"]))
+	if action == "check-domain" || action == "check-updates" {
+		if action == "check-domain" && domain == "" {
+			return b4Error("Введите домен без схемы, порта или пути")
+		}
+		s.b4Mu.Lock()
+		cfg, err := s.loadB4Settings()
+		tok, loginAfter, loginKey := s.b4Token, s.b4LoginAfter, s.b4LoginKey
+		s.b4Mu.Unlock()
+		if err != nil {
+			return b4Error("Не удалось прочитать настройки B4")
+		}
+		origTok, origAfter, origKey := tok, loginAfter, loginKey
+		c := newB4Client(cfg, &tok, &loginAfter, &loginKey)
+		defer c.close()
+		var out map[string]any
+		if action == "check-domain" {
+			var matches []map[string]any
+			if err := c.call(http.MethodGet, "/sets/check-domain?domain="+url.QueryEscape(domain), nil, &matches); err != nil {
+				out = b4Error(err.Error())
+			} else {
+				out = map[string]any{"ok": true, "domain": domain, "matches": matches}
+			}
+		} else {
+			c.http.Timeout = 15 * time.Second
+			out = b4CheckUpdatesWithClient(c)
+		}
+		if tok != origTok || !loginAfter.Equal(origAfter) || loginKey != origKey {
+			s.b4Mu.Lock()
+			s.b4Token, s.b4LoginAfter, s.b4LoginKey = tok, loginAfter, loginKey
+			s.b4Mu.Unlock()
+		}
+		return out
+	}
 	s.b4ControlMu.Lock()
 	defer s.b4ControlMu.Unlock()
 	s.b4Mu.Lock()
@@ -230,22 +265,6 @@ func (s *serverState) b4APIAction(payload map[string]any) map[string]any {
 	}
 	c := newB4Client(cfg, &s.b4Token, &s.b4LoginAfter, &s.b4LoginKey)
 	defer c.close()
-	action := stringValue(payload["action"])
-	domain := b4Domain(stringValue(payload["domain"]))
-	if action == "check-domain" {
-		if domain == "" {
-			return b4Error("Введите домен без схемы, порта или пути")
-		}
-		var matches []map[string]any
-		if err := c.call(http.MethodGet, "/sets/check-domain?domain="+url.QueryEscape(domain), nil, &matches); err != nil {
-			return b4Error(err.Error())
-		}
-		return map[string]any{"ok": true, "domain": domain, "matches": matches}
-	}
-	if action == "check-updates" {
-		c.http.Timeout = 15 * time.Second
-		return b4CheckUpdatesWithClient(c)
-	}
 	if action == "reset-metrics" {
 		var reply map[string]any
 		if err := c.call(http.MethodPost, "/metrics/reset", map[string]any{}, &reply); err != nil {

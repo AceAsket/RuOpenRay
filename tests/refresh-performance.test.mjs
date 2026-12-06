@@ -385,3 +385,39 @@ test('a domain-monitor reply arriving after Pause keeps the visible snapshot unc
   await loading;
   assert.equal(state.domainMonitor, snapshot);
 });
+
+test('targeted refresh({ slices }) fetches only requested endpoints and preserves other state slices', async (t) => {
+  fakeIntervals(t);
+  const calls = [];
+  const { state, runtime } = runtimeFixture(async (path) => {
+    calls.push(path);
+    if (path === '/api/subscriptions') return { pools: [{ tag: 'sub-1' }], schedule: { enabled: true, time: '05:00' } };
+    return {};
+  }, async () => '');
+  state.profiles = [{ name: 'keep-me' }];
+  state.status = { marker: 'keep-status' };
+
+  await runtime.refresh({ renderAfter: false, slices: ['subscriptions'] });
+
+  assert.deepEqual(calls, ['/api/subscriptions']);
+  assert.deepEqual(state.subscriptionPools, [{ tag: 'sub-1' }]);
+  assert.deepEqual(state.profiles, [{ name: 'keep-me' }]);
+  assert.deepEqual(state.status, { marker: 'keep-status' });
+});
+
+test('full refresh skips heavy tab-specific slices (domain-monitor, storage-report) when viewing routing tab', async (t) => {
+  fakeIntervals(t);
+  const calls = [];
+  const { state, runtime } = runtimeFixture(async (path) => {
+    calls.push(path);
+    return snapshotReply(path, 'routing');
+  }, async () => 'logs');
+  state.tab = 'routing';
+
+  await runtime.refresh({ renderAfter: false });
+
+  assert.equal(calls.includes('/api/domain-monitor?limit=1200'), false);
+  assert.equal(calls.includes('/api/storage/report'), false);
+  assert.equal(calls.includes('/api/status'), true);
+  assert.equal(calls.includes('/api/config'), true);
+});

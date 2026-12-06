@@ -276,6 +276,9 @@ export function bindDiagnosticsControls(deps) {
   });
   document.querySelector('#logIntervalSec')?.addEventListener('input', (event) => {
     state.logIntervalSec = event.target.value;
+  });
+  document.querySelector('#logIntervalSec')?.addEventListener('change', (event) => {
+    state.logIntervalSec = event.target.value;
     configureLogTimer();
   });
   document.querySelector('#logLive')?.addEventListener('change', (event) => {

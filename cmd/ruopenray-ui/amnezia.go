@@ -40,7 +40,7 @@ func amneziaPolicyRuleCleanupCommand() string {
 }
 
 func (s *serverState) cachedAmneziaStatus() map[string]any {
-	return s.amneziaStatusCache.get(15*time.Second, s.amneziaStatus)
+	return s.amneziaStatusCache.get(45*time.Second, s.amneziaStatus)
 }
 
 func (s *serverState) amneziaStatus() map[string]any {
@@ -624,7 +624,7 @@ func (s *serverState) applyAmneziaPolicy(payload map[string]any) map[string]any 
 	if link["ok"] != true {
 		return map[string]any{"ok": false, "error": "Start AmneziaWG first: ruopenray-awg0 is not active.", "link": link, "policy": s.amneziaPolicyStatus(), "status": s.amneziaStatus()}
 	}
-	firewallStatus := s.firewallStatus()
+	firewallStatus := s.cachedFirewallStatus()
 	if !amneziaPolicyFirewallReady(firewallStatus) {
 		return map[string]any{
 			"ok":       false,
@@ -675,7 +675,7 @@ func (s *serverState) rollbackAmneziaPolicy(payload map[string]any) map[string]a
 	if runtime.GOOS == "windows" {
 		return map[string]any{"ok": false, "error": "AmneziaWG policy rollback applies only on the router."}
 	}
-	firewallStatus := s.firewallStatus()
+	firewallStatus := s.cachedFirewallStatus()
 	firewallResult := map[string]any{"ok": true, "skipped": true, "reason": "RuOpenRay firewall is not active or persistent."}
 	if firewallStatus["active"] == true || firewallStatus["persistent"] == true {
 		firewallPayload := amneziaFirewallPayloadFromStatus(firewallStatus)
@@ -959,7 +959,7 @@ func (s *serverState) amneziaPolicyStatus() map[string]any {
 	rules := normalizeAmneziaPolicyRules(s.loadAmneziaProfileRegistry().PolicyRules)
 	targets := amneziaPolicyIPv4Targets(rules)
 	domains := amneziaPolicyConcreteDomains(rules)
-	firewallStatus := s.firewallStatus()
+	firewallStatus := s.cachedFirewallStatus()
 	appliedTargets := amneziaCleanValueList(stringList(firewallStatus["amneziaPolicyIps"]))
 	appliedDomains := amneziaCleanValueList(stringList(firewallStatus["amneziaPolicyDomains"]))
 	nftsetStatus, _ := firewallStatus["amneziaPolicyNftset"].(map[string]any)
@@ -2425,12 +2425,27 @@ func (s *serverState) amneziaUserspaceStatus() map[string]any {
 	if commandExists("modprobe") || commandExists("mknod") {
 		result["canCreateTun"] = true
 	}
-	loaded := runTimeout(3*time.Second, "sh", "-c", "lsmod 2>/dev/null | grep -E '^tun\\b' || true")
-	if strings.TrimSpace(fmt.Sprint(loaded["stdout"])) != "" {
-		result["tunModule"] = true
-		result["tunLsmod"] = firstLines(fmt.Sprint(loaded["stdout"]), 3)
+	if mods, ok := loadedKernelModulesText(); ok {
+		for _, line := range strings.Split(mods, "\n") {
+			if strings.HasPrefix(line, "tun ") {
+				result["tunModule"] = true
+				result["tunLsmod"] = line
+				break
+			}
+		}
+	} else {
+		loaded := runTimeout(3*time.Second, "sh", "-c", "lsmod 2>/dev/null | grep -E '^tun\\b' || true")
+		if strings.TrimSpace(fmt.Sprint(loaded["stdout"])) != "" {
+			result["tunModule"] = true
+			result["tunLsmod"] = firstLines(fmt.Sprint(loaded["stdout"]), 3)
+		}
 	}
-	if commandExists("opkg") {
+	if db, ok := installedPackagesDB(); ok {
+		if ver, found := db["kmod-tun"]; found {
+			result["tunModule"] = true
+			result["tunPackage"] = strings.TrimSpace("kmod-tun - " + ver)
+		}
+	} else if commandExists("opkg") {
 		pkg := runTimeout(3*time.Second, "sh", "-c", "opkg list-installed 2>/dev/null | grep -E '^kmod-tun ' || true")
 		if text := strings.TrimSpace(fmt.Sprint(pkg["stdout"])); text != "" {
 			result["tunModule"] = true
@@ -2465,90 +2480,141 @@ func amneziaUserspaceCommand(extraPaths ...string) (string, string) {
 	return "", ""
 }
 
+var (
+	amneziaKernelCache integrationStatusCache
+	amneziaGLInetCache integrationStatusCache
+)
+
 func amneziaKernelStatus() map[string]any {
-	result := map[string]any{
-		"installed":  false,
-		"loaded":     false,
-		"moduleFile": false,
-		"package":    "",
-	}
-	if commandExists("opkg") {
-		status := runTimeout(3*time.Second, "sh", "-c", "opkg list-installed 2>/dev/null | grep -E '^kmod-amneziawg ' || true")
-		text := strings.TrimSpace(fmt.Sprint(status["stdout"]))
-		if text != "" {
-			result["installed"] = true
-			result["package"] = text
+	return amneziaKernelCache.get(5*time.Minute, func() map[string]any {
+		result := map[string]any{
+			"installed":  false,
+			"loaded":     false,
+			"moduleFile": false,
+			"package":    "",
 		}
-	}
-	loaded := runTimeout(3*time.Second, "sh", "-c", "lsmod 2>/dev/null | grep -Ei '(^|_)amnezia|(^|_)awg' || true")
-	if strings.TrimSpace(fmt.Sprint(loaded["stdout"])) != "" {
-		result["loaded"] = true
-		result["lsmod"] = firstLines(fmt.Sprint(loaded["stdout"]), 4)
-	}
-	module := runTimeout(3*time.Second, "sh", "-c", "find /lib/modules/$(uname -r) -iname '*amnezia*' -o -iname '*awg*' 2>/dev/null | head -5")
-	if strings.TrimSpace(fmt.Sprint(module["stdout"])) != "" {
-		result["moduleFile"] = true
-		result["files"] = firstLines(fmt.Sprint(module["stdout"]), 5)
-	}
-	return result
+		if db, ok := installedPackagesDB(); ok {
+			if ver, found := db["kmod-amneziawg"]; found {
+				result["installed"] = true
+				result["package"] = strings.TrimSpace("kmod-amneziawg - " + ver)
+			}
+		} else if commandExists("opkg") {
+			status := runTimeout(3*time.Second, "sh", "-c", "opkg list-installed 2>/dev/null | grep -E '^kmod-amneziawg ' || true")
+			text := strings.TrimSpace(fmt.Sprint(status["stdout"]))
+			if text != "" {
+				result["installed"] = true
+				result["package"] = text
+			}
+		}
+		if mods, ok := loadedKernelModulesText(); ok {
+			matched := []string{}
+			for _, line := range strings.Split(mods, "\n") {
+				lower := strings.ToLower(line)
+				if strings.HasPrefix(lower, "amnezia") || strings.Contains(lower, "_amnezia") || strings.HasPrefix(lower, "awg") || strings.Contains(lower, "_awg") {
+					matched = append(matched, line)
+					if len(matched) >= 4 {
+						break
+					}
+				}
+			}
+			if len(matched) > 0 {
+				result["loaded"] = true
+				result["lsmod"] = strings.Join(matched, "\n")
+			}
+		} else {
+			loaded := runTimeout(3*time.Second, "sh", "-c", "lsmod 2>/dev/null | grep -Ei '(^|_)amnezia|(^|_)awg' || true")
+			if strings.TrimSpace(fmt.Sprint(loaded["stdout"])) != "" {
+				result["loaded"] = true
+				result["lsmod"] = firstLines(fmt.Sprint(loaded["stdout"]), 4)
+			}
+		}
+		module := runTimeout(3*time.Second, "sh", "-c", "find /lib/modules/$(uname -r) -iname '*amnezia*' -o -iname '*awg*' 2>/dev/null | head -5")
+		if strings.TrimSpace(fmt.Sprint(module["stdout"])) != "" {
+			result["moduleFile"] = true
+			result["files"] = firstLines(fmt.Sprint(module["stdout"]), 5)
+		}
+		return result
+	})
 }
 
 func amneziaGLInetStatus() map[string]any {
-	result := map[string]any{
-		"found":                  false,
-		"version":                "",
-		"supportsNativeAmnezia":  false,
-		"nativeWireGuard":        false,
-		"nativeAmneziaLikely":    false,
-		"vpnClientService":       false,
-		"recommendedBackend":     "raw-awg",
-		"recommendedBackendNote": "RuOpenRay сохранит client.conf и будет готовить свой awg-интерфейс после установки совместимого kmod-amneziawg.",
-		"warnings":               []string{},
-	}
-	version := firstReadableFileLine("/etc/glversion", "/etc/glinet_version", "/etc/glinet_release")
-	if version != "" {
-		result["found"] = true
-		result["version"] = version
-		result["supportsNativeAmnezia"] = versionAtLeast(version, 4, 9)
-	}
-	if fileExists("/etc/init.d/vpn-client") {
-		result["found"] = true
-		result["vpnClientService"] = true
-		status := runTimeout(3*time.Second, "/etc/init.d/vpn-client", "status")
-		result["vpnClientRunning"] = amneziaServiceStatusTextRunning(concatCommandOutput(status))
-	}
-	if commandExists("uci") {
-		network := runTimeout(3*time.Second, "sh", "-c", "uci show network 2>/dev/null | grep -Ei 'wgclient|amnezia|gl_vpn_rules' || true")
-		firewall := runTimeout(3*time.Second, "sh", "-c", "uci show firewall 2>/dev/null | grep -Ei 'wgclient|amnezia|gl_vpn_rules' || true")
-		networkText := strings.TrimSpace(fmt.Sprint(network["stdout"]))
-		firewallText := strings.TrimSpace(fmt.Sprint(firewall["stdout"]))
-		if networkText != "" || firewallText != "" {
+	return amneziaGLInetCache.get(5*time.Minute, func() map[string]any {
+		result := map[string]any{
+			"found":                  false,
+			"version":                "",
+			"supportsNativeAmnezia":  false,
+			"nativeWireGuard":        false,
+			"nativeAmneziaLikely":    false,
+			"vpnClientService":       false,
+			"recommendedBackend":     "raw-awg",
+			"recommendedBackendNote": "RuOpenRay сохранит client.conf и будет готовить свой awg-интерфейс после установки совместимого kmod-amneziawg.",
+			"warnings":               []string{},
+		}
+		version := firstReadableFileLine("/etc/glversion", "/etc/glinet_version", "/etc/glinet_release")
+		if version != "" {
 			result["found"] = true
+			result["version"] = version
+			result["supportsNativeAmnezia"] = versionAtLeast(version, 4, 9)
 		}
-		result["network"] = firstLines(networkText, 20)
-		result["firewall"] = firstLines(firewallText, 12)
-		result["nativeWireGuard"] = strings.Contains(networkText, ".proto='wgclient'") || strings.Contains(networkText, `.proto="wgclient"`)
-		result["disabled"] = strings.Contains(networkText, ".disabled='1'") || strings.Contains(networkText, `.disabled="1"`)
-	}
-	if commandExists("opkg") {
-		packages := runTimeout(3*time.Second, "sh", "-c", "opkg list-installed 2>/dev/null | grep -Ei 'gl-sdk4-(ui-)?(vpn|wireguard|amnezia)|amneziawg|wireguard' | head -30 || true")
-		packageText := strings.TrimSpace(fmt.Sprint(packages["stdout"]))
-		result["packages"] = firstLines(packageText, 30)
-		if packageText != "" {
+		if fileExists("/etc/init.d/vpn-client") {
 			result["found"] = true
+			result["vpnClientService"] = true
+			status := runTimeout(3*time.Second, "/etc/init.d/vpn-client", "status")
+			result["vpnClientRunning"] = amneziaServiceStatusTextRunning(concatCommandOutput(status))
 		}
-		if strings.Contains(strings.ToLower(packageText), "amnezia") {
-			result["nativeAmneziaLikely"] = true
+		if result["found"] == true && commandExists("uci") {
+			network := runTimeout(3*time.Second, "sh", "-c", "uci show network 2>/dev/null | grep -Ei 'wgclient|amnezia|gl_vpn_rules' || true")
+			firewall := runTimeout(3*time.Second, "sh", "-c", "uci show firewall 2>/dev/null | grep -Ei 'wgclient|amnezia|gl_vpn_rules' || true")
+			networkText := strings.TrimSpace(fmt.Sprint(network["stdout"]))
+			firewallText := strings.TrimSpace(fmt.Sprint(firewall["stdout"]))
+			if networkText != "" || firewallText != "" {
+				result["found"] = true
+			}
+			result["network"] = firstLines(networkText, 20)
+			result["firewall"] = firstLines(firewallText, 12)
+			result["nativeWireGuard"] = strings.Contains(networkText, ".proto='wgclient'") || strings.Contains(networkText, `.proto="wgclient"`)
+			result["disabled"] = strings.Contains(networkText, ".disabled='1'") || strings.Contains(networkText, `.disabled="1"`)
 		}
-	}
-	if boolMap(result, "supportsNativeAmnezia") && boolMap(result, "nativeWireGuard") {
-		result["recommendedBackend"] = "glinet-native"
-		result["recommendedBackendNote"] = "На GL.iNet 4.9+ лучше использовать родной VPN-клиент как backend туннеля, а RuOpenRay пусть управляет только маршрутизацией выбранного трафика."
-	} else if boolMap(result, "nativeWireGuard") {
-		result["recommendedBackend"] = "glinet-wireguard"
-		result["recommendedBackendNote"] = "Найден GL.iNet WireGuard-клиент. Для AmneziaWG 2.0 нативный режим обычно нужен на GL.iNet 4.9+, иначе безопаснее raw awg с совместимым kmod."
-	}
-	return result
+		if db, ok := installedPackagesDB(); ok {
+			matched := []string{}
+			for pkg, ver := range db {
+				lower := strings.ToLower(pkg)
+				if strings.Contains(lower, "amneziawg") || strings.Contains(lower, "wireguard") ||
+					(strings.HasPrefix(lower, "gl-sdk4-") && (strings.Contains(lower, "vpn") || strings.Contains(lower, "wireguard") || strings.Contains(lower, "amnezia"))) {
+					matched = append(matched, strings.TrimSpace(pkg+" - "+ver))
+					if strings.Contains(lower, "amnezia") {
+						result["nativeAmneziaLikely"] = true
+					}
+					if len(matched) >= 30 {
+						break
+					}
+				}
+			}
+			if len(matched) > 0 {
+				sort.Strings(matched)
+				result["packages"] = strings.Join(matched, "\n")
+				result["found"] = true
+			}
+		} else if commandExists("opkg") {
+			packages := runTimeout(3*time.Second, "sh", "-c", "opkg list-installed 2>/dev/null | grep -Ei 'gl-sdk4-(ui-)?(vpn|wireguard|amnezia)|amneziawg|wireguard' | head -30 || true")
+			packageText := strings.TrimSpace(fmt.Sprint(packages["stdout"]))
+			result["packages"] = firstLines(packageText, 30)
+			if packageText != "" {
+				result["found"] = true
+			}
+			if strings.Contains(strings.ToLower(packageText), "amnezia") {
+				result["nativeAmneziaLikely"] = true
+			}
+		}
+		if boolMap(result, "supportsNativeAmnezia") && boolMap(result, "nativeWireGuard") {
+			result["recommendedBackend"] = "glinet-native"
+			result["recommendedBackendNote"] = "На GL.iNet 4.9+ лучше использовать родной VPN-клиент как backend туннеля, а RuOpenRay пусть управляет только маршрутизацией выбранного трафика."
+		} else if boolMap(result, "nativeWireGuard") {
+			result["recommendedBackend"] = "glinet-wireguard"
+			result["recommendedBackendNote"] = "Найден GL.iNet WireGuard-клиент. Для AmneziaWG 2.0 нативный режим обычно нужен на GL.iNet 4.9+, иначе безопаснее raw awg с совместимым kmod."
+		}
+		return result
+	})
 }
 
 func amneziaWarnings(status map[string]any) []string {

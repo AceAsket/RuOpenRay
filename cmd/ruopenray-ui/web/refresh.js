@@ -35,7 +35,18 @@ async function fetchConfigDraftWithRetry(request) {
   return { ok: false, exists: false };
 }
 
-export async function loadAppSnapshot({ request, text, logsUrl, appChannel = 'stable', includeReleases = true }) {
+export async function loadAppSnapshot({
+  request,
+  text,
+  logsUrl,
+  appChannel = 'stable',
+  includeReleases = true,
+  includeDomainMonitor = true,
+  includeStorageReport = true,
+  includeLogs = true,
+  slices = null
+}) {
+  const want = (key) => !slices || slices.includes(key);
   const [
     status,
     profiles,
@@ -59,27 +70,27 @@ export async function loadAppSnapshot({ request, text, logsUrl, appChannel = 'st
     routePresets,
     serverMeta
   ] = await loadSnapshotJobs([
-    () => request('/api/status'),
-    () => request('/api/profiles'),
-    () => request('/api/config'),
-    () => fetchConfigDraftWithRetry(request),
-    () => text(logsUrl()),
-    () => request('/api/dhcp/leases').catch(() => ({ leases: [] })),
-    () => (includeReleases ? optionalRequest(request, '/api/core/releases', { releases: [], asset: '', error: true }, 15000) : Promise.resolve(null)),
-    () => (includeReleases ? optionalRequest(request, `/api/app/releases?channel=${appChannel}`, null) : Promise.resolve(null)),
-    () => optionalRequest(request, '/api/geo/status', null),
-    () => request('/api/domain-monitor?limit=1200').catch(() => null),
-    () => request('/api/settings/logging').catch(() => null),
-    () => request('/api/settings/service').catch(() => null),
-    () => optionalRequest(request, '/api/storage/report', null),
-    () => request('/api/network/tcp-fast-open').catch(() => null),
-    () => request('/api/dns/lan-upstream').catch(() => null),
-    () => request('/api/firewall/status').catch(() => null),
-    () => request('/api/subscriptions').catch(() => ({ pools: [] })),
-    () => request('/api/routing/disabled').catch(() => null),
-    () => request('/api/routing/names').catch(() => null),
-    () => request('/api/routing/presets').catch(() => null),
-    () => request('/api/server-meta').catch(() => null)
+    () => (want('status') ? request('/api/status') : Promise.resolve(undefined)),
+    () => (want('profiles') ? request('/api/profiles') : Promise.resolve(undefined)),
+    () => (want('config') ? request('/api/config') : Promise.resolve(undefined)),
+    () => (want('config') || want('configDraft') ? fetchConfigDraftWithRetry(request) : Promise.resolve(undefined)),
+    () => (want('logs') && includeLogs ? text(logsUrl()) : Promise.resolve(undefined)),
+    () => (want('leases') ? request('/api/dhcp/leases').catch(() => ({ leases: [] })) : Promise.resolve(undefined)),
+    () => (want('releases') && includeReleases ? optionalRequest(request, '/api/core/releases', { releases: [], asset: '', error: true }, 15000) : Promise.resolve(null)),
+    () => (want('appRelease') && includeReleases ? optionalRequest(request, `/api/app/releases?channel=${appChannel}`, null) : Promise.resolve(null)),
+    () => (want('geo') ? optionalRequest(request, '/api/geo/status', null) : Promise.resolve(undefined)),
+    () => (want('domainMonitor') && includeDomainMonitor ? request('/api/domain-monitor?limit=1200').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('logging') ? request('/api/settings/logging').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('serviceSettings') ? request('/api/settings/service').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('storageReport') && includeStorageReport ? optionalRequest(request, '/api/storage/report', null) : Promise.resolve(undefined)),
+    () => (want('tcpFastOpen') ? request('/api/network/tcp-fast-open').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('lanDns') ? request('/api/dns/lan-upstream').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('firewallStatus') ? request('/api/firewall/status').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('subscriptions') ? request('/api/subscriptions').catch(() => ({ pools: [] })) : Promise.resolve(undefined)),
+    () => (want('disabledRoutes') ? request('/api/routing/disabled').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('routeNames') ? request('/api/routing/names').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('routePresets') ? request('/api/routing/presets').catch(() => null) : Promise.resolve(undefined)),
+    () => (want('serverMeta') ? request('/api/server-meta').catch(() => null) : Promise.resolve(undefined))
   ]);
   return {
     status,

@@ -126,10 +126,14 @@ func (s *serverState) geoAuditForConfig(cfg map[string]any) map[string]any {
 func (s *serverState) checkGeoAudit(payloads ...map[string]any) map[string]any {
 	var cfg map[string]any
 	source := "active"
+	fullConfigValidated := false
 	if len(payloads) > 0 {
 		if draft, ok := payloads[0]["config"].(map[string]any); ok && draft != nil {
 			cfg = draft
 			source = "draft"
+		}
+		if validated, ok := payloads[0]["fullConfigValidated"].(bool); ok {
+			fullConfigValidated = validated
 		}
 	}
 	if cfg == nil {
@@ -145,6 +149,12 @@ func (s *serverState) checkGeoAudit(payloads ...map[string]any) map[string]any {
 	for _, item := range items {
 		if fmt.Sprint(item["severity"]) == "danger" {
 			missing++
+			continue
+		}
+		if fullConfigValidated {
+			item["status"] = "ok"
+			item["severity"] = "ok"
+			item["message"] = "Подтверждено общей проверкой Xray (xray -test)."
 			continue
 		}
 		if runtime.GOOS == "windows" {

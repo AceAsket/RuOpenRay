@@ -326,10 +326,20 @@ export function createRuntimeController({
     activeRefreshes++;
     const renderAfter = options.renderAfter !== false;
     const background = Boolean(options.background);
-    const includeReleases = options.includeReleases ?? (
+    const slices = Array.isArray(options.slices) && options.slices.length ? options.slices : null;
+    const includeReleases = options.includeReleases ?? (!slices && (
       releasesLoadedToken !== token
       || (state.tab === 'settings' && state.settingsView === 'updates')
       || Boolean(state.coreDialogOpen)
+    ));
+    const includeDomainMonitor = options.includeDomainMonitor ?? (
+      (slices ? slices.includes('domainMonitor') : (state.tab === 'diagnostics' && ['domains', 'devices'].includes(state.diagnosticsView)))
+    );
+    const includeStorageReport = options.includeStorageReport ?? (
+      (slices ? slices.includes('storageReport') : (state.tab === 'settings' && state.settingsView === 'storage'))
+    );
+    const includeLogs = options.includeLogs ?? (
+      (slices ? slices.includes('logs') : (state.tab === 'dashboard' || (state.tab === 'diagnostics' && state.diagnosticsView === 'live')))
     );
     try {
       const {
@@ -354,36 +364,50 @@ export function createRuntimeController({
         routeNames,
         routePresets,
         serverMeta
-      } = await loadAppSnapshot({ request, text: api.text, logsUrl: () => snapshotLogUrl, appChannel: state.appChannel, includeReleases });
+      } = await loadAppSnapshot({
+        request,
+        text: api.text,
+        logsUrl: () => snapshotLogUrl,
+        appChannel: state.appChannel,
+        includeReleases,
+        includeDomainMonitor,
+        includeStorageReport,
+        includeLogs,
+        slices
+      });
       if (!isCurrent()) {
         if (options.throwOnError) throw new Error('Состояние панели изменилось во время обновления. Повторите проверку.');
         return;
       }
       if (includeReleases) releasesLoadedToken = token;
-      recordStatusSnapshot(status);
-      state.profiles = Array.isArray(profiles) ? profiles : [];
-      const snapshotConfig = configDraft?.activeConfig || config;
-      const activeConfig = hasConfigSurface(snapshotConfig) ? snapshotConfig : state.config;
-      const usableDraft = configDraft?.exists && hasConfigSurface(configDraft.config);
-      const draftConfig = usableDraft ? configDraft.config : activeConfig;
-      const draftState = configDraft?.exists && !usableDraft
-        ? { ...configDraft, exists: false, error: configDraft.error || 'Черновик config.json пустой и не используется' }
-        : configDraft;
-      syncConfig(draftConfig, {
-        activeConfig,
-        fromServer: true,
-        persist: false,
-        forceDraft: usableDraft && !state.serverDraftSaving && (!state.jsonDraft || state.jsonDraft === state.appliedConfigText),
-        serverDraft: draftState
-      });
-      if (!state.activeServerTag || !proxyOutbounds().some((outbound) => outbound?.tag === state.activeServerTag)) {
-        setActiveServerTag(inferredActiveProxyTag());
+      if (status !== undefined) recordStatusSnapshot(status);
+      if (profiles !== undefined) state.profiles = Array.isArray(profiles) ? profiles : [];
+      if (config !== undefined || configDraft !== undefined) {
+        const snapshotConfig = configDraft?.activeConfig || config;
+        const activeConfig = hasConfigSurface(snapshotConfig) ? snapshotConfig : state.config;
+        const usableDraft = configDraft?.exists && hasConfigSurface(configDraft.config);
+        const draftConfig = usableDraft ? configDraft.config : activeConfig;
+        const draftState = configDraft?.exists && !usableDraft
+          ? { ...configDraft, exists: false, error: configDraft.error || 'Черновик config.json пустой и не используется' }
+          : configDraft;
+        syncConfig(draftConfig, {
+          activeConfig,
+          fromServer: true,
+          persist: false,
+          forceDraft: usableDraft && !state.serverDraftSaving && (!state.jsonDraft || state.jsonDraft === state.appliedConfigText),
+          serverDraft: draftState
+        });
+        if (!state.activeServerTag || !proxyOutbounds().some((outbound) => outbound?.tag === state.activeServerTag)) {
+          setActiveServerTag(inferredActiveProxyTag());
+        }
       }
-      if (snapshotLogGeneration === logRequestGeneration && snapshotLogUrl === logsUrl() && snapshotLogSort === state.logSort) {
+      if (logs !== undefined && snapshotLogGeneration === logRequestGeneration && snapshotLogUrl === logsUrl() && snapshotLogSort === state.logSort) {
         state.logs = displayLogText(logs);
       }
-      state.leases = leases.leases || [];
-      state.leasesSource = leases.source || '';
+      if (leases !== undefined) {
+        state.leases = leases.leases || [];
+        state.leasesSource = leases.source || '';
+      }
       if (releases) {
         const loadedCoreReleases = Array.isArray(releases?.releases) ? releases.releases : [];
         state.coreReleasesError = releases?.error ? 'Не удалось загрузить список релизов Xray-core с GitHub. Попробуйте открыть выбор версии еще раз.' : '';
@@ -403,41 +427,49 @@ export function createRuntimeController({
         const latestInstallable = state.coreReleases.find((release) => release.assetUrl);
         state.selectedCoreVersion = latestStable?.tag || latestInstallable?.tag || state.coreReleases[0]?.tag || '';
       }
-      state.geoStatus = geo;
-      state.storageReport = storageReport;
-      if (snapshotDomainGeneration === domainRequestGeneration && (!state.domainMonitorPaused || !state.domainMonitor)) {
+      if (geo !== undefined) state.geoStatus = geo;
+      if (storageReport !== undefined) state.storageReport = storageReport;
+      if (domainMonitor !== undefined && snapshotDomainGeneration === domainRequestGeneration && (!state.domainMonitorPaused || !state.domainMonitor)) {
         state.domainMonitor = domainMonitor;
       }
-      state.tcpFastOpen = tcpFastOpen;
-      syncLanDnsStatus(lanDns);
-      state.firewallStatus = firewallStatus;
-      hydrateFirewallDraftFromStatus(state, firewallStatus);
-      state.subscriptionPools = Array.isArray(subscriptions?.pools) ? subscriptions.pools : [];
-      if (subscriptions?.schedule && typeof subscriptions.schedule === 'object') {
-        state.subscriptionSchedule = subscriptions.schedule;
+      if (tcpFastOpen !== undefined) state.tcpFastOpen = tcpFastOpen;
+      if (lanDns !== undefined) syncLanDnsStatus(lanDns);
+      if (firewallStatus !== undefined) {
+        state.firewallStatus = firewallStatus;
+        hydrateFirewallDraftFromStatus(state, firewallStatus);
       }
-      if (Array.isArray(disabledRoutes?.rules)) {
+      if (subscriptions !== undefined) {
+        state.subscriptionPools = Array.isArray(subscriptions?.pools) ? subscriptions.pools : [];
+        if (subscriptions?.schedule && typeof subscriptions.schedule === 'object') {
+          state.subscriptionSchedule = subscriptions.schedule;
+        }
+      }
+      if (disabledRoutes !== undefined && Array.isArray(disabledRoutes?.rules)) {
         state.disabledRouteRules = disabledRoutes.rules.filter((item) => item && item.rule);
       }
-      if (routeNames?.names && typeof routeNames.names === 'object' && !Array.isArray(routeNames.names)) {
-        state.routeNames = Object.fromEntries(Object.entries(routeNames.names).filter(([, value]) => String(value || '').trim()));
-      } else {
-        state.routeNames = {};
+      if (routeNames !== undefined) {
+        if (routeNames?.names && typeof routeNames.names === 'object' && !Array.isArray(routeNames.names)) {
+          state.routeNames = Object.fromEntries(Object.entries(routeNames.names).filter(([, value]) => String(value || '').trim()));
+        } else {
+          state.routeNames = {};
+        }
+        state.legacyRouteNames = {};
       }
-      state.legacyRouteNames = {};
-      if (routePresets?.presets && typeof routePresets.presets === 'object' && !Array.isArray(routePresets.presets)) {
-        state.customRoutePresets = routePresets.presets;
-      } else {
-        state.customRoutePresets = {};
+      if (routePresets !== undefined) {
+        if (routePresets?.presets && typeof routePresets.presets === 'object' && !Array.isArray(routePresets.presets)) {
+          state.customRoutePresets = routePresets.presets;
+        } else {
+          state.customRoutePresets = {};
+        }
+        if (routePresets?.externalPresets && typeof routePresets.externalPresets === 'object' && !Array.isArray(routePresets.externalPresets)) {
+          state.externalRoutePresets = routePresets.externalPresets;
+        } else {
+          state.externalRoutePresets = {};
+        }
+        state.routePresetSources = Array.isArray(routePresets?.sources) ? routePresets.sources : [];
+        state.legacyCustomRoutePresets = {};
       }
-      if (routePresets?.externalPresets && typeof routePresets.externalPresets === 'object' && !Array.isArray(routePresets.externalPresets)) {
-        state.externalRoutePresets = routePresets.externalPresets;
-      } else {
-        state.externalRoutePresets = {};
-      }
-      state.routePresetSources = Array.isArray(routePresets?.sources) ? routePresets.sources : [];
-      state.legacyCustomRoutePresets = {};
-      if (serverMeta?.items && typeof serverMeta.items === 'object' && !Array.isArray(serverMeta.items)) {
+      if (serverMeta !== undefined && serverMeta?.items && typeof serverMeta.items === 'object' && !Array.isArray(serverMeta.items)) {
         state.serverMeta = Object.fromEntries(
           Object.entries(serverMeta.items)
             .filter(([tag, item]) => String(tag || '').trim() && item && typeof item === 'object')
@@ -447,30 +479,32 @@ export function createRuntimeController({
             }])
         );
       }
-      if (!state.loggingSaving && !state.loggingSettingsEdits && previousLoggingSettings === state.loggingSettings) {
+      if (logging !== undefined && !state.loggingSaving && !state.loggingSettingsEdits && previousLoggingSettings === state.loggingSettings) {
         syncLoggingSettings(logging);
       }
-      if (!state.serviceSettingsSaving && !state.serviceSettingsEdits && previousServiceSettings === state.serviceSettings) {
+      if (serviceSettings !== undefined && !state.serviceSettingsSaving && !state.serviceSettingsEdits && previousServiceSettings === state.serviceSettings) {
         syncServiceSettings(serviceSettings);
       }
-      state.geoCustomSources = Array.isArray(geo?.customSources) ? geo.customSources : state.geoCustomSources;
-      state.geoPresetOverrides = geo?.presetOverrides && typeof geo.presetOverrides === 'object' && !Array.isArray(geo.presetOverrides) ? geo.presetOverrides : state.geoPresetOverrides;
-      state.geoUserLists = Array.isArray(geo?.userLists) ? geo.userLists : state.geoUserLists;
-      if (geo?.schedule && !state.geoScheduleLoaded) {
-        const schedule = geo.schedule;
-        state.geoScheduleLoaded = true;
-        state.geoScheduleEnabled = Boolean(schedule.enabled);
-        state.geoScheduleInterval = schedule.interval || 'weekly';
-        state.geoScheduleWeekday = String(schedule.weekday ?? '0');
-        state.geoScheduleTime = schedule.time || '04:20';
-        state.geoBackup = schedule.backup !== false;
-        const scheduledPresets = Array.isArray(schedule.presets) ? schedule.presets : [schedule.preset || 'loyalsoldier'];
-        const presetList = Array.isArray(geo?.presets) ? geo.presets : [];
-        const base = scheduledPresets.find((id) => presetList.find((preset) => preset.id === id && preset.mode !== 'extra-geosite')) || 'loyalsoldier';
-        state.geoBasePreset = base;
-        state.geoPreset = base;
-        state.geoExtraPresets = scheduledPresets.filter((id) => presetList.find((preset) => preset.id === id && preset.mode === 'extra-geosite'));
-        state.geoCustomSourceIds = Array.isArray(schedule.customSourceIds) ? schedule.customSourceIds : [];
+      if (geo !== undefined) {
+        state.geoCustomSources = Array.isArray(geo?.customSources) ? geo.customSources : state.geoCustomSources;
+        state.geoPresetOverrides = geo?.presetOverrides && typeof geo.presetOverrides === 'object' && !Array.isArray(geo.presetOverrides) ? geo.presetOverrides : state.geoPresetOverrides;
+        state.geoUserLists = Array.isArray(geo?.userLists) ? geo.userLists : state.geoUserLists;
+        if (geo?.schedule && !state.geoScheduleLoaded) {
+          const schedule = geo.schedule;
+          state.geoScheduleLoaded = true;
+          state.geoScheduleEnabled = Boolean(schedule.enabled);
+          state.geoScheduleInterval = schedule.interval || 'weekly';
+          state.geoScheduleWeekday = String(schedule.weekday ?? '0');
+          state.geoScheduleTime = schedule.time || '04:20';
+          state.geoBackup = schedule.backup !== false;
+          const scheduledPresets = Array.isArray(schedule.presets) ? schedule.presets : [schedule.preset || 'loyalsoldier'];
+          const presetList = Array.isArray(geo?.presets) ? geo.presets : [];
+          const base = scheduledPresets.find((id) => presetList.find((preset) => preset.id === id && preset.mode !== 'extra-geosite')) || 'loyalsoldier';
+          state.geoBasePreset = base;
+          state.geoPreset = base;
+          state.geoExtraPresets = scheduledPresets.filter((id) => presetList.find((preset) => preset.id === id && preset.mode === 'extra-geosite'));
+          state.geoCustomSourceIds = Array.isArray(schedule.customSourceIds) ? schedule.customSourceIds : [];
+        }
       }
       if (renderAfter) {
         if (background) backgroundRender();

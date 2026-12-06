@@ -12,6 +12,12 @@ import (
 	"github.com/AceAsket/RuOpenRay/internal/dnsconfig"
 )
 
+func (s *serverState) cachedLanDNSUpstreamStatus() map[string]any {
+	return s.lanDnsStatusCache.get(5*time.Second, func() map[string]any {
+		return s.lanDNSUpstreamStatus(nil)
+	})
+}
+
 func (s *serverState) lanDNSUpstreamStatus(plan map[string]any) map[string]any {
 	available := runtime.GOOS != "windows" && commandExists("uci")
 	xrayTarget := s.xrayDNSUpstreamTarget()
@@ -854,7 +860,7 @@ func (s *serverState) lanDNSReadiness() map[string]any {
 			}
 		}
 	}
-	portReady := tcpPortOpen(targetTCP, 700*time.Millisecond)
+	portReady := tcpPortOpen(targetTCP, 150*time.Millisecond)
 	udpOwner := dnsInboundPortOwner(targetHost, targetPort)
 	return map[string]any{
 		"ready":       inboundReady && outboundReady && ruleReady && portReady,

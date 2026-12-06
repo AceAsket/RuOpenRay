@@ -425,10 +425,7 @@ function geoCatalogPanel({ editable = true, showActions = true } = {}) {
   const files = (geo.files || []).filter((file) => file.exists !== false && String(file.name || '').toLowerCase().endsWith('.dat'));
   const categories = Array.isArray(catalog.categories) ? catalog.categories : [];
   const search = String(state.geoCatalogSearch || '').trim().toLowerCase();
-  const filtered = search
-    ? categories.filter((item) => String(item.code || '').toLowerCase().includes(search))
-    : categories;
-  const visible = filtered;
+  const visible = categories;
   const selectedKind = catalog.kind === 'geoip' ? 'geoip' : 'geosite';
   return `
     <div class="geo-catalog-panel">
@@ -451,16 +448,20 @@ function geoCatalogPanel({ editable = true, showActions = true } = {}) {
             <input id="geoCatalogSearch" value="${escapeHtml(state.geoCatalogSearch || '')}" placeholder="Найти: ru, private, telegram, youtube..." />
           </div>
           <div class="geo-catalog-grid">
-            ${visible.map((item) => editable ? `<article class="geo-catalog-category-card">
+            ${visible.map((item) => {
+              const codeLower = String(item.code || '').toLowerCase();
+              const isHidden = Boolean(search && !codeLower.includes(search));
+              return editable ? `<article class="geo-catalog-category-card" data-geo-catalog-item="${escapeHtml(codeLower)}"${isHidden ? ' hidden' : ''}>
               <button type="button" class="geo-catalog-category" data-geo-catalog-kind="${escapeHtml(selectedKind)}" data-geo-catalog-file="${escapeHtml(catalog.file || '')}" data-geo-catalog-code="${escapeHtml(item.code)}">
                 <strong>${escapeHtml(item.code)}</strong>
                 <span>${Number(item.count || 0)} записей</span>
               </button>
               <button type="button" class="geo-catalog-full" data-geo-catalog-kind="${escapeHtml(selectedKind)}" data-geo-catalog-file="${escapeHtml(catalog.file || '')}" data-geo-catalog-code="${escapeHtml(item.code)}" data-geo-catalog-full="1">весь</button>
-            </article>` : `<article class="geo-catalog-category readonly">
+            </article>` : `<article class="geo-catalog-category readonly" data-geo-catalog-item="${escapeHtml(codeLower)}"${isHidden ? ' hidden' : ''}>
               <strong>${escapeHtml(item.code)}</strong>
               <span>${Number(item.count || 0)} записей</span>
-            </article>`).join('')}
+            </article>`;
+            }).join('')}
           </div>
         </div>
       ` : catalog.ok ? '<p class="muted">В dat-файле не найдено категорий.</p>' : ''}

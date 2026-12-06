@@ -455,7 +455,7 @@ export function createServerActions({
         : `Подписка ${serverName(tag)}: ${result.error || 'доступный сервер не найден'}`;
       rememberSubscriptionCandidateChecks(tag, result.results || []);
       await persistPoolActiveCandidateMeta(result, tag);
-      await refresh();
+      await refresh({ slices: ['subscriptions', 'config', 'status', 'serverMeta'] });
     } catch (error) {
       if (error?.name === 'AbortError') {
         state.message = `Поиск доступного сервера подписки ${serverName(tag)} остановлен`;
@@ -484,7 +484,7 @@ export function createServerActions({
       ? `Подписка ${serverName(tag)}: выбран ${candidateName(result.selected, 'сервер')}`
       : `Подписка ${serverName(tag)}: ${result.error || 'не удалось выбрать сервер'}`;
     await persistPoolActiveCandidateMeta(result, tag);
-    await refresh();
+    await refresh({ slices: ['subscriptions', 'config', 'status', 'serverMeta'] });
   }
 
   async function checkSubscriptionCandidate(tag, index) {
@@ -538,7 +538,7 @@ export function createServerActions({
       ? `Подписка ${serverName(tag)}: обновлено серверов ${result.before} → ${result.count}${activeApplied ? ', активный proxy обновлен в Xray' : ''}${result.activeMissing ? ', активный сервер исчез из подписки' : ''}`
       : `Подписка ${serverName(tag)}: ${result.error || 'не удалось обновить список серверов'}`;
     await persistPoolActiveCandidateMeta(result, tag);
-    await refresh();
+    await refresh({ slices: ['subscriptions', 'config', 'status', 'serverMeta'] });
   }
 
   async function refreshAllSubscriptions() {
@@ -552,7 +552,7 @@ export function createServerActions({
     state.message = result.ok
       ? `Подписки обновлены: ${result.updated || 0} из ${result.total || 0}${activeApplied ? `, активных proxy в Xray: ${activeApplied}` : ''}${missing ? `, активных исчезло: ${missing}` : ''}`
       : `Подписки обновлены с ошибками: ${result.updated || 0} из ${result.total || 0}, ошибок ${result.failed || 0}${activeApplied ? `, активных proxy в Xray: ${activeApplied}` : ''}${missing ? `, активных исчезло: ${missing}` : ''}`;
-    await refresh();
+    await refresh({ slices: ['subscriptions', 'config', 'status', 'serverMeta'] });
   }
 
   async function saveSubscriptionSchedule(options = {}) {
@@ -568,7 +568,7 @@ export function createServerActions({
     state.message = result.ok
       ? `Расписание подписок сохранено: ${enabled ? `ежедневно в ${state.subscriptionSchedule?.time || time}` : 'выключено'}`
       : `Не удалось сохранить расписание подписок: ${result.stderr || result.error || 'ошибка cron'}`;
-    await refresh();
+    await refresh({ slices: ['subscriptions'] });
   }
 
   async function setSubscriptionScheduleEnabled(enabled) {
@@ -603,7 +603,7 @@ export function createServerActions({
     state.message = result.ok
       ? `Подписка ${serverName(tag)} удалена из списка. Сервер в профиле не удалялся.`
       : `Не удалось удалить подписку ${serverName(tag)}`;
-    await refresh();
+    await refresh({ slices: ['subscriptions'] });
   }
 
   return {

@@ -152,7 +152,7 @@ export function createConfigActions({
     state.message = enabled
       ? 'Статистика Xray включена, сервис перезапущен'
       : 'Статистика Xray выключена, сервис перезапущен';
-    await refresh();
+    await refresh({ slices: ['status', 'config'] });
   }
 
   async function resetXrayStats() {

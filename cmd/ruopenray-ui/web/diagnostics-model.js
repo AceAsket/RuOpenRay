@@ -171,16 +171,19 @@ export function createDiagnosticsModel({
   
   function domainMonitorFilterCounts() {
     const rows = domainMonitorRows();
-    const count = (filter) => rows.filter((item) => domainMonitorMatchesDevice(item) && domainMonitorMatchesFilter(item, filter)).length;
-    return {
-      all: rows.filter((item) => domainMonitorMatchesDevice(item)).length,
-      anomalies: count('anomalies'),
-      domains: count('domains'),
-      ip: count('ip'),
-      dns: count('dns'),
-      tcp: count('tcp'),
-      udp: count('udp')
-    };
+    const counts = { all: 0, anomalies: 0, domains: 0, ip: 0, dns: 0, tcp: 0, udp: 0 };
+    for (let i = 0; i < rows.length; i += 1) {
+      const item = rows[i];
+      if (!domainMonitorMatchesDevice(item)) continue;
+      counts.all += 1;
+      if (domainMonitorMatchesFilter(item, 'anomalies')) counts.anomalies += 1;
+      if (domainMonitorMatchesFilter(item, 'domains')) counts.domains += 1;
+      if (domainMonitorMatchesFilter(item, 'ip')) counts.ip += 1;
+      if (domainMonitorMatchesFilter(item, 'dns')) counts.dns += 1;
+      if (domainMonitorMatchesFilter(item, 'tcp')) counts.tcp += 1;
+      if (domainMonitorMatchesFilter(item, 'udp')) counts.udp += 1;
+    }
+    return counts;
   }
   
   function monitoredDomains() {

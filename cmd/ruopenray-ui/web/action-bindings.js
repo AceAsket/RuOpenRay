@@ -170,7 +170,24 @@ const instantDraftActions = new Set([
   'applyRouteTargetReplacement',
   'saveRouteBalancer',
   'previewRoutePresetEdit',
-  'applyRoutePresetEdit'
+  'applyRoutePresetEdit',
+  'prepareTransparent',
+  'prepareDnsInbound',
+  'prepareAdguardAfterXray',
+  'prepareAdguardBeforeXray',
+  'disableAdguardCompat',
+  'saveLocalProxyDraft',
+  'applyDnsBootstrapHosts',
+  'saveDnsHost',
+  'saveDnsPolicy',
+  'addDevice',
+  'enableTcpFastOpenDraft',
+  'disableTcpFastOpenDraft',
+  'disableVisibleRoutes',
+  'restoreAllDisabledRoutes',
+  'removeSelectedRouteRules',
+  'disableSelectedRouteRules',
+  'clearRouteRuleSelection'
 ]);
 const activeActionPattern = /^(add|apply|append|backup|change|check|cleanup|disable|enable|finish|import|install|preview|refresh|replace|reset|restore|rollback|run|save|scan|setup|start|stop|test|update)/i;
 

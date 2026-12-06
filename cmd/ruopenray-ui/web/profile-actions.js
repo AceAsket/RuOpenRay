@@ -84,7 +84,7 @@ export function createProfileActions({
     });
     state.message = `Профиль ${result.profile || name} сохранен`;
     closeProfileEditor();
-    await refresh();
+    await refresh({ slices: ['profiles', 'status'] });
   }
 
   async function deleteProfile(name) {
@@ -96,7 +96,7 @@ export function createProfileActions({
       body: JSON.stringify({ name })
     });
     state.message = `Профиль ${name} удален`;
-    await refresh();
+    await refresh({ slices: ['profiles', 'status'] });
   }
 
   async function downloadProfile(name, { anonymized = false } = {}) {
@@ -138,7 +138,7 @@ export function createProfileActions({
     const savedName = result.profile || name;
     state.profileCreateName = '';
     state.message = `Текущая конфигурация сохранена как профиль ${savedName}`;
-    await refresh();
+    await refresh({ slices: ['profiles', 'status'] });
   }
 
   async function saveProfile() {
@@ -149,7 +149,7 @@ export function createProfileActions({
       body: JSON.stringify({ name, config: JSON.parse(state.jsonDraft), createOnly: true })
     });
     state.message = `Профиль ${name} сохранен`;
-    await refresh();
+    await refresh({ slices: ['profiles', 'status'] });
   }
 
   async function backup() {

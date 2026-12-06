@@ -70,8 +70,10 @@ function firewallMapHookEngines(allChains, hook) {
         }
         if ('queue' in expr && firewallMapIsB4Owned(chain, rule)) active.b4 = true;
       }
-      const raw = exprs.length ? JSON.stringify(exprs) : '';
-      if (raw.includes('1375731712') || /"awg|ruopenray-awg/i.test(raw)) active.awg = true;
+      if (!active.awg && exprs.length) {
+        const raw = JSON.stringify(exprs);
+        if (raw.includes('1375731712') || /"awg|ruopenray-awg/i.test(raw)) active.awg = true;
+      }
       for (const target of Array.isArray(rule.targets) ? rule.targets : []) {
         if (target?.id && byId.has(target.id) && !visited.has(target.id)) stack.push(byId.get(target.id));
       }

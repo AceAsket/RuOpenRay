@@ -143,17 +143,17 @@ export function bindGeoControls({
     state.geoListItems = event.target.value;
   });
   document.querySelector('#geoCatalogSearch')?.addEventListener('input', (event) => {
-    const start = event.target.selectionStart;
-    const end = event.target.selectionEnd;
     state.geoCatalogSearch = event.target.value;
-    render();
-    const next = document.querySelector('#geoCatalogSearch');
-    if (next) {
-      next.focus?.({ preventScroll: true });
-      if (typeof start === 'number' && typeof end === 'number') {
-        next.setSelectionRange?.(start, end);
-      }
+    const query = String(event.target.value || '').trim().toLowerCase();
+    const items = document.querySelectorAll('[data-geo-catalog-item]');
+    if (items.length) {
+      items.forEach((node) => {
+        const code = String(node.dataset?.geoCatalogItem || '');
+        node.hidden = Boolean(query && !code.includes(query));
+      });
+      return;
     }
+    render();
   });
   document.querySelector('#geoUploadTarget')?.addEventListener('change', (event) => {
     state.geoUploadTarget = event.target.value;

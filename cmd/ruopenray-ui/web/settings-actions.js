@@ -226,7 +226,7 @@ export function createSettingsActions({
           : 'Логирование сохранено в конфигурацию Xray и применится после перезапуска Xray'
       );
       await refreshLogs(true, true).catch(() => {});
-      if (typeof refresh === 'function') await refresh({ background: true }).catch(() => {});
+      if (typeof refresh === 'function') await refresh({ background: true, slices: ['status', 'config', 'logging'] }).catch(() => {});
     } finally {
       state.loggingSaving = false;
       render();

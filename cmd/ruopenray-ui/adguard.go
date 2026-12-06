@@ -440,8 +440,8 @@ func (s *serverState) withAdGuardBootstrap(candidate map[string]any, write func(
 
 func (s *serverState) adGuardIntegrationStatus() map[string]any {
 	s.adguardMu.Lock()
-	defer s.adguardMu.Unlock()
 	cfg, err := s.loadAdGuardSettings()
+	s.adguardMu.Unlock()
 	result := map[string]any{"ok": err == nil, "configured": cfg.URL != "", "enabled": cfg.Enabled, "url": cfg.URL, "username": cfg.Username, "bootstrapDns": cfg.BootstrapDNS, "domains": cfg.Domains, "clientRedirect": s.adGuardClientRedirectStatus()}
 	if err != nil {
 		result["error"] = err.Error()

@@ -25,7 +25,7 @@ const (
 )
 
 func (s *serverState) cachedB4Status() map[string]any {
-	return s.b4StatusCache.get(15*time.Second, s.b4Status)
+	return s.b4StatusCache.get(45*time.Second, s.b4Status)
 }
 
 func (s *serverState) b4Status() map[string]any {
@@ -440,7 +440,8 @@ func b4NFTStatus() map[string]any {
 	if !commandExists("nft") {
 		return map[string]any{"available": false, "hasB4": false, "hasQueue": false}
 	}
-	result := runTimeout(5*time.Second, "nft", "list", "ruleset")
+	// Terse mode (-t) omits large IP/geo set elements while keeping all table, chain and queue rules intact.
+	result := runTimeout(5*time.Second, "nft", "-t", "list", "ruleset")
 	return b4ParseNFT(stringValue(result["stdout"]))
 }
 

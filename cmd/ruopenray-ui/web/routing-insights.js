@@ -4,9 +4,24 @@ const metadata = new Set(['type', 'ruleTag', 'outboundTag', 'balancerTag']);
 const list = (value) => Array.isArray(value) ? value : value == null || value === '' ? [] : [value];
 const populated = (value) => list(value).length > 0;
 const stable = (value) => JSON.stringify(canonical(value));
+const cmpCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+  if (Array.isArray(value)) {
+    if (value.length <= 1) return value.length ? [canonical(value[0])] : [];
+    if (value.every((item) => typeof item === 'string')) return [...value].sort(cmpCodeUnit);
+    return value
+      .map((item) => {
+        const norm = canonical(item);
+        return { norm, key: typeof norm === 'string' ? norm : JSON.stringify(norm) };
+      })
+      .sort((a, b) => cmpCodeUnit(a.key, b.key))
+      .map((item) => item.norm);
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort(cmpCodeUnit)) out[key] = canonical(value[key]);
+    return out;
+  }
   return value;
 }
 export function routeDestination(rule) {

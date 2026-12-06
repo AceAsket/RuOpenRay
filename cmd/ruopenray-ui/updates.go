@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -112,6 +113,116 @@ func packageArchitecture(manager string) string {
 	}
 }
 
+var installedPkgDBCache = struct {
+	sync.Mutex
+	loadedAt time.Time
+	source   string
+	packages map[string]string
+}{}
+
+// installedPackagesDB reads OpenWrt's apk or opkg installed package database directly
+// in Go (<1ms, zero subprocesses) with a 2-minute TTL.
+func installedPackagesDB() (map[string]string, bool) {
+	if runtime.GOOS == "windows" {
+		return nil, false
+	}
+	installedPkgDBCache.Lock()
+	if installedPkgDBCache.packages != nil && time.Since(installedPkgDBCache.loadedAt) < 2*time.Minute {
+		cached := installedPkgDBCache.packages
+		installedPkgDBCache.Unlock()
+		return cached, true
+	}
+	installedPkgDBCache.Unlock()
+
+	var pkgs map[string]string
+	var src string
+	if body, err := os.ReadFile("/lib/apk/db/installed"); err == nil && len(body) > 0 {
+		pkgs = parseAPKInstalledDB(string(body))
+		src = "apk"
+	} else if body, err := os.ReadFile("/usr/lib/opkg/status"); err == nil && len(body) > 0 {
+		pkgs = parseOPKGStatusDB(string(body))
+		src = "opkg"
+	}
+	if pkgs == nil {
+		return nil, false
+	}
+	installedPkgDBCache.Lock()
+	installedPkgDBCache.packages = pkgs
+	installedPkgDBCache.source = src
+	installedPkgDBCache.loadedAt = time.Now()
+	installedPkgDBCache.Unlock()
+	return pkgs, true
+}
+
+func parseAPKInstalledDB(text string) map[string]string {
+	pkgs := map[string]string{}
+	var name, ver string
+	flush := func() {
+		if name != "" {
+			pkgs[name] = ver
+		}
+		name, ver = "", ""
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if line == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(line, "P:") {
+			name = strings.TrimSpace(line[2:])
+		} else if strings.HasPrefix(line, "V:") {
+			ver = strings.TrimSpace(line[2:])
+		}
+	}
+	flush()
+	return pkgs
+}
+
+func parseOPKGStatusDB(text string) map[string]string {
+	pkgs := map[string]string{}
+	var name, ver string
+	installed := false
+	flush := func() {
+		if name != "" && installed {
+			pkgs[name] = ver
+		}
+		name, ver, installed = "", "", false
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(line, "Package:") {
+			name = strings.TrimSpace(line[len("Package:"):])
+		} else if strings.HasPrefix(line, "Version:") {
+			ver = strings.TrimSpace(line[len("Version:"):])
+		} else if strings.HasPrefix(line, "Status:") && strings.Contains(line, "install") && !strings.Contains(line, "deinstall") && !strings.Contains(line, "not-installed") {
+			installed = true
+		}
+	}
+	flush()
+	return pkgs
+}
+
+func loadedKernelModulesText() (string, bool) {
+	if runtime.GOOS == "windows" {
+		return "", false
+	}
+	body, err := os.ReadFile("/proc/modules")
+	if err != nil {
+		return "", false
+	}
+	return string(body), true
+}
+
+var tproxyModuleCache = struct {
+	sync.Mutex
+	loadedAt time.Time
+	manager  string
+	result   map[string]any
+}{}
+
 func tproxyModuleStatus(manager string) map[string]any {
 	required := []string{"kmod-nf-tproxy", "kmod-nft-tproxy", "kmod-nft-socket"}
 	if runtime.GOOS == "windows" {
@@ -123,21 +234,39 @@ func tproxyModuleStatus(manager string) map[string]any {
 			"detail":    "проверяется на OpenWrt",
 		}
 	}
+	tproxyModuleCache.Lock()
+	if tproxyModuleCache.result != nil && tproxyModuleCache.manager == manager && time.Since(tproxyModuleCache.loadedAt) < 5*time.Minute {
+		cached := tproxyModuleCache.result
+		tproxyModuleCache.Unlock()
+		return cached
+	}
+	tproxyModuleCache.Unlock()
+
 	installed := []string{}
 	missing := []string{}
-	for _, pkg := range required {
-		ok := false
-		switch manager {
-		case "apk":
-			ok = runTimeout(5*time.Second, "apk", "info", "-e", pkg)["ok"] == true
-		case "opkg":
-			out := runTimeout(5*time.Second, "opkg", "status", pkg)
-			ok = out["ok"] == true && strings.Contains(fmt.Sprint(out["stdout"]), "Status: install")
+	if db, ok := installedPackagesDB(); ok {
+		for _, pkg := range required {
+			if _, found := db[pkg]; found {
+				installed = append(installed, pkg)
+			} else {
+				missing = append(missing, pkg)
+			}
 		}
-		if ok {
-			installed = append(installed, pkg)
-		} else {
-			missing = append(missing, pkg)
+	} else {
+		for _, pkg := range required {
+			ok := false
+			switch manager {
+			case "apk":
+				ok = runTimeout(5*time.Second, "apk", "info", "-e", pkg)["ok"] == true
+			case "opkg":
+				out := runTimeout(5*time.Second, "opkg", "status", pkg)
+				ok = out["ok"] == true && strings.Contains(fmt.Sprint(out["stdout"]), "Status: install")
+			}
+			if ok {
+				installed = append(installed, pkg)
+			} else {
+				missing = append(missing, pkg)
+			}
 		}
 	}
 	detail := "установлены: " + strings.Join(installed, ", ")
@@ -147,13 +276,19 @@ func tproxyModuleStatus(manager string) map[string]any {
 	if len(missing) > 0 {
 		detail = "не хватает: " + strings.Join(missing, ", ")
 	}
-	return map[string]any{
+	res := map[string]any{
 		"ok":        len(missing) == 0,
 		"required":  required,
 		"installed": installed,
 		"missing":   missing,
 		"detail":    detail,
 	}
+	tproxyModuleCache.Lock()
+	tproxyModuleCache.manager = manager
+	tproxyModuleCache.result = res
+	tproxyModuleCache.loadedAt = time.Now()
+	tproxyModuleCache.Unlock()
+	return res
 }
 
 var systemArchCache = struct {

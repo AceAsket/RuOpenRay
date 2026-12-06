@@ -20,6 +20,10 @@ type storagePathStats struct {
 	Count int
 }
 
+func (s *serverState) cachedStorageReport() map[string]any {
+	return s.storageReportCache.get(30*time.Second, s.storageReport)
+}
+
 func (s *serverState) storageReport() map[string]any {
 	cfg, _ := s.readActiveConfig()
 	usedDat := s.allReferencedDatFiles(cfg)

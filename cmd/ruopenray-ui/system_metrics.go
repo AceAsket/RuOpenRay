@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	rsystem "github.com/AceAsket/RuOpenRay/internal/system"
@@ -23,15 +24,47 @@ func (s *serverState) status(w http.ResponseWriter) {
 	writeJSON(w, 200, payload)
 }
 
+var serviceRunningPattern = regexp.MustCompile(`(?i)running|active`)
+
 func (s *serverState) statusPayload() (map[string]any, error) {
 	cfg, err := s.readActiveConfig()
 	if err != nil {
 		return nil, err
 	}
-	version := s.cachedXrayVersion()
-	service := s.cachedXrayServiceStatus()
-	profiles, _ := s.listProfiles()
-	checks := s.readOutboundCheckResultsStore()
+	var (
+		version    map[string]any
+		service    map[string]any
+		sysMetrics map[string]any
+		ipv6       map[string]any
+		b4         map[string]any
+		amnezia    map[string]any
+		checks     outboundCheckResultsStore
+		subChecks  map[string]map[string]map[string]any
+		profileCnt int
+	)
+	var wg sync.WaitGroup
+	wg.Add(8)
+	go func() { defer wg.Done(); version = s.cachedXrayVersion() }()
+	go func() { defer wg.Done(); service = s.cachedXrayServiceStatus() }()
+	go func() { defer wg.Done(); sysMetrics = s.systemMetrics() }()
+	go func() { defer wg.Done(); ipv6 = s.ipv6StatusCached() }()
+	go func() { defer wg.Done(); b4 = s.cachedB4Status() }()
+	go func() { defer wg.Done(); amnezia = s.cachedAmneziaStatus() }()
+	go func() { defer wg.Done(); checks = s.readOutboundCheckResultsStore() }()
+	go func() {
+		defer wg.Done()
+		subChecks = s.readSubscriptionCandidateCheckResults()
+		profileCnt = s.countProfiles()
+	}()
+	wg.Wait()
+
+	var xrayStats map[string]any
+	if service["running"] == true {
+		xrayStats = s.xrayTrafficStats(cfg, false)
+	} else {
+		info := rxraystats.APIInfo(cfg)
+		xrayStats = map[string]any{"ok": info["enabled"] != true, "enabled": info["enabled"] == true, "settings": info, "outbounds": []any{}, "groups": map[string]any{}}
+	}
 	return map[string]any{
 		"app": map[string]any{
 			"version":         appVersion,
@@ -53,19 +86,19 @@ func (s *serverState) statusPayload() (map[string]any, error) {
 			"outbounds":    lenArray(cfg["outbounds"]),
 			"routingRules": lenArray(getNested(cfg, "routing", "rules")),
 		},
-		"profiles":  len(profiles),
-		"system":    s.systemMetrics(),
+		"profiles":  profileCnt,
+		"system":    sysMetrics,
 		"resources": s.resourceProfile(),
 		"failover":  s.failoverSummary(),
-		"ipv6":      s.ipv6StatusCached(),
-		"b4":        s.cachedB4Status(),
-		"amnezia":   s.cachedAmneziaStatus(),
-		"xrayStats": s.xrayTrafficStats(cfg, false),
+		"ipv6":      ipv6,
+		"b4":        b4,
+		"amnezia":   amnezia,
+		"xrayStats": xrayStats,
 		"serverChecks": map[string]any{
 			"results":                checks.Results,
 			"history":                checks.History,
 			"historySettings":        checks.HistorySettings,
-			"subscriptionCandidates": s.readSubscriptionCandidateCheckResults(),
+			"subscriptionCandidates": subChecks,
 		},
 		"uptime": time.Since(s.started).Seconds(),
 		"now":    time.Now().Format(time.RFC3339),
@@ -113,7 +146,7 @@ func (s *serverState) xrayServiceStatus() map[string]any {
 	result := runTimeout(5*time.Second, "/etc/init.d/"+s.cfg.ServiceName, "status")
 	text := result["stdout"].(string) + " " + result["stderr"].(string)
 	normalized := strings.ToLower(text)
-	managed := result["ok"].(bool) && !strings.Contains(normalized, "no instances") && regexp.MustCompile(`(?i)running|active`).MatchString(text)
+	managed := result["ok"].(bool) && !strings.Contains(normalized, "no instances") && serviceRunningPattern.MatchString(text)
 	uptime, pid := rsystem.ProcessUptimeSeconds(s.cfg.ServiceName)
 	processRunning := uptime > 0
 	running := managed || processRunning
@@ -230,7 +263,14 @@ func (s *serverState) xrayTrafficStats(cfg map[string]any, reset bool) map[strin
 	server := fmt.Sprint(info["server"])
 	query := s.queryXrayStats(server, reset)
 	if query["ok"] != true {
-		return map[string]any{"ok": false, "enabled": true, "settings": info, "outbounds": []any{}, "groups": map[string]any{}, "stderr": query["stderr"]}
+		failed := map[string]any{"ok": false, "enabled": true, "settings": info, "outbounds": []any{}, "groups": map[string]any{}, "stderr": query["stderr"]}
+		if !reset {
+			s.metricsMu.Lock()
+			s.xrayStatsCache = failed
+			s.xrayStatsAt = time.Now()
+			s.metricsMu.Unlock()
+		}
+		return failed
 	}
 	counters := rxraystats.ParseOutput(fmt.Sprint(query["stdout"]))
 	now := time.Now()

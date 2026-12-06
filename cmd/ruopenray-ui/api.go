@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,11 +19,104 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AceAsket/RuOpenRay/internal/domainmon"
 	rsystem "github.com/AceAsket/RuOpenRay/internal/system"
 )
 
 const maxJSONBodyBytes = 2 * 1024 * 1024
 const rememberSessionTTL = 30 * 24 * time.Hour
+
+type gzipAPIWriter struct {
+	http.ResponseWriter
+	gz          *gzip.Writer
+	useGzip     bool
+	wroteHeader bool
+}
+
+func (g *gzipAPIWriter) WriteHeader(code int) {
+	if g.wroteHeader {
+		return
+	}
+	g.wroteHeader = true
+	ct := strings.ToLower(g.Header().Get("content-type"))
+	if g.Header().Get("content-encoding") == "" && (strings.HasPrefix(ct, "application/json") || strings.HasPrefix(ct, "text/plain")) {
+		g.useGzip = true
+		g.Header().Del("content-length")
+		g.Header().Set("content-encoding", "gzip")
+		g.Header().Add("vary", "Accept-Encoding")
+		gz := staticGzipPool.Get().(*gzip.Writer)
+		gz.Reset(g.ResponseWriter)
+		g.gz = gz
+	}
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipAPIWriter) Write(p []byte) (int, error) {
+	if !g.wroteHeader {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.useGzip && g.gz != nil {
+		return g.gz.Write(p)
+	}
+	return g.ResponseWriter.Write(p)
+}
+
+func (g *gzipAPIWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
+func (g *gzipAPIWriter) Close() {
+	if g.gz != nil {
+		_ = g.gz.Close()
+		g.gz.Reset(io.Discard)
+		staticGzipPool.Put(g.gz)
+		g.gz = nil
+	}
+}
+
+func canGzipAPIPath(path string, r *http.Request) bool {
+	if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+		return false
+	}
+	if strings.HasPrefix(path, "/events/") ||
+		strings.Contains(path, "/download") ||
+		strings.Contains(path, "/package") ||
+		strings.Contains(path, "/portable") ||
+		strings.HasSuffix(path, ".nft") {
+		return false
+	}
+	return true
+}
+
+func (s *serverState) invalidateReadCachesForPath(path string) {
+	switch {
+	case strings.HasPrefix(path, "/firewall/"):
+		s.firewallStatusCache.invalidate()
+		s.lanDnsStatusCache.invalidate()
+	case strings.HasPrefix(path, "/dns/"):
+		s.lanDnsStatusCache.invalidate()
+		s.firewallStatusCache.invalidate()
+	case strings.HasPrefix(path, "/geo/"):
+		s.geoStatusCache.invalidate()
+		s.storageReportCache.invalidate()
+	case strings.HasPrefix(path, "/storage/"), strings.HasPrefix(path, "/backup/"), strings.HasPrefix(path, "/profiles"):
+		s.storageReportCache.invalidate()
+		s.geoStatusCache.invalidate()
+	case strings.HasPrefix(path, "/domain-monitor"):
+		s.domainMonitorCache.invalidate()
+	case strings.HasPrefix(path, "/config/apply"), strings.HasPrefix(path, "/service/"):
+		s.firewallStatusCache.invalidate()
+		s.lanDnsStatusCache.invalidate()
+		s.geoStatusCache.invalidate()
+		s.storageReportCache.invalidate()
+		s.domainMonitorCache.invalidate()
+	case strings.HasPrefix(path, "/settings/logging"):
+		s.storageReportCache.invalidate()
+		s.domainMonitorCache.invalidate()
+	case strings.HasPrefix(path, "/compat/"):
+		s.firewallStatusCache.invalidate()
+	}
+}
 
 func writeJSON(w http.ResponseWriter, code int, payload any) {
 	w.Header().Set("content-type", "application/json; charset=utf-8")
@@ -163,6 +257,11 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	if isLongRunningAPIPath(path) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	}
+	if canGzipAPIPath(path, r) {
+		gw := &gzipAPIWriter{ResponseWriter: w}
+		defer gw.Close()
+		w = gw
+	}
 	applyOperationID := ""
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if isCrossSiteCookieRequest(r) {
@@ -212,6 +311,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer unlock()
+			defer s.invalidateReadCachesForPath(path)
 		}
 	}
 	switch {
@@ -256,12 +356,6 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		cfg, err := s.readActiveConfig()
 		respond(w, cfg, err)
 	case path == "/config/draft" && r.Method == http.MethodGet:
-		unlock, err := s.beginMutation()
-		if err != nil {
-			writeJSON(w, 409, map[string]any{"ok": false, "busy": true, "error": err.Error()})
-			return
-		}
-		defer unlock()
 		writeJSON(w, 200, s.readConfigDraft())
 	case path == "/config/draft" && r.Method == http.MethodPost:
 		payload, err := readJSON(w, r)
@@ -509,7 +603,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, s.saveServiceSettings(payload))
 	case path == "/storage/report" && r.Method == http.MethodGet:
-		writeJSON(w, 200, s.storageReport())
+		writeJSON(w, 200, s.cachedStorageReport())
 	case path == "/storage/cleanup" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, s.cleanupStorage(payload))
@@ -521,7 +615,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, rsystem.SetTCPFastOpen(boolPayload(payload, "enabled", true)))
 	case path == "/firewall/status" && r.Method == http.MethodGet:
-		writeJSON(w, 200, s.firewallStatus())
+		writeJSON(w, 200, s.cachedFirewallStatus())
 	case path == "/firewall/map" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.firewallMap())
 	case path == "/firewall/snapshot" && r.Method == http.MethodGet:
@@ -600,7 +694,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, s.dpiProbe(payload))
 	case path == "/geo/status" && r.Method == http.MethodGet:
-		writeJSON(w, 200, s.geoStatus())
+		writeJSON(w, 200, s.cachedGeoStatus())
 	case path == "/geo/catalog" && r.Method == http.MethodGet:
 		full := r.URL.Query().Get("full") == "1" || r.URL.Query().Get("full") == "true" || r.URL.Query().Get("full") == "all"
 		writeJSON(w, 200, s.geoCatalog(r.URL.Query().Get("kind"), r.URL.Query().Get("code"), full, r.URL.Query().Get("file")))
@@ -699,7 +793,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/dns/diagnostics" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.dnsDiagnostics())
 	case path == "/dns/lan-upstream" && r.Method == http.MethodGet:
-		writeJSON(w, 200, s.lanDNSUpstreamStatus(nil))
+		writeJSON(w, 200, s.cachedLanDNSUpstreamStatus())
 	case path == "/dns/lan-upstream" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		writeJSON(w, 200, s.applyLANDNSUpstream(payload))
@@ -780,10 +874,16 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		limit := number(firstNonEmpty(r.URL.Query().Get("limit"), "1000"), 1000)
 		s.serveSSE(w, r, "domains", 3*time.Second, func() (any, string) {
 			payload := s.domainMonitorPayload(limit)
+			events, _ := payload["events"].([]domainmon.Event)
+			newest := ""
+			if len(events) > 0 {
+				newest = events[0].Timestamp + "|" + events[0].Domain + "|" + events[0].Client
+			}
 			digestSrc, _ := json.Marshal(map[string]any{
 				"running": payload["running"],
 				"stats":   payload["stats"],
-				"events":  payload["events"],
+				"count":   len(events),
+				"newest":  newest,
 			})
 			return payload, sha256Hex(string(digestSrc))
 		})

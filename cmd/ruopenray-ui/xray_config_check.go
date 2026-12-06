@@ -71,7 +71,10 @@ func (s *serverState) validateConfigWithGeoAudit(cfg map[string]any) map[string]
 			result["message"] = "RuOpenRay нашел ошибки в маршрутизации. Исправьте их перед применением."
 		}
 	}
-	auditResult := s.checkGeoAudit(map[string]any{"config": cfg})
+	auditResult := s.checkGeoAudit(map[string]any{
+		"config":              cfg,
+		"fullConfigValidated": result["ok"] == true,
+	})
 	if audit, ok := auditResult["audit"].(map[string]any); ok {
 		result["geoAudit"] = audit
 	}
