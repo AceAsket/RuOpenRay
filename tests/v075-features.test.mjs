@@ -101,7 +101,7 @@ test('warpPanelView renders direct and VPN-chaining controls and masks keys in p
       configured: true,
       accountType: 'free',
       publicKey: 'SECRET_PUB_KEY_1234567890',
-      addressV4: '172.16.0.2',
+      addressV4: '172.16.42.99',
       endpoint: 'engage.cloudflareclient.com:2408',
       mtu: 1280,
       reserved: [1, 2, 3],
@@ -117,7 +117,7 @@ test('warpPanelView renders direct and VPN-chaining controls and masks keys in p
   assert.match(html, /Cloudflare WARP/);
   assert.match(html, /out-warp добавлен/);
   assert.doesNotMatch(html, /SECRET_PUB_KEY/);
-  assert.doesNotMatch(html, /172\.16\.0\.2/);
+  assert.doesNotMatch(html, /172\.16\.42\.99/);
 });
 
 test('deviceRegistryDialogView and deviceDisplayName respect privacyMode', () => {
