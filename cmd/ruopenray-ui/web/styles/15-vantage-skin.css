@@ -410,13 +410,6 @@ body[data-theme] .main {
   transition: margin-left 0.16s ease;
 }
 
-/* Vantage-style centered content column so ultrawide monitors stay crisp and scannable */
-body[data-theme] .main > :not(.topbar):not(.global-action-progress) {
-  max-width: 1320px;
-  margin-left: auto;
-  margin-right: auto;
-}
-
 body[data-theme] .topbar,
 body[data-theme] .main-routing .topbar,
 body[data-theme] .main-servers .topbar {
@@ -1091,15 +1084,18 @@ body[data-theme] .cmdk-input:focus {
     overflow: hidden;
   }
 
+  body[data-theme] .topbar > .title,
   body[data-theme] .topbar-left,
   body[data-theme] .topbar-crumbs {
     min-width: 0;
     overflow: hidden;
-    flex: 1 1 auto;
+    flex: 1 1 0;
   }
 
+  body[data-theme] .topbar > .title h1,
   body[data-theme] .topbar-title {
     min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1691,6 +1687,12 @@ body[data-theme] .dashboard-traffic-panel.is-disabled {
 
 body[data-theme] .dashboard-traffic-panel.is-disabled .panel-title {
   margin-bottom: 0;
+  gap: 12px;
+}
+
+body[data-theme] .dashboard-traffic-panel .panel-title .btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 body[data-theme] .dashboard-workspace-side .dashboard-traffic-grid {
