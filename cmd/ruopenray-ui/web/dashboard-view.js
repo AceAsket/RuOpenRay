@@ -941,9 +941,22 @@ function dashboardCheckSummary(check) {
   const http = check.httpOk === true
     ? `HTTP ${check.httpLatencyMs || check.latencyMs || 0} мс`
     : check.httpOk === false || check.method === 'http' ? 'HTTP нет' : 'HTTP не проверен';
+  const full = [ping, tcp, http].join(' · ');
+  let shortLabel = 'недоступен';
+  if (check.httpOk === true) {
+    shortLabel = `HTTP ${check.httpLatencyMs || check.latencyMs || 0} мс`;
+  } else if (check.httpOk === false) {
+    shortLabel = check.endpointOk === true ? 'порт ОК · HTTP нет' : 'HTTP нет';
+  } else if (check.endpointOk === true) {
+    shortLabel = check.pingOk === true ? `порт ОК · ${check.pingLatencyMs || 0} мс` : 'порт открыт';
+  } else if (check.endpointOk === false) {
+    shortLabel = 'порт закрыт';
+  } else if (check.pingOk === true) {
+    shortLabel = `ping ${check.pingLatencyMs || 0} мс`;
+  }
   return {
-    label: [ping, tcp, http].join(' · '),
-    title: [ping, tcp, http].join(' · '),
+    label: shortLabel,
+    title: full,
     tone: check.httpOk === false ? 'bad' : (check.ok ? 'ok' : (check.endpointOk || check.pingOk ? 'warn' : 'bad'))
   };
 }
@@ -961,10 +974,7 @@ function dashboardOutboundFlow(outbound) {
 
 function dashboardServerTech(outbound) {
   const protocol = outbound?.protocol || 'xray';
-  const parts = [protocol.toUpperCase(), outboundTransport(outbound)];
-  const flow = dashboardOutboundFlow(outbound);
-  if (flow) parts.push(`flow ${flow}`);
-  return parts.filter(Boolean).join(' · ');
+  return [protocol.toUpperCase(), outboundTransport(outbound)].filter(Boolean).join(' · ');
 }
 
 function dashboardServerDisplayName(outbound) {
@@ -1109,7 +1119,7 @@ function dashboardServerSwitch(servers, options = {}) {
               ${serverTrafficView(tag, 'dashboard-server-traffic')}
               <span class="server-option-side">
                 <span class="server-check-pill ${checkSummary.tone}" title="${escapeHtml(checkSummary.title || checkSummary.label)}">${escapeHtml(checkSummary.label)}</span>
-                <small class="server-option-tech">${escapeHtml(dashboardServerTech(outbound))}</small>
+                <small class="server-option-tech" title="${escapeHtml([dashboardServerTech(outbound), dashboardOutboundFlow(outbound) ? `flow ${dashboardOutboundFlow(outbound)}` : ''].filter(Boolean).join(' · '))}">${escapeHtml(dashboardServerTech(outbound))}</small>
               </span>
             </button>
             <span class="server-option-actions">
