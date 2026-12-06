@@ -268,6 +268,16 @@ export function bindRoutingControls({
   document.querySelectorAll('[data-kill-switch-device]').forEach((checkbox) => {
     checkbox.addEventListener('change', (event) => toggleFirewallKillSwitchDevice(checkbox.dataset.killSwitchDevice, event.target.checked));
   });
+  document.querySelectorAll('[data-toggle-firewall-devices]').forEach((button) => {
+    button.addEventListener('click', () => {
+      if (button.dataset.toggleFirewallDevices === 'killswitch') {
+        state.firewallKillSwitchDevicesExpanded = !state.firewallKillSwitchDevicesExpanded;
+      } else {
+        state.firewallDevicesExpanded = !state.firewallDevicesExpanded;
+      }
+      render();
+    });
+  });
   const clearRouteDragState = () => {
     document.querySelectorAll('.route-row.dragging, .route-row.drag-over, .route-row.drop-before, .route-row.drop-after, .route-preset-group-row.dragging, .route-preset-group-row.drag-over, .route-preset-group-row.drop-before, .route-preset-group-row.drop-after')
       .forEach((item) => item.classList.remove('dragging', 'drag-over', 'drop-before', 'drop-after'));

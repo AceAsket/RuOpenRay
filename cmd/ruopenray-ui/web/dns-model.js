@@ -50,6 +50,15 @@ export function createDnsModel({ state }) {
     const raw = String(value || '').trim();
     if (!raw) return { raw: '', config: '', check: '' };
     const lower = raw.toLowerCase();
+    if (lower.startsWith('tls://')) {
+      return {
+        raw,
+        config: '',
+        check: raw,
+        unsupported: true,
+        error: 'Xray не поддерживает DoT (tls://) — используйте DoH (https://) или AdGuard Home.'
+      };
+    }
     if (lower.startsWith('https://')) return { raw, config: raw, check: raw };
     if (lower.startsWith('tcp://') || lower.startsWith('udp://')) {
       const scheme = lower.startsWith('tcp://') ? 'tcp://' : 'udp://';

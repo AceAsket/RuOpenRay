@@ -26,14 +26,15 @@ type dnsSpeedCandidate struct {
 }
 
 type dnsSpeedResult struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Address   string `json:"address"`
-	Protocol  string `json:"protocol"`
-	OK        bool   `json:"ok"`
-	LatencyMs int64  `json:"latencyMs"`
-	Answers   int    `json:"answers"`
-	Error     string `json:"error,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Address       string `json:"address"`
+	Protocol      string `json:"protocol"`
+	XraySupported bool   `json:"xraySupported"`
+	OK            bool   `json:"ok"`
+	LatencyMs     int64  `json:"latencyMs"`
+	Answers       int    `json:"answers"`
+	Error         string `json:"error,omitempty"`
 }
 
 var defaultDNSSpeedCandidates = []dnsSpeedCandidate{
@@ -96,10 +97,11 @@ func parseDNSResponseAnswers(resp []byte, expectedID uint16) (int, error) {
 
 func probeDNSCandidate(ctx context.Context, c dnsSpeedCandidate, domain string) dnsSpeedResult {
 	res := dnsSpeedResult{
-		ID:       c.ID,
-		Name:     c.Name,
-		Address:  c.Address,
-		Protocol: c.Protocol,
+		ID:            c.ID,
+		Name:          c.Name,
+		Address:       c.Address,
+		Protocol:      c.Protocol,
+		XraySupported: c.Protocol != "dot",
 	}
 	query, txID, err := buildDNSAQuery(domain)
 	if err != nil {

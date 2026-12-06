@@ -14,7 +14,10 @@ import { warpPanelView } from '../cmd/ruopenray-ui/web/warp-view.js';
 import { doctorPanelView } from '../cmd/ruopenray-ui/web/doctor-view.js';
 import { createV075Actions } from '../cmd/ruopenray-ui/web/v075-actions.js';
 import { createDnsActions } from '../cmd/ruopenray-ui/web/dns-actions.js';
+import { createDnsModel } from '../cmd/ruopenray-ui/web/dns-model.js';
 import { createFirewallModel } from '../cmd/ruopenray-ui/web/firewall-model.js';
+import { createRoutingView } from '../cmd/ruopenray-ui/web/routing-view.js';
+import { bindRoutingControls } from '../cmd/ruopenray-ui/web/routing-bindings.js';
 
 test('quickAddMenuView renders popover items when open', () => {
   const closed = quickAddMenuView({ state: { quickAddMenuOpen: false }, escapeHtml });
@@ -425,10 +428,302 @@ test('regression 0.7.5-r2 #2: firewallDeviceChoices prefers active lease over of
   // Order 1: active lease first, stale offline registry entry second (as returned by server)
   const choices1 = makeModel([activeB, offlineA]).firewallDeviceChoices();
   assert.equal(choices1.length, 1);
-  assert.deepEqual(choices1[0], { ip: '192.168.1.50', name: 'Device-B', mac: 'bb:bb:bb:bb:bb:bb' });
+  assert.deepEqual(choices1[0], { ip: '192.168.1.50', name: 'Device-B', mac: 'bb:bb:bb:bb:bb:bb', icon: 'device', note: '' });
 
   // Order 2: stale offline registry entry first, active lease second
   const choices2 = makeModel([offlineA, activeB]).firewallDeviceChoices();
   assert.equal(choices2.length, 1);
-  assert.deepEqual(choices2[0], { ip: '192.168.1.50', name: 'Device-B', mac: 'bb:bb:bb:bb:bb:bb' });
+  assert.deepEqual(choices2[0], { ip: '192.168.1.50', name: 'Device-B', mac: 'bb:bb:bb:bb:bb:bb', icon: 'device', note: '' });
+});
+
+test('regression 0.7.5-r3 #2: Cloudflare DoT cannot be added to Xray draft while DoH still works', async () => {
+  const html = dnsSpeedTestCardView({
+    state: {
+      dnsSpeedTestResult: {
+        ok: true,
+        results: [
+          { id: 'cloudflare-dot', name: 'Cloudflare DoT', address: 'tls://1.1.1.1:853', protocol: 'dot', xraySupported: false, ok: true, latencyMs: 14 },
+          { id: 'cloudflare-doh', name: 'Cloudflare DoH', address: 'https://1.1.1.1/dns-query', protocol: 'doh', xraySupported: true, ok: true, latencyMs: 22 },
+        ],
+      },
+    },
+    escapeHtml,
+  });
+  // DoT must remain visible for benchmarking, have NO data-dns-speed-apply, and show disabled button
+  assert.match(html, /Cloudflare DoT/);
+  assert.doesNotMatch(html, /data-dns-speed-apply="tls:\/\/1\.1\.1\.1:853"/);
+  assert.match(html, /Только замер/);
+  // DoH remains addable
+  assert.match(html, /data-dns-speed-apply="https:\/\/1\.1\.1\.1\/dns-query"/);
+
+  const state = { config: { dns: { servers: [] } }, dnsAddress: 'tls://1.1.1.1:853', dnsDomains: '' };
+  const dnsModel = createDnsModel({ state });
+  const dnsActions = createDnsActions({
+    state,
+    request: async () => ({ ok: true }),
+    render() {},
+    syncConfig(next) { state.config = next; },
+    syncLanDnsStatus() {},
+    activeProxyTag: () => 'proxy',
+    splitRouteValues: (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean),
+    dnsConfig: dnsModel.dnsConfig,
+    normalizeDnsAddressInput: dnsModel.normalizeDnsAddressInput,
+    ensureDnsBootstrapHosts: () => {},
+  });
+  const v075 = createV075Actions({
+    state,
+    request: async () => ({ ok: true }),
+    render() {},
+    addDnsServerAddress: (addr) => dnsActions.addDnsServer({ addressOverride: addr, domainsOverride: [], skipAuth: true }),
+  });
+
+  // Attempting to add DoT via speed test or manual form must NOT pollute Xray draft
+  v075.applyDnsSpeedResult('tls://1.1.1.1:853');
+  await dnsActions.addDnsServer();
+  assert.deepEqual(state.config.dns.servers, []);
+
+  // Adding DoH still works
+  v075.applyDnsSpeedResult('https://1.1.1.1/dns-query');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(state.config.dns.servers, ['https://1.1.1.1/dns-query']);
+});
+
+test('regression 0.7.5-r3 #4: failed subsequent GET /api/warp does not overwrite server changes when saving MTU', async () => {
+  const serverAccount = {
+    ok: true,
+    configured: true,
+    endpoint: 'engage.cloudflareclient.com:2408',
+    mtu: 1280,
+    dialerProxy: 'proxy-a',
+    peerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+    addressV4: '172.16.0.2',
+    addressV6: '2606:4700:110::a',
+    reserved: [1, 2, 3],
+  };
+  let failGetWarp = false;
+  let lastPostBody = null;
+  const state = { config: { outbounds: [] } };
+  const actions = createV075Actions({
+    state,
+    render() {},
+    syncConfig(next) { state.config = next; },
+    async request(url, opts) {
+      if (url === '/api/warp') {
+        if (failGetWarp) throw new Error('Second GET failed');
+        return structuredClone(serverAccount);
+      }
+      if (url === '/api/warp/config') {
+        const body = JSON.parse(opts.body);
+        lastPostBody = body;
+        if (Object.hasOwn(body, 'mtu')) serverAccount.mtu = body.mtu;
+        if (Object.hasOwn(body, 'addressV6')) serverAccount.addressV6 = body.addressV6;
+        if (Object.hasOwn(body, 'dialerProxy')) serverAccount.dialerProxy = body.dialerProxy;
+        if (Object.hasOwn(body, 'reserved')) {
+          serverAccount.reserved = body.reserved ? body.reserved.split(',').map((n) => Number(n.trim())) : [];
+        }
+        return structuredClone(serverAccount);
+      }
+      return { ok: true };
+    },
+  });
+
+  // 1. Successful initial GET with Profile A
+  await actions.refreshWarpStatus();
+  assert.equal(state.warpFormSynced, true);
+  assert.equal(state.warpAddressV6, '2606:4700:110::a');
+  assert.equal(state.warpDialerProxy, 'proxy-a');
+
+  // 2. Server profile changes externally (IPv6 & dialerProxy)
+  serverAccount.addressV6 = '2606:4700:110::b';
+  serverAccount.dialerProxy = 'proxy-b';
+
+  // 3. Subsequent GET /api/warp FAILS -> form becomes unsynced and retry button is available
+  failGetWarp = true;
+  await actions.refreshWarpStatus();
+  assert.equal(state.warpFormSynced, false);
+  assert.match(state.warpError, /Second GET failed/);
+  const html = warpPanelView({ state, proxyOutbounds: [{ tag: 'proxy-a', protocol: 'vless' }, { tag: 'proxy-b', protocol: 'vless' }], escapeHtml });
+  assert.match(html, /data-action="refreshWarpStatus"/);
+
+  // 4. User changes ONLY MTU -> stale Profile A values must NOT be sent; new server values survive
+  state.warpMtu = '1380';
+  await actions.saveWarpConfig();
+  assert.deepEqual(lastPostBody, { mtu: 1380 });
+  assert.equal(serverAccount.mtu, 1380);
+  assert.equal(serverAccount.addressV6, '2606:4700:110::b');
+  assert.equal(serverAccount.dialerProxy, 'proxy-b');
+  assert.deepEqual(serverAccount.reserved, [1, 2, 3]);
+});
+
+test('regression 0.7.5-r3 #7 & #9: device editor sends originalId and failed WARP outbound-draft leaves draft untouched', async () => {
+  let savedPayload = null;
+  const state = {
+    config: { outbounds: [{ tag: 'out-warp', protocol: 'wireguard', streamSettings: { sockopt: { dialerProxy: 'proxy-old' } } }] },
+    deviceEditOriginalId: 'ip:192.168.50.40',
+    deviceEditIp: '192.168.50.41',
+    deviceEditMac: '',
+    deviceEditName: 'Принтер',
+    deviceEditIcon: 'iot',
+    deviceEditNote: 'Кабинет',
+    warpDialerProxy: 'proxy-new',
+    message: '',
+  };
+  const actions = createV075Actions({
+    state,
+    render() {},
+    syncConfig(next) { state.config = next; },
+    async request(url, opts) {
+      if (url === '/api/devices/registry') {
+        savedPayload = JSON.parse(opts.body);
+        return { ok: true, device: { customName: 'Принтер' }, devices: [], leases: [] };
+      }
+      if (url === '/api/warp/outbound-draft') {
+        return { ok: false, error: 'Не удалось сохранить профиль WARP: read-only fs' };
+      }
+      return { ok: true };
+    },
+  });
+
+  await actions.saveDeviceRegistryEntry();
+  assert.equal(savedPayload.originalId, 'ip:192.168.50.40');
+  assert.equal(savedPayload.ip, '192.168.50.41');
+
+  state.message = '';
+  await actions.applyWarpOutboundDraft();
+  assert.match(state.warpError, /read-only fs/);
+  assert.equal(state.message, '');
+  assert.equal(state.config.outbounds[0].streamSettings.sockopt.dialerProxy, 'proxy-old');
+});
+
+test('regression 0.7.5-r3 #10 & #11: >16 devices selectable in Intercept & Kill Switch and device card preserves icon & note', () => {
+  const leases = Array.from({ length: 20 }, (_, i) => ({
+    ip: `192.168.50.${101 + i}`,
+    name: `Device ${i + 1}`,
+    mac: `aa:bb:cc:dd:ee:${String(i + 1).padStart(2, '0')}`,
+    icon: i === 0 ? 'tv' : 'device',
+    note: i === 0 ? 'Гостиная 4K' : '',
+    offline: false,
+  }));
+  // Add stale offline entry on same IP as Device 1 to verify active lease priority stays intact
+  leases.push({
+    ip: '192.168.50.101',
+    name: 'Stale Old Device',
+    mac: 'ff:ff:ff:ff:ff:ff',
+    icon: 'phone',
+    note: 'Устаревшая заметка',
+    offline: true,
+  });
+
+  const state = {
+    leases,
+    privacyMode: false,
+    firewallRouterMode: 'tproxy',
+    firewallBypassMode: 'list',
+    firewallDeviceMode: 'selected',
+    firewallSelectedDevices: [],
+    firewallDevicesExpanded: false,
+    firewallKillSwitchEnabled: true,
+    firewallKillSwitchDeviceMode: 'selected',
+    firewallKillSwitchSelectedDevices: [],
+    firewallKillSwitchDevicesExpanded: false,
+    firewallKillSwitchDomainMode: 'nftset',
+    firewallStatus: { active: true, available: true, routerMode: 'tproxy' },
+    serverMeta: {},
+  };
+
+  const fwModel = createFirewallModel({
+    state,
+    configInbounds: () => [{ tag: 'transparent', protocol: 'dokodemo-door', port: 52345, streamSettings: { sockopt: { tproxy: 'tproxy' } } }],
+    configOutbounds: () => [{ tag: 'direct', protocol: 'freedom' }],
+    routeRules: () => [],
+    splitRouteValues: (v) => String(v || '').split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean),
+    deviceRules: () => [],
+    routeRuleName: () => '',
+    describeRouteRule: () => '',
+  });
+
+  // Verify #11 at model level + active lease priority
+  const choices = fwModel.firewallDeviceChoices();
+  assert.equal(choices.length, 20);
+  assert.equal(choices[0].name, 'Device 1');
+  assert.equal(choices[0].icon, 'tv');
+  assert.equal(choices[0].note, 'Гостиная 4K');
+
+  const view = createRoutingView({
+    state,
+    escapeHtml,
+    operationProgressView: () => '',
+    stat: () => '',
+    firewallInfo: fwModel.firewallInfo,
+    firewallReadyStatus: () => true,
+    firewallPendingReasons: () => [],
+    firewallPolicyPreview: () => ({
+      policyName: 'Список',
+      summary: 'ok',
+      traffic: 'выбранные',
+      guard: { ips: [], domains: [], geoip: [], geosite: [], ext: [], invalid: [] },
+    }),
+    firewallSafetyCheck: () => ({ level: 'safe', items: [], hasDanger: false }),
+    firewallDeviceChoices: fwModel.firewallDeviceChoices,
+    firewallSelectedDevices: fwModel.firewallSelectedDevices,
+    firewallCommands: () => '# nft',
+  });
+
+  // Verify #11 rendered card includes TV icon glyph and note, and #10 shows expand button when >16 devices
+  const interceptCollapsed = view.firewallPanel();
+  assert.match(interceptCollapsed, /📺/);
+  assert.match(interceptCollapsed, /Гостиная 4K/);
+  assert.doesNotMatch(interceptCollapsed, /Устаревшая заметка/);
+  assert.match(interceptCollapsed, /data-toggle-firewall-devices="intercept"/);
+  assert.doesNotMatch(interceptCollapsed, /data-firewall-device="192\.168\.50\.120"/);
+
+  const ksCollapsed = view.leakProtectionPanel();
+  assert.match(ksCollapsed, /data-toggle-firewall-devices="killswitch"/);
+  assert.doesNotMatch(ksCollapsed, /data-kill-switch-device="192\.168\.50\.120"/);
+
+  // Simulate clicking both expand toggles via bindRoutingControls and selecting the 20th device (192.168.50.120)
+  const prevDoc = globalThis.document;
+  const toggleButtons = [
+    { dataset: { toggleFirewallDevices: 'intercept' }, listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } },
+    { dataset: { toggleFirewallDevices: 'killswitch' }, listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } },
+  ];
+  const interceptCb20 = { dataset: { firewallDevice: '192.168.50.120' }, listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } };
+  const ksCb20 = { dataset: { killSwitchDevice: '192.168.50.120' }, listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } };
+  globalThis.document = {
+    querySelectorAll: (sel) => {
+      if (sel === '[data-toggle-firewall-devices]') return toggleButtons;
+      if (sel === '[data-firewall-device]') return [interceptCb20];
+      if (sel === '[data-kill-switch-device]') return [ksCb20];
+      return [];
+    },
+    querySelector: () => null,
+  };
+  try {
+    bindRoutingControls({
+      state,
+      render() {},
+      toggleFirewallDevice(ip, checked) {
+        if (checked && !state.firewallSelectedDevices.includes(ip)) state.firewallSelectedDevices.push(ip);
+      },
+      toggleFirewallKillSwitchDevice(ip, checked) {
+        if (checked && !state.firewallKillSwitchSelectedDevices.includes(ip)) state.firewallKillSwitchSelectedDevices.push(ip);
+      },
+    });
+    toggleButtons[0].listeners.click();
+    toggleButtons[1].listeners.click();
+    assert.equal(state.firewallDevicesExpanded, true);
+    assert.equal(state.firewallKillSwitchDevicesExpanded, true);
+
+    const interceptExpanded = view.firewallPanel();
+    const ksExpanded = view.leakProtectionPanel();
+    assert.match(interceptExpanded, /data-firewall-device="192\.168\.50\.120"/);
+    assert.match(ksExpanded, /data-kill-switch-device="192\.168\.50\.120"/);
+
+    interceptCb20.listeners.change({ target: { checked: true } });
+    ksCb20.listeners.change({ target: { checked: true } });
+    assert.ok(state.firewallSelectedDevices.includes('192.168.50.120'));
+    assert.ok(state.firewallKillSwitchSelectedDevices.includes('192.168.50.120'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

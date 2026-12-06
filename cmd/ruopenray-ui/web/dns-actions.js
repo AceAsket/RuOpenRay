@@ -146,6 +146,11 @@ export function createDnsActions({
       ? options.domainsOverride
       : splitRouteValues(state.dnsDomains);
     const normalized = normalizeDnsAddressInput(address);
+    if (normalized?.unsupported || !normalized?.config) {
+      state.message = normalized?.error || 'Некорректный или неподдерживаемый адрес DNS для Xray.';
+      render();
+      return;
+    }
     const server = typeof normalized.config === 'object'
       ? { ...normalized.config, ...(domains.length ? { domains } : {}) }
       : domains.length

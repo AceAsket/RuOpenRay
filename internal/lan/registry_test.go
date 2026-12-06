@@ -81,3 +81,35 @@ func TestMergeLeasesRejectsDifferentMacOnReassignedIPButKeepsIPOnlyEntries(t *te
 		t.Fatalf("IP-only registry entry must still match DHCP lease: %+v", merged[1])
 	}
 }
+
+func TestDeleteDeviceEntryByExactIPIDPreservesMACEntry(t *testing.T) {
+	dir := t.TempDir()
+	_, _, err := UpsertDeviceEntry(dir, DeviceEntry{
+		MAC:        "aa:bb:cc:dd:ee:01",
+		IP:         "192.168.50.10",
+		CustomName: "Apple TV",
+		Icon:       "tv",
+		Note:       "Гостиная",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = UpsertDeviceEntry(dir, DeviceEntry{
+		IP:         "192.168.50.10",
+		CustomName: "Временная IP-запись",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadDeviceRegistry(dir); len(got) != 2 {
+		t.Fatalf("expected 2 entries for same IP (MAC + IP-only), got %d: %+v", len(got), got)
+	}
+
+	remaining, err := DeleteDeviceEntry(dir, "ip:192.168.50.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].ID != "aa:bb:cc:dd:ee:01" || remaining[0].CustomName != "Apple TV" || remaining[0].Note != "Гостиная" {
+		t.Fatalf("deleting ip:... must preserve MAC entry intact, got %+v", remaining)
+	}
+}

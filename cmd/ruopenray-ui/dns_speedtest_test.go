@@ -49,7 +49,13 @@ func TestRunDNSSpeedTestWithMockDoH(t *testing.T) {
 	results := runDNSSpeedTest(context.Background(), []dnsSpeedCandidate{
 		{ID: "mock-doh", Name: "Mock DoH", Address: srv.URL, Protocol: "doh", Target: srv.URL},
 	}, "example.com")
-	if len(results) != 1 || !results[0].OK || results[0].Answers != 1 || results[0].LatencyMs < 1 {
+	if len(results) != 1 || !results[0].OK || results[0].Answers != 1 || results[0].LatencyMs < 1 || !results[0].XraySupported {
 		t.Fatalf("unexpected speedtest result: %+v", results)
+	}
+	dotRes := probeDNSCandidate(context.Background(), dnsSpeedCandidate{
+		ID: "cloudflare-dot", Name: "Cloudflare DoT", Address: "tls://1.1.1.1:853", Protocol: "dot", Target: "127.0.0.1:1",
+	}, "example.com")
+	if dotRes.XraySupported {
+		t.Fatalf("DoT candidate must be marked XraySupported=false, got %+v", dotRes)
 	}
 }

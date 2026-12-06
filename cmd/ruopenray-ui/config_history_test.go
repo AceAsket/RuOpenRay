@@ -78,3 +78,20 @@ func TestListConfigHistoryDistinguishesLargeUncheckedFromCorruptedJSON(t *testin
 		t.Fatalf("expected corrupted small backup to be invalid, got %+v", items[1])
 	}
 }
+
+func TestDescribeConfigBackupReasonForRealFilenames(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{name: "config-before-profile-20261206-120000.json", want: "Переключение профиля"},
+		{name: "config-before-apply-20261206-120000.json", want: "Перед применением"},
+		{name: "config-before-restore-20261206-120000.json", want: "Перед откатом"},
+		{name: "config-before-subscription-20261206-120000.json", want: "Обновление подписки"},
+	}
+	for _, tc := range cases {
+		if got := describeConfigBackupReason(tc.name); got != tc.want {
+			t.Fatalf("describeConfigBackupReason(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

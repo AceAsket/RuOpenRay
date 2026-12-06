@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDoctorChecksAndSupportSummaryRedaction(t *testing.T) {
@@ -295,5 +296,182 @@ func TestDoctorMixedDnsAndSupportSummaryWarpAllowlist(t *testing.T) {
 		fullStatus["addressV6"] != "2606:4700:110::dead:beef/128" ||
 		fullStatus["endpoint"] != "warp-private-marker.example.test:2408" {
 		t.Fatalf("warpStatusMap lost required form fields: %+v", fullStatus)
+	}
+}
+
+func TestDoctorUnsupportedDoTAndForeignInterceptors(t *testing.T) {
+	findCheck := func(doc map[string]any, id string) doctorCheck {
+		checks, _ := doc["checks"].([]doctorCheck)
+		for _, c := range checks {
+			if c.ID == id {
+				return c
+			}
+		}
+		t.Fatalf("doctor check %q not found", id)
+		return doctorCheck{}
+	}
+
+	// Regression #2: manual tls:// must NOT get green status in Doctor, and speedtest marks DoT unsupported for Xray
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	_ = os.WriteFile(cfgPath, []byte(`{"outbounds":[{"tag":"p","protocol":"vless"}],"dns":{"servers":["tls://1.1.1.1:853"]}}`), 0o600)
+	s := &serverState{
+		cfg: appConfig{
+			DataDir:      dir,
+			ActiveConfig: cfgPath,
+			GeoDir:       filepath.Join(dir, "geo"),
+			BackupDir:    filepath.Join(dir, "backups"),
+			ServiceName:  "xray",
+		},
+	}
+	dnsDoT := findCheck(s.runDoctorChecks(), "dns-health")
+	if dnsDoT.Status != "warn" || !strings.Contains(dnsDoT.Detail, "tls://") {
+		t.Fatalf("expected warn for unsupported tls:// DoT in Xray, got %+v", dnsDoT)
+	}
+	// Even mixed with DoH, tls:// must still warn (never green ok)
+	_ = os.WriteFile(cfgPath, []byte(`{"outbounds":[{"tag":"p","protocol":"vless"}],"dns":{"servers":["tls://1.1.1.1:853","https://1.1.1.1/dns-query"]}}`), 0o600)
+	dnsMixedDoT := findCheck(s.runDoctorChecks(), "dns-health")
+	if dnsMixedDoT.Status != "warn" {
+		t.Fatalf("expected warn for tls:// even alongside DoH, got %+v", dnsMixedDoT)
+	}
+
+	// Regression #8: nftables foreign interceptor detection across direct, jump, goto, cycle, unreachable, unavailable
+	rawExpr := func(v string) json.RawMessage { return json.RawMessage(v) }
+
+	// (a) direct TPROXY in foreign prerouting
+	directSnap := &firewallMapSnapshot{
+		OK:        true,
+		Available: true,
+		Chains: []firewallMapChain{
+			{
+				ID:     "c-direct",
+				Family: "inet",
+				Table:  "foreign_direct",
+				Name:   "prerouting",
+				Hook:   "prerouting",
+				Rules:  []firewallMapRule{{Expr: rawExpr(`[{"tproxy":{"port":12345}}]`)}},
+			},
+		},
+	}
+	if tables, ok := detectForeignPreroutingInterceptorsFromSnapshot(directSnap); !ok || len(tables) != 1 || tables[0] != "foreign_direct" {
+		t.Fatalf("expected direct foreign_direct detection, got tables=%v ok=%v", tables, ok)
+	}
+
+	// (b) prerouting -> jump -> child -> TPROXY
+	jumpSnap := &firewallMapSnapshot{
+		OK:        true,
+		Available: true,
+		Chains: []firewallMapChain{
+			{
+				ID:     "c-pre",
+				Family: "inet",
+				Table:  "foreign_jump",
+				Name:   "prerouting",
+				Hook:   "prerouting",
+				Rules: []firewallMapRule{{
+					Expr:    rawExpr(`[{"jump":{"target":"child_tproxy"}}]`),
+					Targets: []firewallMapTarget{{Kind: "jump", Name: "child_tproxy", ID: "c-child", Exists: true}},
+				}},
+			},
+			{
+				ID:     "c-child",
+				Family: "inet",
+				Table:  "foreign_jump",
+				Name:   "child_tproxy",
+				Rules:  []firewallMapRule{{Expr: rawExpr(`[{"tproxy":{"port":12345}}]`)}},
+			},
+		},
+	}
+	if tables, ok := detectForeignPreroutingInterceptorsFromSnapshot(jumpSnap); !ok || len(tables) != 1 || tables[0] != "foreign_jump" {
+		t.Fatalf("expected jump child detection, got tables=%v ok=%v", tables, ok)
+	}
+
+	// (c) prerouting -> goto -> child -> non-DNS redirect
+	gotoSnap := &firewallMapSnapshot{
+		OK:        true,
+		Available: true,
+		Chains: []firewallMapChain{
+			{
+				ID:     "c-pre-g",
+				Family: "inet",
+				Table:  "foreign_goto",
+				Name:   "prerouting",
+				Hook:   "prerouting",
+				Rules: []firewallMapRule{{
+					Expr:    rawExpr(`[{"goto":{"target":"child_redir"}}]`),
+					Targets: []firewallMapTarget{{Kind: "goto", Name: "child_redir", ID: "c-child-g", Exists: true}},
+				}},
+			},
+			{
+				ID:     "c-child-g",
+				Family: "inet",
+				Table:  "foreign_goto",
+				Name:   "child_redir",
+				Rules:  []firewallMapRule{{Expr: rawExpr(`[{"redirect":{"port":7892}}]`)}},
+			},
+		},
+	}
+	if tables, ok := detectForeignPreroutingInterceptorsFromSnapshot(gotoSnap); !ok || len(tables) != 1 || tables[0] != "foreign_goto" {
+		t.Fatalf("expected goto child detection, got tables=%v ok=%v", tables, ok)
+	}
+
+	// (d) cycle terminates cleanly + (e) unreachable child with TPROXY is NOT flagged
+	cycleAndUnreachableSnap := &firewallMapSnapshot{
+		OK:        true,
+		Available: true,
+		Chains: []firewallMapChain{
+			{
+				ID:     "c-root",
+				Family: "inet",
+				Table:  "cycle_tbl",
+				Name:   "prerouting",
+				Hook:   "prerouting",
+				Rules: []firewallMapRule{{
+					Expr:    rawExpr(`[{"jump":{"target":"loop_a"}}]`),
+					Targets: []firewallMapTarget{{Kind: "jump", Name: "loop_a", ID: "c-a", Exists: true}},
+				}},
+			},
+			{
+				ID:     "c-a",
+				Family: "inet",
+				Table:  "cycle_tbl",
+				Name:   "loop_a",
+				Rules: []firewallMapRule{{
+					Expr:    rawExpr(`[{"jump":{"target":"loop_b"}}]`),
+					Targets: []firewallMapTarget{{Kind: "jump", Name: "loop_b", ID: "c-b", Exists: true}},
+				}},
+			},
+			{
+				ID:     "c-b",
+				Family: "inet",
+				Table:  "cycle_tbl",
+				Name:   "loop_b",
+				Rules: []firewallMapRule{{
+					Expr:    rawExpr(`[{"jump":{"target":"loop_a"}}]`),
+					Targets: []firewallMapTarget{{Kind: "jump", Name: "loop_a", ID: "c-a", Exists: true}},
+				}},
+			},
+			{
+				ID:     "c-orphan",
+				Family: "inet",
+				Table:  "cycle_tbl",
+				Name:   "unreachable_tproxy",
+				Rules:  []firewallMapRule{{Expr: rawExpr(`[{"tproxy":{"port":12345}}]`)}},
+			},
+		},
+	}
+	if tables, ok := detectForeignPreroutingInterceptorsFromSnapshot(cycleAndUnreachableSnap); !ok || len(tables) != 0 {
+		t.Fatalf("expected empty tables for cycle+unreachable, got tables=%v ok=%v", tables, ok)
+	}
+
+	// (f) unavailable snapshot must return checked=false and Doctor must NOT report green ok
+	if tables, ok := detectForeignPreroutingInterceptorsFromSnapshot(&firewallMapSnapshot{OK: false, Available: false}); ok || len(tables) != 0 {
+		t.Fatalf("expected checked=false for unavailable snapshot, got tables=%v ok=%v", tables, ok)
+	}
+	s.firewallMapCache = &firewallMapSnapshot{OK: false, Available: false, Error: "nft unavailable"}
+	s.firewallMapAt = time.Now()
+	ftCheck := findCheck(s.runDoctorChecks(), "foreign-tproxy")
+	if ftCheck.Status != "warn" || !strings.Contains(ftCheck.Detail, "Не удалось проверить") {
+		t.Fatalf("expected warn 'Не удалось проверить' when nft snapshot unavailable, got %+v", ftCheck)
 	}
 }

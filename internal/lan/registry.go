@@ -147,7 +147,31 @@ func SaveDeviceRegistry(dataDir string, entries []DeviceEntry) error {
 	return os.Rename(tmp, target)
 }
 
+func normalizeDeviceID(raw string) string {
+	clean := strings.ToLower(strings.TrimSpace(raw))
+	if clean == "" {
+		return ""
+	}
+	if strings.HasPrefix(clean, "ip:") {
+		if ip := NormalizeIPv4(strings.TrimPrefix(clean, "ip:")); ip != "" {
+			return "ip:" + ip
+		}
+		return ""
+	}
+	if mac := NormalizeMAC(clean); mac != "" {
+		return mac
+	}
+	if ip := NormalizeIPv4(clean); ip != "" {
+		return "ip:" + ip
+	}
+	return clean
+}
+
 func UpsertDeviceEntry(dataDir string, input DeviceEntry) (DeviceEntry, []DeviceEntry, error) {
+	return UpsertDeviceEntryWithOriginalID(dataDir, input, "")
+}
+
+func UpsertDeviceEntryWithOriginalID(dataDir string, input DeviceEntry, originalID string) (DeviceEntry, []DeviceEntry, error) {
 	mac := NormalizeMAC(input.MAC)
 	ip := NormalizeIPv4(input.IP)
 	id := DeviceKey(mac, ip)
@@ -169,6 +193,31 @@ func UpsertDeviceEntry(dataDir string, input DeviceEntry) (DeviceEntry, []Device
 		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 	list := LoadDeviceRegistry(dataDir)
+	origID := normalizeDeviceID(originalID)
+	if origID != "" {
+		origIdx := -1
+		for i := range list {
+			if list[i].ID == origID {
+				origIdx = i
+				break
+			}
+		}
+		if origIdx >= 0 {
+			for j := range list {
+				if j == origIdx {
+					continue
+				}
+				if list[j].ID == id || (mac != "" && list[j].MAC == mac) || (mac == "" && ip != "" && list[j].IP == ip && list[j].MAC == "") {
+					return DeviceEntry{}, nil, fmt.Errorf("устройство с таким адресом уже существует в реестре")
+				}
+			}
+			list[origIdx] = entry
+			if err := SaveDeviceRegistry(dataDir, list); err != nil {
+				return DeviceEntry{}, nil, err
+			}
+			return entry, LoadDeviceRegistry(dataDir), nil
+		}
+	}
 	updated := false
 	for i := range list {
 		if list[i].ID == id || (mac != "" && list[i].MAC == mac) || (mac == "" && ip != "" && list[i].IP == ip && list[i].MAC == "") {
@@ -195,15 +244,14 @@ func UpsertDeviceEntry(dataDir string, input DeviceEntry) (DeviceEntry, []Device
 
 func DeleteDeviceEntry(dataDir string, key string) ([]DeviceEntry, error) {
 	cleanKey := strings.ToLower(strings.TrimSpace(key))
-	cleanMAC := NormalizeMAC(cleanKey)
-	cleanIP := NormalizeIPv4(strings.TrimPrefix(cleanKey, "ip:"))
 	if cleanKey == "" {
 		return nil, fmt.Errorf("не указан идентификатор устройства")
 	}
+	targetID := normalizeDeviceID(cleanKey)
 	list := LoadDeviceRegistry(dataDir)
 	next := make([]DeviceEntry, 0, len(list))
 	for _, item := range list {
-		if item.ID == cleanKey || (cleanMAC != "" && item.MAC == cleanMAC) || (cleanIP != "" && item.IP == cleanIP) {
+		if item.ID == cleanKey || (targetID != "" && item.ID == targetID) {
 			continue
 		}
 		next = append(next, item)

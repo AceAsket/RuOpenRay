@@ -21,13 +21,13 @@ func (s *serverState) handleDeviceRegistryAPI(w http.ResponseWriter, r *http.Req
 			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		entry, list, err := lan.UpsertDeviceEntry(s.cfg.DataDir, lan.DeviceEntry{
+		entry, list, err := lan.UpsertDeviceEntryWithOriginalID(s.cfg.DataDir, lan.DeviceEntry{
 			MAC:        trimmedPayloadString(payload, "mac"),
 			IP:         trimmedPayloadString(payload, "ip"),
 			CustomName: trimmedPayloadString(payload, "customName"),
 			Icon:       trimmedPayloadString(payload, "icon"),
 			Note:       trimmedPayloadString(payload, "note"),
-		})
+		}, trimmedPayloadString(payload, "originalId"))
 		if err != nil {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
 			return

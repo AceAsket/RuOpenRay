@@ -29,12 +29,12 @@ func describeConfigBackupReason(filename string) string {
 		return "Перед откатом"
 	case strings.Contains(lower, "before-portable"):
 		return "Перед импортом бэкапа"
-	case strings.Contains(lower, "before-apply") || strings.Contains(lower, "config-"):
-		return "Перед применением"
-	case strings.Contains(lower, "subscription"):
-		return "Обновление подписки"
 	case strings.Contains(lower, "profile"):
 		return "Переключение профиля"
+	case strings.Contains(lower, "subscription"):
+		return "Обновление подписки"
+	case strings.Contains(lower, "before-apply") || strings.Contains(lower, "config-"):
+		return "Перед применением"
 	default:
 		return "Снимок конфигурации"
 	}

@@ -226,6 +226,8 @@ export function dnsSpeedTestCardView({ state, escapeHtml }) {
         const pct = item.ok ? Math.max(10, Math.min(100, Math.round((item.latencyMs / maxLatency) * 100))) : 100;
         const tone = !item.ok ? 'is-bad' : item.latencyMs <= 90 ? 'is-fast' : item.latencyMs <= 180 ? 'is-mid' : 'is-slow';
         const isBest = fastestAny && item.id === fastestAny.id;
+        const xraySupported = item.xraySupported !== false && item.protocol !== 'dot' && !/^tls:\/\//i.test(String(item.address || ''));
+        const canApply = Boolean(item.ok && xraySupported);
         return `<div class="dns-speedtest-row ${tone}">
           <div class="dns-speedtest-name">
             <span class="server-protocol ${item.protocol === 'doh' ? 'doh' : ''}">${escapeHtml(String(item.protocol || '').toUpperCase())}</span>
@@ -239,7 +241,9 @@ export function dnsSpeedTestCardView({ state, escapeHtml }) {
               ? `<div class="dns-speedtest-bar"><i style="width:${pct}%"></i></div><span class="dns-speedtest-ms">${item.latencyMs} мс</span>`
               : `<span class="dns-speedtest-err" title="${escapeHtml(item.error || 'Недоступен')}">Недоступен</span>`}
           </div>
-          <button type="button" class="btn ghost compact" data-dns-speed-apply="${escapeHtml(item.address)}" ${item.ok ? '' : 'disabled'}>В черновик</button>
+          ${canApply
+            ? `<button type="button" class="btn ghost compact" data-dns-speed-apply="${escapeHtml(item.address)}">В черновик</button>`
+            : `<button type="button" class="btn ghost compact" disabled title="${escapeHtml(item.ok ? 'Xray не поддерживает DoT (tls://) — используйте DoH (https://) или AdGuard Home' : 'Сервер недоступен')}">${item.ok ? 'Только замер' : 'В черновик'}</button>`}
         </div>`;
       }).join('')}
     </div>` : ''}

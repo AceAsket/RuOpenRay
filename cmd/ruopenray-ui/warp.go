@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -57,6 +59,118 @@ func decodeWarpReserved(clientID string) []int {
 		return nil
 	}
 	return []int{int(raw[0]), int(raw[1]), int(raw[2])}
+}
+
+func validateWarpKey(raw string, isPrivate bool) (string, error) {
+	clean := strings.TrimSpace(raw)
+	decoded, err := base64.StdEncoding.DecodeString(clean)
+	if err != nil || len(decoded) != 32 {
+		if isPrivate {
+			return "", fmt.Errorf("некорректный WireGuard PrivateKey (ожидается 32-байтовый base64 ключ)")
+		}
+		return "", fmt.Errorf("некорректный WireGuard Peer PublicKey (ожидается 32-байтовый base64 ключ)")
+	}
+	if isPrivate {
+		priv, err := ecdh.X25519().NewPrivateKey(decoded)
+		if err != nil {
+			return "", fmt.Errorf("некорректный WireGuard PrivateKey: %w", err)
+		}
+		return base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
+	}
+	if _, err := ecdh.X25519().NewPublicKey(decoded); err != nil {
+		return "", fmt.Errorf("некорректный WireGuard Peer PublicKey: %w", err)
+	}
+	return "", nil
+}
+
+func validateWarpAddress(raw string, wantV6 bool) error {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return nil
+	}
+	if strings.Contains(clean, "/") {
+		pfx, err := netip.ParsePrefix(clean)
+		if err != nil || pfx.Addr().Is6() != wantV6 {
+			if wantV6 {
+				return fmt.Errorf("некорректный IPv6-адрес WARP: %q", clean)
+			}
+			return fmt.Errorf("некорректный IPv4-адрес WARP: %q", clean)
+		}
+		return nil
+	}
+	addr, err := netip.ParseAddr(clean)
+	if err != nil || addr.Is6() != wantV6 {
+		if wantV6 {
+			return fmt.Errorf("некорректный IPv6-адрес WARP: %q", clean)
+		}
+		return fmt.Errorf("некорректный IPv4-адрес WARP: %q", clean)
+	}
+	return nil
+}
+
+func validateWarpEndpoint(raw string) error {
+	clean := strings.TrimSpace(raw)
+	host, portStr, err := net.SplitHostPort(clean)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return fmt.Errorf("некорректный endpoint WARP (ожидается host:port): %q", clean)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("некорректный порт в endpoint WARP: %q", clean)
+	}
+	return nil
+}
+
+func parseWarpReservedStrict(raw any) ([]int, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	switch v := raw.(type) {
+	case []any:
+		if len(v) == 0 {
+			return nil, nil
+		}
+		if len(v) != 3 {
+			return nil, fmt.Errorf("reserved должен содержать ровно 3 байта (0–255)")
+		}
+		out := make([]int, 0, 3)
+		for _, item := range v {
+			n, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(item)))
+			if err != nil || n < 0 || n > 255 {
+				return nil, fmt.Errorf("некорректный байт reserved %v (допустимо 0–255)", item)
+			}
+			out = append(out, n)
+		}
+		return out, nil
+	case string:
+		clean := strings.TrimSpace(v)
+		if clean == "" {
+			return nil, nil
+		}
+		trimmed := strings.Trim(clean, "[]")
+		if strings.Contains(trimmed, ",") {
+			parts := strings.Split(trimmed, ",")
+			if len(parts) != 3 {
+				return nil, fmt.Errorf("reserved должен содержать ровно 3 числа от 0 до 255")
+			}
+			out := make([]int, 0, 3)
+			for _, part := range parts {
+				n, err := strconv.Atoi(strings.TrimSpace(part))
+				if err != nil || n < 0 || n > 255 {
+					return nil, fmt.Errorf("некорректный байт reserved %q (допустимо 0–255)", strings.TrimSpace(part))
+				}
+				out = append(out, n)
+			}
+			return out, nil
+		}
+		decoded, err := base64.StdEncoding.DecodeString(clean)
+		if err != nil || len(decoded) < 3 {
+			return nil, fmt.Errorf("некорректный формат reserved (укажите 3 байта через запятую или base64 client_id)")
+		}
+		return []int{int(decoded[0]), int(decoded[1]), int(decoded[2])}, nil
+	default:
+		return nil, fmt.Errorf("некорректный формат reserved")
+	}
 }
 
 func parseWarpReservedInput(raw any) []int {
@@ -373,30 +487,63 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 			return
 		}
 		existing, _ := s.loadWarpAccount()
-		if existing == nil {
-			existing = &WarpAccount{Endpoint: warpDefaultEndpoint, MTU: warpDefaultMTU, AccountType: "manual"}
-		}
-		if pk := trimmedPayloadString(payload, "privateKey"); pk != "" {
-			existing.PrivateKey = pk
-		}
-		if peer := trimmedPayloadString(payload, "peerPublicKey"); peer != "" {
-			existing.PeerPublicKey = peer
-		}
-		if v4 := trimmedPayloadString(payload, "addressV4"); v4 != "" {
-			existing.AddressV4 = v4
-		}
-		if v6, ok := payload["addressV6"]; ok {
-			existing.AddressV6 = strings.TrimSpace(fmt.Sprint(v6))
-			if existing.AddressV6 == "<nil>" {
-				existing.AddressV6 = ""
+		candidate := WarpAccount{Endpoint: warpDefaultEndpoint, MTU: warpDefaultMTU, AccountType: "manual"}
+		if existing != nil {
+			candidate = *existing
+			if existing.Reserved != nil {
+				candidate.Reserved = append([]int(nil), existing.Reserved...)
 			}
 		}
+		if pk := trimmedPayloadString(payload, "privateKey"); pk != "" {
+			pubKey, err := validateWarpKey(pk, true)
+			if err != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			candidate.PrivateKey = pk
+			candidate.PublicKey = pubKey
+		}
+		if peer := trimmedPayloadString(payload, "peerPublicKey"); peer != "" {
+			if _, err := validateWarpKey(peer, false); err != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			candidate.PeerPublicKey = peer
+		}
+		if v4 := trimmedPayloadString(payload, "addressV4"); v4 != "" {
+			if err := validateWarpAddress(v4, false); err != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			candidate.AddressV4 = v4
+		}
+		if v6Raw, ok := payload["addressV6"]; ok {
+			v6 := strings.TrimSpace(fmt.Sprint(v6Raw))
+			if v6 == "<nil>" {
+				v6 = ""
+			}
+			if err := validateWarpAddress(v6, true); err != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			candidate.AddressV6 = v6
+		}
 		if ep := trimmedPayloadString(payload, "endpoint"); ep != "" {
-			existing.Endpoint = ep
+			if err := validateWarpEndpoint(ep); err != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			candidate.Endpoint = ep
 		}
 		if mtuRaw, ok := payload["mtu"]; ok {
-			if n, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(mtuRaw))); err == nil && n >= 1000 && n <= 1500 {
-				existing.MTU = n
+			mtuStr := strings.TrimSpace(fmt.Sprint(mtuRaw))
+			if mtuStr != "" && mtuStr != "<nil>" {
+				n, err := strconv.Atoi(mtuStr)
+				if err != nil || n < 1000 || n > 1500 {
+					writeJSON(w, 400, map[string]any{"ok": false, "error": "MTU WARP должен быть целым числом от 1000 до 1500"})
+					return
+				}
+				candidate.MTU = n
 			}
 		}
 		if dp, ok := payload["dialerProxy"]; ok {
@@ -404,26 +551,47 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 			if clean == "<nil>" {
 				clean = ""
 			}
-			existing.DialerProxy = clean
+			candidate.DialerProxy = clean
 		}
 		if resRaw, ok := payload["reserved"]; ok {
-			if parsed := parseWarpReservedInput(resRaw); len(parsed) == 3 {
-				existing.Reserved = parsed
-			} else if strings.TrimSpace(fmt.Sprint(resRaw)) == "" {
-				existing.Reserved = nil
+			parsed, err := parseWarpReservedStrict(resRaw)
+			if err != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+				return
 			}
+			candidate.Reserved = parsed
 		}
-		if existing.PrivateKey == "" || existing.PeerPublicKey == "" || existing.AddressV4 == "" {
+		if candidate.PrivateKey == "" || candidate.PeerPublicKey == "" || candidate.AddressV4 == "" {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "Для сохранения WARP нужны privateKey, peerPublicKey и IPv4-адрес"})
 			return
 		}
-		if err := s.saveWarpAccount(existing); err != nil {
+		if _, err := validateWarpKey(candidate.PrivateKey, true); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if _, err := validateWarpKey(candidate.PeerPublicKey, false); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := validateWarpAddress(candidate.AddressV4, false); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := validateWarpAddress(candidate.AddressV6, true); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := validateWarpEndpoint(candidate.Endpoint); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := s.saveWarpAccount(&candidate); err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		s.recordAudit(r, "warp-config", true, existing.Endpoint)
+		s.recordAudit(r, "warp-config", true, candidate.Endpoint)
 		status := s.warpStatusMap()
-		status["outbound"] = buildWarpXrayOutbound(existing)
+		status["outbound"] = buildWarpXrayOutbound(&candidate)
 		writeJSON(w, 200, status)
 	case subpath == "/outbound-draft" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
@@ -438,7 +606,10 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 				clean = ""
 			}
 			acc.DialerProxy = clean
-			_ = s.saveWarpAccount(acc)
+			if err := s.saveWarpAccount(acc); err != nil {
+				writeJSON(w, 500, map[string]any{"ok": false, "error": fmt.Sprintf("Не удалось сохранить профиль WARP: %v", err)})
+				return
+			}
 		}
 		writeJSON(w, 200, map[string]any{
 			"ok":       true,

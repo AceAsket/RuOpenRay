@@ -267,7 +267,7 @@ type adGuardHomeStatus struct {
 
 func (s *serverState) adGuardHomeStatus(routerLan, xrayTarget string) map[string]any {
 	status := adGuardHomeStatus{}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && strings.TrimSpace(s.adGuardConfigOverride) == "" {
 		status.Hint = "AdGuard Home проверяется только на роутере."
 		return adGuardHomeStatusMap(status)
 	}
@@ -278,21 +278,25 @@ func (s *serverState) adGuardHomeStatus(routerLan, xrayTarget string) map[string
 		status.RecommendedLocal = net.JoinHostPort("127.0.0.1", fmt.Sprint(port))
 		status.RecommendedLan = net.JoinHostPort(firstNonEmpty(routerLan, "192.168.1.1"), fmt.Sprint(port))
 	}
-	if service, running := adGuardHomeServiceStatus(); service != "" || running {
-		status.Available = true
-		status.Service = service
-		status.Running = running
-	}
-	processText := adGuardHomeProcessText()
-	if processText != "" {
-		status.Available = true
-		status.Running = true
-		if path := adGuardHomeConfigPathFromProcess(processText); path != "" {
-			status.ConfigPath = path
+	if strings.TrimSpace(s.adGuardConfigOverride) != "" {
+		status.ConfigPath = strings.TrimSpace(s.adGuardConfigOverride)
+	} else {
+		if service, running := adGuardHomeServiceStatus(); service != "" || running {
+			status.Available = true
+			status.Service = service
+			status.Running = running
 		}
-	}
-	if status.ConfigPath == "" {
-		status.ConfigPath = adGuardHomeConfigPath()
+		processText := adGuardHomeProcessText()
+		if processText != "" {
+			status.Available = true
+			status.Running = true
+			if path := adGuardHomeConfigPathFromProcess(processText); path != "" {
+				status.ConfigPath = path
+			}
+		}
+		if status.ConfigPath == "" {
+			status.ConfigPath = adGuardHomeConfigPath()
+		}
 	}
 	if status.ConfigPath != "" {
 		status.Available = true

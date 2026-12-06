@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -67,6 +68,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 	hasLegacyAwgMark := false
 	hasEncryptedXrayDNS := false
 	hasPlainXrayDNS := false
+	hasUnsupportedDoTXrayDNS := false
 	if cfgErr != nil {
 		checks = append(checks, doctorCheck{
 			ID:        "xray-config",
@@ -111,8 +113,11 @@ func (s *serverState) runDoctorChecks() map[string]any {
 					continue
 				}
 				lower := strings.ToLower(addr)
-				if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "https+local://") || strings.HasPrefix(lower, "tls://") || strings.HasPrefix(lower, "quic://") || strings.HasPrefix(lower, "quic+local://") {
+				if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "https+local://") || strings.HasPrefix(lower, "quic://") || strings.HasPrefix(lower, "quic+local://") {
 					hasEncryptedXrayDNS = true
+				} else if strings.HasPrefix(lower, "tls://") {
+					hasUnsupportedDoTXrayDNS = true
+					hasPlainXrayDNS = true
 				} else {
 					hasPlainXrayDNS = true
 				}
@@ -192,9 +197,20 @@ func (s *serverState) runDoctorChecks() map[string]any {
 		})
 	}
 
-	// 4. Foreign TPROXY / REDIRECT conflict in PREROUTING
-	foreignTables := s.detectForeignPreroutingInterceptors()
-	if len(foreignTables) > 0 {
+	// 4. Foreign TPROXY / REDIRECT conflict in PREROUTING (including jump/goto child chains)
+	foreignTables, nftChecked := s.detectForeignPreroutingInterceptors()
+	switch {
+	case !nftChecked:
+		checks = append(checks, doctorCheck{
+			ID:        "foreign-tproxy",
+			Category:  "network",
+			Title:     "Сторонние перехватчики nftables",
+			Status:    "warn",
+			Detail:    "Не удалось проверить сторонние правила перехвата: снимок nftables недоступен.",
+			FixLabel:  "Открыть карту firewall",
+			FixAction: "jump:routing/map",
+		})
+	case len(foreignTables) > 0:
 		checks = append(checks, doctorCheck{
 			ID:        "foreign-tproxy",
 			Category:  "network",
@@ -204,7 +220,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 			FixLabel:  "Открыть карту firewall",
 			FixAction: "jump:routing/map",
 		})
-	} else {
+	default:
 		checks = append(checks, doctorCheck{
 			ID:       "foreign-tproxy",
 			Category: "network",
@@ -229,10 +245,20 @@ func (s *serverState) runDoctorChecks() map[string]any {
 			FixLabel:  "Открыть LAN DNS",
 			FixAction: "jump:dns/lan",
 		})
+	case hasUnsupportedDoTXrayDNS && !adguardLan:
+		checks = append(checks, doctorCheck{
+			ID:        "dns-health",
+			Category:  "dns",
+			Title:     "Защита DNS-запросов",
+			Status:    "warn",
+			Detail:    "Обнаружен DNS-адрес tls:// (DoT), который Xray не поддерживает как шифрованный DNS — используйте DoH (https://) или AdGuard Home.",
+			FixLabel:  "Настроить DNS",
+			FixAction: "jump:dns/servers",
+		})
 	case !hasEncryptedXrayDNS && !adguardLan:
-		detail := "В Xray не настроены шифрованные DoH/DoT/DoQ DNS-серверы — запросы имён могут быть видны провайдеру."
+		detail := "В Xray не настроены шифрованные DoH/DoQ DNS-серверы — запросы имён могут быть видны провайдеру."
 		if hasPlainXrayDNS {
-			detail = "Используется только незашифрованный DNS (UDP/TCP) — добавьте DoH/DoT-сервер (можно подобрать через Замер скорости DNS)."
+			detail = "Используется только незашифрованный DNS (UDP/TCP) — добавьте DoH-сервер (можно подобрать через Замер скорости DNS)."
 		}
 		checks = append(checks, doctorCheck{
 			ID:        "dns-health",
@@ -416,48 +442,109 @@ func (s *serverState) runDoctorChecks() map[string]any {
 	}
 }
 
-func (s *serverState) detectForeignPreroutingInterceptors() []string {
-	snap := s.firewallMap()
-	if snap == nil || !snap.OK {
-		return nil
+func (s *serverState) detectForeignPreroutingInterceptors() ([]string, bool) {
+	return detectForeignPreroutingInterceptorsFromSnapshot(s.firewallMap())
+}
+
+func detectForeignPreroutingInterceptorsFromSnapshot(snap *firewallMapSnapshot) ([]string, bool) {
+	if snap == nil || !snap.OK || !snap.Available {
+		return nil, false
 	}
-	seen := map[string]bool{}
+	byID := make(map[string]*firewallMapChain, len(snap.Chains))
+	byTuple := make(map[string]*firewallMapChain, len(snap.Chains))
+	chainKey := func(ch *firewallMapChain) string {
+		if strings.TrimSpace(ch.ID) != "" {
+			return ch.ID
+		}
+		return ch.Family + "\x00" + ch.Table + "\x00" + ch.Name
+	}
+	for i := range snap.Chains {
+		ch := &snap.Chains[i]
+		if strings.TrimSpace(ch.ID) != "" {
+			byID[ch.ID] = ch
+		}
+		byTuple[ch.Family+"\x00"+ch.Table+"\x00"+ch.Name] = ch
+	}
+
+	seenTables := map[string]bool{}
 	tables := []string{}
-	for _, ch := range snap.Chains {
-		hook := strings.ToLower(strings.TrimSpace(ch.Hook))
-		tbl := strings.TrimSpace(ch.Table)
-		if hook != "prerouting" || tbl == "" || tbl == "ruopenray" || seen[tbl] {
+	for i := range snap.Chains {
+		root := &snap.Chains[i]
+		hook := strings.ToLower(strings.TrimSpace(root.Hook))
+		tbl := strings.TrimSpace(root.Table)
+		if hook != "prerouting" || tbl == "" || tbl == "ruopenray" || seenTables[tbl] {
 			continue
 		}
-		for _, rule := range ch.Rules {
-			if len(rule.Expr) == 0 {
-				continue
-			}
-			var exprs []map[string]any
-			if err := json.Unmarshal(rule.Expr, &exprs); err != nil {
-				continue
-			}
-			for _, expr := range exprs {
-				if _, ok := expr["tproxy"]; ok {
-					seen[tbl] = true
-					tables = append(tables, tbl)
+		visited := map[string]bool{chainKey(root): true}
+		queue := []*firewallMapChain{root}
+		found := false
+		for len(queue) > 0 && !found {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, rule := range cur.Rules {
+				var exprs []map[string]any
+				if len(rule.Expr) > 0 {
+					_ = json.Unmarshal(rule.Expr, &exprs)
+				}
+				for _, expr := range exprs {
+					if _, ok := expr["tproxy"]; ok {
+						found = true
+						break
+					}
+					if redir, ok := expr["redirect"].(map[string]any); ok {
+						port := strings.TrimSpace(fmt.Sprint(redir["port"]))
+						if port != "53" && port != "10536" {
+							found = true
+							break
+						}
+					}
+					for _, op := range []string{"jump", "goto"} {
+						if branch, ok := expr[op].(map[string]any); ok {
+							targetName := strings.TrimSpace(fmt.Sprint(branch["target"]))
+							if targetName != "" && targetName != "<nil>" {
+								if next := byTuple[cur.Family+"\x00"+cur.Table+"\x00"+targetName]; next != nil {
+									k := chainKey(next)
+									if !visited[k] {
+										visited[k] = true
+										queue = append(queue, next)
+									}
+								}
+							}
+						}
+					}
+				}
+				if found {
 					break
 				}
-				if redir, ok := expr["redirect"].(map[string]any); ok {
-					port := strings.TrimSpace(fmt.Sprint(redir["port"]))
-					if port != "53" && port != "10536" {
-						seen[tbl] = true
-						tables = append(tables, tbl)
-						break
+				for _, target := range rule.Targets {
+					kind := strings.ToLower(strings.TrimSpace(target.Kind))
+					if kind != "jump" && kind != "goto" {
+						continue
+					}
+					var next *firewallMapChain
+					if strings.TrimSpace(target.ID) != "" {
+						next = byID[target.ID]
+					}
+					if next == nil && strings.TrimSpace(target.Name) != "" {
+						next = byTuple[cur.Family+"\x00"+cur.Table+"\x00"+target.Name]
+					}
+					if next != nil {
+						k := chainKey(next)
+						if !visited[k] {
+							visited[k] = true
+							queue = append(queue, next)
+						}
 					}
 				}
 			}
-			if seen[tbl] {
-				break
-			}
+		}
+		if found {
+			seenTables[tbl] = true
+			tables = append(tables, tbl)
 		}
 	}
-	return tables
+	sort.Strings(tables)
+	return tables, true
 }
 
 func (s *serverState) applyDoctorFix(action string) map[string]any {

@@ -230,6 +230,8 @@ function clearAuth() {
   state.dnsSpeedTestResult = null;
   state.warpStatus = null;
   state.warpFormSynced = false;
+  state.warpSyncedSnapshot = null;
+  state.warpDirtyFields = {};
   state.doctorReport = null;
   state.supportSummaryText = '';
   clearAuthToken({ preserveRemember: true });

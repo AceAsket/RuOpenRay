@@ -736,12 +736,15 @@ function firewallPanel() {
         <button type="button" class="btn secondary compact" data-action="openDeviceEditor">+ Подписать устройство</button>
       </div>
       <div class="firewall-device-list">
-        ${deviceChoices.length ? deviceChoices.slice(0, 16).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">
+        ${deviceChoices.length ? (state.firewallDevicesExpanded ? deviceChoices : deviceChoices.slice(0, 16)).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">
           <input type="checkbox" data-firewall-device="${escapeHtml(device.ip)}" ${selectedDevices.has(device.ip) ? 'checked' : ''} />
           <span><strong><i class="device-glyph" aria-hidden="true">${deviceIconGlyph(device.icon)}</i> ${escapeHtml(deviceDisplayName(device, state.privacyMode))}</strong><em>${escapeHtml(state.privacyMode ? 'скрыто' : [device.ip, device.mac, device.note].filter(Boolean).join(' · '))}</em></span>
           <button type="button" class="icon-btn device-rename-btn" data-device-edit="${escapeHtml(device.ip)}" data-device-mac="${escapeHtml(device.mac || '')}" title="Подписать устройство" aria-label="Подписать устройство">✎</button>
         </label>`).join('') : '<p class="muted">DHCP leases пока не найдены. Нажмите «+ Подписать устройство», чтобы добавить статический IP вручную.</p>'}
       </div>
+      ${deviceChoices.length > 16 ? `<div class="firewall-device-more">
+        <button type="button" class="btn secondary compact" data-toggle-firewall-devices="intercept">${state.firewallDevicesExpanded ? 'Свернуть список' : `Показать все устройства (${deviceChoices.length})`}</button>
+      </div>` : ''}
     </section>
     </div>
 
@@ -1128,11 +1131,14 @@ function leakProtectionPanel() {
             <button type="button" class="${state.firewallKillSwitchDeviceMode === 'exclude' ? 'active' : ''}" data-kill-switch-device-mode="exclude">Кроме выбранных</button>
           </div>
           <div class="firewall-device-list leak-device-list">
-            ${deviceChoices.length ? deviceChoices.slice(0, 16).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">
+            ${deviceChoices.length ? (state.firewallKillSwitchDevicesExpanded ? deviceChoices : deviceChoices.slice(0, 16)).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">
               <input type="checkbox" data-kill-switch-device="${escapeHtml(device.ip)}" ${selectedDevices.has(device.ip) ? 'checked' : ''} />
               <span><strong>${escapeHtml(device.name || device.ip)}</strong><em>${escapeHtml([device.ip, device.mac].filter(Boolean).join(' · '))}</em></span>
             </label>`).join('') : '<p class="muted">DHCP leases пока не найдены. Можно открыть LAN-устройства или добавить IP вручную.</p>'}
           </div>
+          ${deviceChoices.length > 16 ? `<div class="firewall-device-more">
+            <button type="button" class="btn secondary compact" data-toggle-firewall-devices="killswitch">${state.firewallKillSwitchDevicesExpanded ? 'Свернуть список' : `Показать все устройства (${deviceChoices.length})`}</button>
+          </div>` : ''}
         </div>
       </div>
 
@@ -1243,6 +1249,7 @@ function firewallSafetyPanel(safety, blockedBySafety) {
     firewallPanel,
     interceptAdvancedAccordion,
     interceptAdvancedSections,
+    leakProtectionPanel,
     routingBalancersPanel,
     routingPanel,
     routingRulesPanel,

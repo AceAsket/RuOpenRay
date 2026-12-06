@@ -106,6 +106,8 @@ type serverState struct {
 	adguardQueryLogRaw map[string]any
 	adguardQueryLogURL string
 	adguardQueryLogErr string
+
+	adGuardConfigOverride string
 }
 
 type sessionMeta struct {

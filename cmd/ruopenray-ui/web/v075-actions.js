@@ -144,6 +144,7 @@ export function createV075Actions({
       const res = await request('/api/devices/registry', {
         method: 'POST',
         body: JSON.stringify({
+          originalId: String(state.deviceEditOriginalId || '').trim(),
           mac: String(state.deviceEditMac || '').trim(),
           ip: String(state.deviceEditIp || '').trim(),
           customName: String(state.deviceEditName || '').trim(),
@@ -210,6 +211,11 @@ export function createV075Actions({
   function applyDnsSpeedResult(address) {
     const clean = String(address || '').trim();
     if (!clean) return;
+    if (/^tls:\/\//i.test(clean)) {
+      state.message = 'Xray не поддерживает DoT (tls://) — выберите DoH (https://) или используйте AdGuard Home.';
+      render();
+      return;
+    }
     if (typeof addDnsServerAddress === 'function') {
       addDnsServerAddress(clean);
       return;
@@ -231,6 +237,16 @@ export function createV075Actions({
     state.warpReserved = Array.isArray(status.reserved) && status.reserved.length === 3
       ? status.reserved.join(', ')
       : '';
+    state.warpSyncedSnapshot = {
+      dialerProxy: state.warpDialerProxy,
+      endpoint: state.warpEndpoint,
+      mtu: state.warpMtu,
+      peerPublicKey: state.warpPeerPublicKey,
+      addressV4: state.warpAddressV4,
+      addressV6: state.warpAddressV6,
+      reserved: state.warpReserved,
+    };
+    state.warpDirtyFields = {};
     state.warpFormSynced = true;
     state.warpError = '';
   }
@@ -241,6 +257,7 @@ export function createV075Actions({
       if (!res?.ok) throw new Error(res?.error || 'Не удалось загрузить профиль Cloudflare WARP');
       syncWarpFormFromStatus(res);
     } catch (error) {
+      state.warpFormSynced = false;
       state.warpError = error?.message || 'Не удалось загрузить профиль Cloudflare WARP';
     } finally {
       render();
@@ -304,28 +321,37 @@ export function createV075Actions({
           reserved: String(state.warpReserved || '').trim(),
         };
       } else {
+        const base = state.warpSyncedSnapshot || {};
+        const dirty = state.warpDirtyFields || {};
+        const isChanged = (key, cur) => Boolean(dirty[key]) || cur !== String(base[key] ?? '').trim();
         payload = {};
         const endpoint = String(state.warpEndpoint || '').trim();
-        if (endpoint) payload.endpoint = endpoint;
+        if (endpoint && isChanged('endpoint', endpoint)) payload.endpoint = endpoint;
         const mtuRaw = String(state.warpMtu ?? '').trim();
-        if (mtuRaw) {
+        if (mtuRaw && isChanged('mtu', mtuRaw)) {
           const mtuNum = Number(mtuRaw);
           if (Number.isFinite(mtuNum) && mtuNum >= 1000 && mtuNum <= 1500) {
             payload.mtu = mtuNum;
           }
         }
         const dialerProxy = String(state.warpDialerProxy || '').trim();
-        if (dialerProxy) payload.dialerProxy = dialerProxy;
+        if (isChanged('dialerProxy', dialerProxy) && (dialerProxy || Object.hasOwn(base, 'dialerProxy'))) {
+          payload.dialerProxy = dialerProxy;
+        }
         const privateKey = String(state.warpPrivateKey || '').trim();
         if (privateKey) payload.privateKey = privateKey;
         const peerPublicKey = String(state.warpPeerPublicKey || '').trim();
-        if (peerPublicKey) payload.peerPublicKey = peerPublicKey;
+        if (peerPublicKey && isChanged('peerPublicKey', peerPublicKey)) payload.peerPublicKey = peerPublicKey;
         const addressV4 = String(state.warpAddressV4 || '').trim();
-        if (addressV4) payload.addressV4 = addressV4;
+        if (addressV4 && isChanged('addressV4', addressV4)) payload.addressV4 = addressV4;
         const addressV6 = String(state.warpAddressV6 || '').trim();
-        if (addressV6) payload.addressV6 = addressV6;
+        if (isChanged('addressV6', addressV6) && (addressV6 || Object.hasOwn(base, 'addressV6'))) {
+          payload.addressV6 = addressV6;
+        }
         const reserved = String(state.warpReserved || '').trim();
-        if (reserved) payload.reserved = reserved;
+        if (isChanged('reserved', reserved) && (reserved || Object.hasOwn(base, 'reserved'))) {
+          payload.reserved = reserved;
+        }
         if (Object.keys(payload).length === 0) {
           throw new Error('Профиль WARP не загружен — повторите загрузку или укажите изменяемые параметры.');
         }
@@ -510,17 +536,22 @@ export function createV075Actions({
     document.querySelectorAll('[data-dns-speed-apply]').forEach((btn) => {
       btn.addEventListener('click', () => applyDnsSpeedResult(btn.dataset.dnsSpeedApply || ''));
     });
+    const markWarpDirty = (key) => {
+      if (!state.warpDirtyFields || typeof state.warpDirtyFields !== 'object') state.warpDirtyFields = {};
+      state.warpDirtyFields[key] = true;
+    };
     document.querySelector('#warpDialerProxy')?.addEventListener('change', (e) => {
       state.warpDialerProxy = e.target.value;
+      markWarpDirty('dialerProxy');
       render();
     });
-    document.querySelector('#warpEndpoint')?.addEventListener('input', (e) => { state.warpEndpoint = e.target.value; });
-    document.querySelector('#warpMtu')?.addEventListener('input', (e) => { state.warpMtu = e.target.value; });
-    document.querySelector('#warpPrivateKey')?.addEventListener('input', (e) => { state.warpPrivateKey = e.target.value; });
-    document.querySelector('#warpPeerPublicKey')?.addEventListener('input', (e) => { state.warpPeerPublicKey = e.target.value; });
-    document.querySelector('#warpAddressV4')?.addEventListener('input', (e) => { state.warpAddressV4 = e.target.value; });
-    document.querySelector('#warpAddressV6')?.addEventListener('input', (e) => { state.warpAddressV6 = e.target.value; });
-    document.querySelector('#warpReserved')?.addEventListener('input', (e) => { state.warpReserved = e.target.value; });
+    document.querySelector('#warpEndpoint')?.addEventListener('input', (e) => { state.warpEndpoint = e.target.value; markWarpDirty('endpoint'); });
+    document.querySelector('#warpMtu')?.addEventListener('input', (e) => { state.warpMtu = e.target.value; markWarpDirty('mtu'); });
+    document.querySelector('#warpPrivateKey')?.addEventListener('input', (e) => { state.warpPrivateKey = e.target.value; markWarpDirty('privateKey'); });
+    document.querySelector('#warpPeerPublicKey')?.addEventListener('input', (e) => { state.warpPeerPublicKey = e.target.value; markWarpDirty('peerPublicKey'); });
+    document.querySelector('#warpAddressV4')?.addEventListener('input', (e) => { state.warpAddressV4 = e.target.value; markWarpDirty('addressV4'); });
+    document.querySelector('#warpAddressV6')?.addEventListener('input', (e) => { state.warpAddressV6 = e.target.value; markWarpDirty('addressV6'); });
+    document.querySelector('#warpReserved')?.addEventListener('input', (e) => { state.warpReserved = e.target.value; markWarpDirty('reserved'); });
 
     document.querySelectorAll('[data-doctor-fix]').forEach((btn) => {
       btn.addEventListener('click', () => void executeDoctorFix(btn.dataset.doctorFix || ''));

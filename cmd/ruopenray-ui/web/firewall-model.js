@@ -221,14 +221,30 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       const offline = Boolean(lease.offline);
       const existing = map.get(ip);
       if (existing && (!existing.offline || offline)) continue;
-      map.set(ip, { ip, name: lease.name || lease.hostname || lease.mac || ip, mac: lease.mac || '', offline });
+      map.set(ip, {
+        ip,
+        name: lease.name || lease.hostname || lease.mac || ip,
+        mac: lease.mac || '',
+        icon: lease.icon || 'device',
+        note: lease.note || '',
+        offline
+      });
     }
     for (const { rule } of deviceRules()) {
       for (const ip of rule.source || []) {
-        if (!map.has(ip)) map.set(ip, { ip, name: routeRuleName(rule, describeRouteRule(rule)), mac: '', offline: false });
+        if (!map.has(ip)) {
+          map.set(ip, {
+            ip,
+            name: routeRuleName(rule, describeRouteRule(rule)),
+            mac: '',
+            icon: 'device',
+            note: '',
+            offline: false
+          });
+        }
       }
     }
-    return [...map.values()].map(({ ip, name, mac }) => ({ ip, name, mac }));
+    return [...map.values()].map(({ ip, name, mac, icon, note }) => ({ ip, name, mac, icon, note }));
   }
 
   function firewallSelectedDevices() {

@@ -2000,6 +2000,12 @@ body[data-theme] .firewall-device-head {
   color: var(--muted);
 }
 
+body[data-theme] .firewall-device-more {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-start;
+}
+
 body[data-theme] .firewall-device {
   position: relative;
 }

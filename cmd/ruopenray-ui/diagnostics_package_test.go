@@ -80,6 +80,80 @@ func TestRedactSupportTextAndSensitiveKeys(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsPackageRedactsGeoUrlsAndAdGuardDomains(t *testing.T) {
+	dir := t.TempDir()
+	geoDir := filepath.Join(dir, "geo")
+	if err := os.MkdirAll(geoDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(geoDir, "geoip.dat"), []byte("geoip-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(geoDir, "geosite.dat"), []byte("geosite-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	customSources := `[{"id":"priv","name":"Private Geo","kind":"geosite","target":"custom.dat","url":"https://private.geo.example/GEO_PATH_MARKER_TAR/geosite.dat?token=GEO_QS_MARKER_TAR"}]`
+	if err := os.WriteFile(filepath.Join(dir, "geo-sources.json"), []byte(customSources), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	presetOverrides := `{"nidelon":{"geoipUrl":"https://private.geo.example/GEO_OVR_PATH_TAR/geoip.dat?key=GEO_OVR_QS_TAR","geositeUrl":"https://private.geo.example/GEO_OVR_SITE_TAR/geosite.dat?key=GEO_OVR_SITE_QS"}}`
+	if err := os.WriteFile(filepath.Join(dir, "geo-preset-overrides.json"), []byte(presetOverrides), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agPath := filepath.Join(dir, "AdGuardHome.yaml")
+	agYAML := "dns:\n  bind_hosts:\n    - 127.0.0.1\n  port: 10536\n  upstream_dns:\n    - '[/adguard-secret-tar.example/internal.corp/]https://8.8.8.8/dns-query'\n    - 'https://1.1.1.1/dns-query'\n"
+	if err := os.WriteFile(agPath, []byte(agYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(active, []byte(`{"outbounds":[{"tag":"direct","protocol":"freedom"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	state := &serverState{
+		cfg: appConfig{
+			DataDir:      dir,
+			BackupDir:    filepath.Join(dir, "backup"),
+			GeoDir:       geoDir,
+			ActiveConfig: active,
+			ServiceName:  "xray",
+		},
+		adGuardConfigOverride: agPath,
+	}
+
+	var buffer bytes.Buffer
+	if err := state.buildDiagnosticsPackage(&buffer); err != nil {
+		t.Fatalf("buildDiagnosticsPackage returned error: %v", err)
+	}
+	files := readDiagnosticsArchive(t, buffer.Bytes())
+
+	markers := []string{
+		"GEO_PATH_MARKER_TAR",
+		"GEO_QS_MARKER_TAR",
+		"GEO_OVR_PATH_TAR",
+		"GEO_OVR_QS_TAR",
+		"GEO_OVR_SITE_TAR",
+		"GEO_OVR_SITE_QS",
+		"adguard-secret-tar.example",
+		"internal.corp",
+	}
+	for name, content := range files {
+		for _, marker := range markers {
+			if strings.Contains(content, marker) {
+				t.Fatalf("diagnostics archive file %s leaked marker %q", name, marker)
+			}
+		}
+	}
+	geoJSON := files["status/geo.json"]
+	if !strings.Contains(geoJSON, `"geoip.dat"`) || !strings.Contains(geoJSON, `"geosite.dat"`) {
+		t.Fatalf("status/geo.json lost useful geo file metadata: %s", geoJSON)
+	}
+	lanDNSJSON := files["status/lan-dns.json"]
+	if !strings.Contains(lanDNSJSON, `[/[masked-domains]/]https://8.8.8.8/dns-query`) {
+		t.Fatalf("status/lan-dns.json did not preserve redacted AdGuard upstream: %s", lanDNSJSON)
+	}
+}
+
 func readDiagnosticsArchive(t *testing.T, body []byte) map[string]string {
 	t.Helper()
 	gz, err := gzip.NewReader(bytes.NewReader(body))
