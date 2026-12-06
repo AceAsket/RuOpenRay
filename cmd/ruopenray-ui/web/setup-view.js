@@ -476,24 +476,15 @@ function setupPage() {
   const primaryDisabled = state.setupApplying || state.setupRollbacking || (isLast && !launchReady);
   return `
     <section class="setup-page">
-      <div class="setup-page-head">
-        <div>
-          <h2>Быстрый запуск RuOpenRay</h2>
-          <p>Добавьте подключение, выберите нужные сервисы и запустите. Сетевые параметры роутера мастер настроит сам.</p>
-        </div>
-        <div class="split-actions">
-          <button class="btn secondary" type="button" data-action="openInstallWizard">Установка Xray</button>
-          <button class="btn secondary" type="button" data-tab-jump="dashboard">На панель</button>
-        </div>
-      </div>
-
       <div class="setup-guided-layout">
         <aside class="setup-guide-rail">
-          <div class="setup-rail-title">
-            <strong>Три простых шага</strong>
-            <span>Технические параметры уже подобраны. Их можно изменить позже в отдельных разделах.</span>
+          <div class="setup-rail-bar">
+            ${setupWizardStepper(steps)}
+            <div class="split-actions setup-rail-actions">
+              <button class="btn secondary compact" type="button" data-action="openInstallWizard">Установка Xray</button>
+              <button class="btn secondary compact" type="button" data-tab-jump="dashboard">На панель</button>
+            </div>
           </div>
-          ${setupWizardStepper(steps)}
           ${setupWizardSummary(steps)}
         </aside>
         <div class="setup-guide-workspace">

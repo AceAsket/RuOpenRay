@@ -265,15 +265,13 @@ function diagnosticsDpiView() {
         ${dpiCompareRow('TCP соединение', checks.tcpDirect, checks.tcpProxy)}
         ${dpiCompareRow('HTTP запрос', checks.httpDirect, checks.httpProxy)}
         ${dpiCompareRow('Чтение ответа', checks.readDirect, checks.readProxy)}
-      </div>
-      <div class="dpi-compare-table">
         ${dpiCompareRow('Redirect-chain', checks.redirectDirect, checks.redirectProxy)}
       </div>
       <div class="dpi-tls-grid">
         ${dpiCheckCard('TLS 1.2 напрямую', checks.tls12)}
         ${dpiCheckCard('TLS 1.3 напрямую', checks.tls13)}
       </div>
-      <p class="muted">Проверка выполняется с самого роутера. Для окончательной проверки перехвата LAN используйте вкладку «Проверка связи» и клиентский тест трафика.</p>
+      <p class="muted">Проверка выполняется с самого роутера. Для окончательной проверки перехвата LAN используйте вкладку «Проверка» и клиентский тест трафика.</p>
     </section>
   `;
 }

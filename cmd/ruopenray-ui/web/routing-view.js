@@ -408,10 +408,9 @@ function balancerHistorySettingsView() {
 function routingBalancersPanel() {
   const balancers = routeBalancers();
   return `
-    ${observatoryPanel()}
     <section class="panel routing-balancers-panel">
       <div class="panel-title">
-        <div><h2>Группы серверов</h2><span>Основной и резервный VPN с автоматическим возвратом или балансировка: случайно, по очереди, по задержке и стабильности. Настройки действуют для правил, направленных в группу.</span></div>
+        <div><h2>Группы серверов</h2><span>Основной и резервный VPN с автоматическим возвратом или балансировка по задержке и стабильности.</span></div>
         <button class="btn warning" data-action="openRouteBalancerDialog">Добавить</button>
       </div>
       ${balancerHistorySettingsView()}
@@ -441,6 +440,7 @@ function routingBalancersPanel() {
         }).join('') : `<p class="muted">Групп пока нет. Создайте группу, если хотите переключать серверы случайно, по очереди или по меньшей задержке.</p>`}
       </div>
     </section>
+    ${observatoryPanel()}
   `;
 }
 
@@ -600,22 +600,11 @@ function firewallPanel() {
   const missingTransparent = !info.transparent.length;
 
   return `
-    <section class="route-hero firewall-hero intercept-hero">
-      <div>
-        <h2>Перехват трафика</h2>
-        <p>Короткая настройка прозрачного перехвата: кого обрабатываем, какие порты берем и как рано отсекаем трафик напрямую или через прокси.</p>
-      </div>
-      <div class="route-score">
-        <strong>${info.ready ? 'OK' : '3'}</strong>
-        <span>${info.ready ? 'схема готова' : 'пункта готовности'}</span>
-      </div>
-    </section>
-
     <section class="panel intercept-start-panel">
       <div class="panel-title">
-        <div><h2>Текущая схема</h2><span>Коротко: способ обработки, политика до Xray и охват устройств.</span></div>
+        <div><h2>Текущая схема перехвата</h2><span>Способ обработки, политика до Xray и охват устройств.</span></div>
+        <span class="badge ${info.ready ? 'ok' : 'warn'}">${info.ready ? 'Схема готова' : 'Нужно проверить'}</span>
       </div>
-      ${firewallApplyComparisonView({ compact: true })}
       <div class="intercept-summary-grid">
         <article>
           <span>Способ</span>
@@ -646,6 +635,7 @@ function firewallPanel() {
       ${missingTransparent ? `<div class="settings-warning compact"><strong>Перехват не готов</strong><span>Сейчас найден только DNS/SOCKS-вход или входов нет. Для LAN-клиентов нужен входящий поток на порт перехвата.</span><button class="btn secondary" data-action="prepareTransparent">Подготовить черновик</button></div>` : ''}
     </section>
 
+    <div class="ui-bento-grid">
     <section class="panel intercept-compact-panel">
       <div class="panel-title">
         <div><h2>Основной сценарий</h2><span>Выберите способ обработки и сколько трафика отправлять в Xray.</span></div>
@@ -714,7 +704,7 @@ function firewallPanel() {
         <div class="intercept-setting-card wide">
           <span class="intercept-label">Исключения локальных служб (мимо перехвата)</span>
           <textarea id="firewallServiceBypass" rows="3" spellcheck="false" placeholder="192.168.50.50/tcp/8090&#10;tcp/8090&#10;192.168.50.50/udp/20000-20199">${escapeHtml(state.firewallServiceBypass || '')}</textarea>
-          <small>По одной записи на строку: <code>IP/proto/порт</code> или <code>proto/порт</code> (например, TorrServer, Asterisk, игровые серверы в LAN). Пробросы DNAT из OpenWrt добавляются автоматически.</small>
+          <small>По одной записи на строку: <code>IP/proto/порт</code> или <code>proto/порт</code>. Пробросы DNAT из OpenWrt добавляются автоматически.</small>
         </div>
       </div>
       <div class="firewall-device-list">
@@ -724,6 +714,7 @@ function firewallPanel() {
         </label>`).join('') : '<p class="muted">DHCP leases пока не найдены. Устройства можно добавить в разделе LAN-устройств, после этого они появятся здесь.</p>'}
       </div>
     </section>
+    </div>
 
     ${interceptAdvancedAccordion()}
 
@@ -775,26 +766,6 @@ function firewallPanel() {
         ${xrayConfigTestLogView()}
       </section>
     </div>
-      </div>
-    </details>
-
-    <details class="panel intercept-details" data-details-key="intercept-openwrt-commands">
-      <summary>
-        <span>
-          <strong>Команды для OpenWrt</strong>
-          <em>Активные или будущие правила nftables/TProxy для ручной проверки.</em>
-        </span>
-        <b>Открыть</b>
-      </summary>
-      <div class="intercept-details-body">
-    <section class="panel intercept-command-panel">
-      <div class="panel-title">
-        <div><h2>Команды OpenWrt</h2><span>Если статус ниже говорит «Применено сейчас», это уже активные правила на роутере. Иначе это черновик для следующего применения.</span></div>
-        <button class="btn secondary" data-action="copyFirewall">Скопировать</button>
-      </div>
-      ${firewallCommandsStatusView()}
-      <pre class="console">${escapeHtml(firewallCommands())}</pre>
-    </section>
       </div>
     </details>
   `;
@@ -1084,103 +1055,63 @@ function leakProtectionPanel() {
   ];
 
   return `
-    <section class="route-hero firewall-hero intercept-hero">
-      <div>
-        <h2>Защита от утечек</h2>
-        <p>Цифровая гигиена для адресов, которые нельзя выпускать напрямую: если Xray остановлен или VPN не работает, firewall не даст им уйти мимо прокси.</p>
-      </div>
-      <div class="route-score">
-        <strong>${state.firewallKillSwitchEnabled ? totalTargets : 'OFF'}</strong>
-        <span>${state.firewallKillSwitchEnabled ? 'целей под защитой' : 'защита выключена'}</span>
-      </div>
-    </section>
-
     <section class="panel intercept-compact-panel">
       <div class="panel-title">
-        <div><h2>Не выпускать без Xray</h2><span>IP и подсети принудительно идут в Xray. Если Xray остановлен, прямой выход блокируется. Для доменов можно выбрать точную DNS-блокировку или nftset по клиентам.</span></div>
+        <div><h2>Защита от утечек (не выпускать без Xray)</h2><span>IP и подсети принудительно идут в Xray; при остановке Xray прямой выход блокируется.</span></div>
+        <span class="badge ${state.firewallKillSwitchEnabled ? 'ok' : ''}">${state.firewallKillSwitchEnabled ? `${totalTargets} целей` : 'Выключена'}</span>
       </div>
-      ${firewallApplyComparisonView({ limit: 4 })}
       <div class="leak-check-list">
         ${leakChecks.map((item) => `<article class="${item.ok ? 'ok' : 'warn'}">
           <i>${item.ok ? '✓' : '!'}</i>
           <span><strong>${escapeHtml(item.title)}</strong><em>${escapeHtml(item.detail)}</em></span>
         </article>`).join('')}
       </div>
-      <div class="intercept-compact-grid">
-        <label class="settings-check compact intercept-kill-toggle ${state.firewallKillSwitchEnabled ? 'active' : ''}">
-          <input id="firewallKillSwitchEnabled" type="checkbox" ${state.firewallKillSwitchEnabled ? 'checked' : ''} />
-          <span><strong>Включить защиту</strong><em>${escapeHtml(totalTargets ? `${totalTargets} целей: IP, домены или geo` : 'Добавьте IP, домены или geo-ссылки, которые нельзя выпускать без Xray.')}</em></span>
-        </label>
-        <div class="intercept-setting-card wide">
-          <span class="intercept-label">Защищенные адреса</span>
-          <textarea id="firewallKillSwitchTargets" rows="7" placeholder="162.159.140.0/24&#10;openai.com&#10;geoip:antifilter&#10;geosite:telegram&#10;ext:&quot;LoyalsoldierSite.dat:antifilter-community&quot;">${escapeHtml(state.firewallKillSwitchTargets || '')}</textarea>
-          <small>Пишите по одному или через запятую: IPv4, IPv4-подсети, домены, geoip:code, geosite:code и ext:"file.dat:list". Geo-категории разворачиваются из установленных DAT перед применением.</small>
-        </div>
-        <div class="intercept-setting-card wide">
-          <span class="intercept-label">Домены без Xray</span>
-          <div class="segmented compact intercept-segmented two" role="group" aria-label="Режим защиты доменов">
-            <button type="button" class="${domainMode === 'dns-block' ? 'active' : ''}" data-kill-switch-domain-mode="dns-block">DNS-блокировка</button>
-            <button type="button" class="${domainMode === 'nftset' ? 'active' : ''}" data-kill-switch-domain-mode="nftset">nftset по клиентам</button>
+      <div class="ui-bento-grid leak-editor-grid">
+        <div class="intercept-compact-grid">
+          <label class="settings-check compact intercept-kill-toggle ${state.firewallKillSwitchEnabled ? 'active' : ''}">
+            <input id="firewallKillSwitchEnabled" type="checkbox" ${state.firewallKillSwitchEnabled ? 'checked' : ''} />
+            <span><strong>Включить защиту</strong><em>${escapeHtml(totalTargets ? `${totalTargets} целей: IP, домены или geo` : 'Добавьте IP, домены или geo-ссылки, которые нельзя выпускать без Xray.')}</em></span>
+          </label>
+          <div class="intercept-setting-card wide">
+            <span class="intercept-label">Защищенные адреса</span>
+            <textarea id="firewallKillSwitchTargets" rows="6" placeholder="162.159.140.0/24&#10;openai.com&#10;geoip:antifilter&#10;geosite:telegram&#10;ext:&quot;LoyalsoldierSite.dat:antifilter-community&quot;">${escapeHtml(state.firewallKillSwitchTargets || '')}</textarea>
+            <small>По одному или через запятую: IPv4, подсети, домены, geoip/geosite/ext из DAT.</small>
           </div>
-          <small>${domainMode === 'dns-block'
-            ? 'dnsmasq будет отвечать 0.0.0.0/:: для этих доменов. Это точнее, но действует на всех клиентов, которые используют DNS роутера.'
-            : 'dnsmasq будет наполнять nftset IP-адресами доменов. Это можно ограничить выбранными LAN-клиентами, но защита зависит от DNS-резолва.'}</small>
+          <div class="intercept-setting-card wide">
+            <span class="intercept-label">Домены без Xray</span>
+            <div class="segmented compact intercept-segmented two" role="group" aria-label="Режим защиты доменов">
+              <button type="button" class="${domainMode === 'dns-block' ? 'active' : ''}" data-kill-switch-domain-mode="dns-block">DNS-блокировка</button>
+              <button type="button" class="${domainMode === 'nftset' ? 'active' : ''}" data-kill-switch-domain-mode="nftset">nftset по клиентам</button>
+            </div>
+            <small>${domainMode === 'dns-block'
+              ? 'dnsmasq отвечает 0.0.0.0/:: для этих доменов (действует на всех клиентов DNS роутера).'
+              : 'dnsmasq наполняет nftset IP-адресами доменов (можно ограничить выбранными LAN-клиентами).'}</small>
+          </div>
+        </div>
+
+        <div class="leak-scope-panel">
+          <div class="panel-title inline">
+            <div><h2>Область действия</h2><span>Применяется к IP/подсетям и доменам в режиме nftset.</span></div>
+          </div>
+          <div class="segmented compact intercept-segmented three" role="group" aria-label="Область защиты">
+            <button type="button" class="${state.firewallKillSwitchDeviceMode === 'all' ? 'active' : ''}" data-kill-switch-device-mode="all">Весь LAN</button>
+            <button type="button" class="${state.firewallKillSwitchDeviceMode === 'selected' ? 'active' : ''}" data-kill-switch-device-mode="selected">Только выбранные</button>
+            <button type="button" class="${state.firewallKillSwitchDeviceMode === 'exclude' ? 'active' : ''}" data-kill-switch-device-mode="exclude">Кроме выбранных</button>
+          </div>
+          <div class="firewall-device-list leak-device-list">
+            ${deviceChoices.length ? deviceChoices.slice(0, 16).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">
+              <input type="checkbox" data-kill-switch-device="${escapeHtml(device.ip)}" ${selectedDevices.has(device.ip) ? 'checked' : ''} />
+              <span><strong>${escapeHtml(device.name || device.ip)}</strong><em>${escapeHtml([device.ip, device.mac].filter(Boolean).join(' · '))}</em></span>
+            </label>`).join('') : '<p class="muted">DHCP leases пока не найдены. Можно открыть LAN-устройства или добавить IP вручную.</p>'}
+          </div>
         </div>
       </div>
 
-      <div class="leak-scope-panel">
-        <div class="panel-title inline">
-          <div><h2>Область действия</h2><span>Эта область применяется к IP/подсетям и к доменам в режиме nftset. DNS-блокировка действует на всех, кто использует DNS роутера.</span></div>
-        </div>
-        <div class="segmented compact intercept-segmented three" role="group" aria-label="Область защиты">
-          <button type="button" class="${state.firewallKillSwitchDeviceMode === 'all' ? 'active' : ''}" data-kill-switch-device-mode="all">Весь LAN</button>
-          <button type="button" class="${state.firewallKillSwitchDeviceMode === 'selected' ? 'active' : ''}" data-kill-switch-device-mode="selected">Только выбранные</button>
-          <button type="button" class="${state.firewallKillSwitchDeviceMode === 'exclude' ? 'active' : ''}" data-kill-switch-device-mode="exclude">Кроме выбранных</button>
-        </div>
-        <div class="firewall-device-list leak-device-list">
-          ${deviceChoices.length ? deviceChoices.slice(0, 16).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">
-            <input type="checkbox" data-kill-switch-device="${escapeHtml(device.ip)}" ${selectedDevices.has(device.ip) ? 'checked' : ''} />
-            <span><strong>${escapeHtml(device.name || device.ip)}</strong><em>${escapeHtml([device.ip, device.mac].filter(Boolean).join(' · '))}</em></span>
-          </label>`).join('') : '<p class="muted">DHCP leases пока не найдены. Можно сначала открыть LAN-устройства или добавить правило по IP вручную.</p>'}
-        </div>
-      </div>
-
-      <div class="intercept-summary-grid">
-        <article>
-          <span>Что применится</span>
-          <strong>${escapeHtml(state.firewallKillSwitchEnabled ? 'защита включена' : 'защита выключена')}</strong>
-          <small>${escapeHtml(state.firewallKillSwitchEnabled ? `${totalTargets} целей · ${scopeLabel}` : 'Firewall не будет добавлять правила защиты от прямого выхода.')}</small>
-        </article>
-        <article>
-          <span>Firewall-защита</span>
-          <strong>${escapeHtml(protectedIps.length ? `${protectedIps.length} IP/подсетей` : 'нет IP')}</strong>
-          <small>Эти цели уйдут только через Xray. Если Xray недоступен, прямой выход блокируется.</small>
-        </article>
-        <article>
-          <span>Домены</span>
-          <strong>${escapeHtml(protectedDomains.length ? `${protectedDomains.length} в списке` : 'нет')}</strong>
-          <small>${escapeHtml(domainStatus)}</small>
-        </article>
-        <article>
-          <span>Geo</span>
-          <strong>${escapeHtml(protectedGeoCount ? `${protectedGeoCount} ссылок` : 'нет')}</strong>
-          <small>${escapeHtml(protectedGeoCount ? [...protectedGeoip.map((item) => `geoip:${item}`), ...protectedGeosite.map((item) => `geosite:${item}`), ...protectedExt].slice(0, 3).join(', ') : 'Можно использовать geoip/geosite/ext из DAT-файлов.')}</small>
-        </article>
-        <article>
-          <span>Ошибки списка</span>
-          <strong>${escapeHtml(invalidTargets.length ? `${invalidTargets.length}` : 'нет')}</strong>
-          <small>${escapeHtml(invalidTargets.length ? invalidTargets.slice(0, 3).join(', ') : 'Список выглядит корректно.')}</small>
-        </article>
-        <article>
-          <span>Режим firewall</span>
-          <strong>${escapeHtml(state.firewallRouterMode === 'redirect' ? 'REDIRECT' : 'TPROXY')}</strong>
-          <small>Защита применится вместе с текущей схемой перехвата.</small>
-        </article>
-      </div>
-      ${state.firewallKillSwitchEnabled && protectedDomains.length && domainMode === 'dns-block' ? `<div class="settings-warning"><strong>Точная DNS-блокировка</strong><span>RuOpenRay пропишет ${escapeHtml(protectedDomains.length)} доменов в dnsmasq address и будет блокировать имя без накопления IP. Если клиент использует DoH или внешний DNS в обход роутера, нужен перехват DNS/DoH guard.</span></div>` : ''}
-      ${state.firewallKillSwitchEnabled && protectedDomainLikeCount && domainMode === 'nftset' ? `<div class="settings-warning"><strong>nftset по клиентам</strong><span>RuOpenRay пропишет домены и доступные geosite/ext-категории в dnsmasq nftset. Это можно ограничить выбранными LAN-клиентами, но это уже защита по IP после резолва, а не точный DNS-ответ.</span></div>` : ''}
-      ${state.firewallKillSwitchEnabled && protectedDomainLikeCount && domainMode === 'dns-block' && state.firewallKillSwitchDeviceMode !== 'all' ? `<div class="settings-warning"><strong>Область действия</strong><span>Точная DNS-блокировка в dnsmasq действует для всех LAN-клиентов, которые используют DNS роутера. Чтобы ограничить защиту выбранными клиентами, переключите режим доменов на nftset.</span></div>` : ''}
-      ${state.firewallKillSwitchEnabled && !totalTargets ? `<div class="settings-warning"><strong>Нет целей</strong><span>Защита включена, но firewall пока нечего блокировать. Добавьте IP, подсеть, домен или geo-ссылку, например geoip:antifilter или geosite:telegram.</span></div>` : ''}
+      ${state.firewallKillSwitchEnabled && protectedDomains.length && domainMode === 'dns-block' ? `<div class="settings-warning compact"><strong>Точная DNS-блокировка</strong><span>RuOpenRay пропишет ${escapeHtml(protectedDomains.length)} доменов в dnsmasq address.</span></div>` : ''}
+      ${state.firewallKillSwitchEnabled && protectedDomainLikeCount && domainMode === 'nftset' ? `<div class="settings-warning compact"><strong>nftset по клиентам</strong><span>Домены и geosite/ext пишутся в dnsmasq nftset (защита по IP после резолва).</span></div>` : ''}
+      ${state.firewallKillSwitchEnabled && protectedDomainLikeCount && domainMode === 'dns-block' && state.firewallKillSwitchDeviceMode !== 'all' ? `<div class="settings-warning compact"><strong>Область действия</strong><span>DNS-блокировка действует на всех клиентов DNS роутера; для выбора клиентов переключите на nftset.</span></div>` : ''}
+      ${state.firewallKillSwitchEnabled && !totalTargets ? `<div class="settings-warning compact"><strong>Нет целей</strong><span>Добавьте IP, подсеть, домен или geo-ссылку.</span></div>` : ''}
+      ${invalidTargets.length ? `<div class="settings-warning compact danger"><strong>Ошибки списка (${invalidTargets.length})</strong><span>${escapeHtml(invalidTargets.slice(0, 4).join(', '))}</span></div>` : ''}
       ${geoExpansionActive ? `<div class="settings-warning compact ${geoExpansion.warnings?.length ? '' : 'ok'}"><strong>Geo-развертка</strong><span>${escapeHtml(`${geoExpansion.addedIps || 0} IP/подсетей · ${geoExpansion.addedDomains || 0} доменов · пропущено ${geoExpansion.skipped || 0}`)}${geoExpansion.warnings?.length ? ` · ${escapeHtml(geoExpansion.warnings.slice(0, 2).join('; '))}` : ''}</span></div>` : ''}
     </section>
 
@@ -1227,10 +1158,16 @@ function firewallApplyPanel() {
       </div>
       <details class="intercept-details compact" data-details-key="firewall-preview-nft">
         <summary>
-          <span><strong>Preview nftables</strong><em>Что будет сохранено и применено на OpenWrt.</em></span>
+          <span><strong>Preview nftables и команды OpenWrt</strong><em>Активные или будущие правила для ручной проверки.</em></span>
           <b>Открыть</b>
         </summary>
-        <pre class="mini-console">${escapeHtml(firewallCommands())}</pre>
+        <div class="intercept-details-body">
+          <div class="toolbar">
+            ${firewallCommandsStatusView()}
+            <button class="btn secondary compact" data-action="copyFirewall">Скопировать</button>
+          </div>
+          <pre class="mini-console">${escapeHtml(firewallCommands())}</pre>
+        </div>
       </details>
       ${!available ? `<div class="settings-warning"><strong>Недоступно</strong><span>nftables не найден. Постоянный перехват можно применить только на OpenWrt с firewall4/nft.</span></div>` : ''}
       ${status.needsPolicyFix ? `<div class="settings-warning"><strong>TPROXY</strong><span>nft-таблица есть, но policy routing неполный. Нажмите «Применить перехват», чтобы восстановить ip rule, route и hotplug.</span></div>` : ''}

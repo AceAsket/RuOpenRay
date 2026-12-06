@@ -65,21 +65,13 @@ export function createSniView({
     const activeTarget = activeProxySniTarget();
     const targetHint = activeTarget || 'example.com или 1.1.1.1';
     return `
-      <section class="route-hero">
-        <div>
-          <h2>SNI-поисковик</h2>
-          <p>Ищет TLS-хосты рядом с IP или доменом, снимает сертификат и показывает домены, которые могут быть полезны для REALITY/SNI-настроек.</p>
-        </div>
-        <div class="route-score">
-          <strong>${results.length}</strong>
-          <span>кандидатов</span>
-        </div>
-      </section>
-  
       <section class="panel sni-search-panel">
         <div class="panel-title">
-          <div><h2>Поиск рядом с адресом</h2><span>По умолчанию ограничиваем поиск /24 и 256 адресами, чтобы не перегружать роутер.</span></div>
-          <button class="btn" data-action="scanSni" ${state.sniScanning ? 'disabled' : ''}>${state.sniScanning ? 'Ищу...' : 'Начать поиск'}</button>
+          <div><h2>SNI-поисковик</h2><span>Ищет TLS-хосты рядом с IP или доменом для REALITY/SNI (по умолчанию /24 и 256 адресов).</span></div>
+          <div class="split-actions">
+            ${results.length ? `<span class="badge ok">${results.length} кандидатов</span>` : ''}
+            <button class="btn" data-action="scanSni" ${state.sniScanning ? 'disabled' : ''}>${state.sniScanning ? 'Ищу...' : 'Начать поиск'}</button>
+          </div>
         </div>
         <div class="sni-form">
           <div class="form-row">
@@ -105,7 +97,7 @@ export function createSniView({
             <input id="sniLimit" type="number" min="1" max="1024" step="1" value="${escapeHtml(state.sniLimit)}" />
           </div>
         </div>
-        <p class="muted">Сканируйте только свои адреса или диапазоны, где у вас есть разрешение. Это активная проверка TCP/443.</p>
+        <p class="muted">Сканируйте только свои адреса или диапазоны с разрешением (активная проверка TCP/443).</p>
       </section>
   
       ${state.sniScan ? `<section class="stats route-stats">
@@ -115,24 +107,26 @@ export function createSniView({
         ${stat('Цель', state.sniScan.targetIp || '-', state.sniScan.target || '')}
       </section>` : ''}
   
-      ${sniRadar(results, state.sniScan || { target: state.sniTarget || activeTarget || 'цель поиска' })}
+      <div class="ui-bento-grid sni-results-bento">
+        ${sniRadar(results, state.sniScan || { target: state.sniTarget || activeTarget || 'цель поиска' })}
   
-      <section class="panel">
-        <div class="panel-title">
-          <div><h2>Кандидаты SNI</h2><span>Сортировка по близости к целевому IP. Клик по точке на карте перематывает к строке в списке.</span></div>
-        </div>
-        <div class="sni-results">
-          ${results
-            .map((item, index) => `<article class="sni-row ${state.sniFocusedIndex === index ? 'focused' : ''}" data-sni-result="${index}">
-              <div class="sni-proximity"><strong>${escapeHtml(item.proximity)}%</strong><span>близость</span></div>
-              <div class="sni-main">
-                <strong>${escapeHtml(item.domain || item.ip)}</strong>
-                <span>${escapeHtml(item.ip)} · ${escapeHtml(item.issuer || 'issuer не указан')} · ${escapeHtml(item.latencyMs || 0)} мс</span>
-              </div>
-            </article>`)
-            .join('') || '<p class="muted">Пока нет результатов. Запустите поиск по IP или домену вашего сервера.</p>'}
-        </div>
-      </section>
+        <section class="panel">
+          <div class="panel-title">
+            <div><h2>Кандидаты SNI</h2><span>Сортировка по близости к целевому IP. Клик по точке на карте выделяет строку.</span></div>
+          </div>
+          <div class="sni-results">
+            ${results
+              .map((item, index) => `<article class="sni-row ${state.sniFocusedIndex === index ? 'focused' : ''}" data-sni-result="${index}">
+                <div class="sni-proximity"><strong>${escapeHtml(item.proximity)}%</strong><span>близость</span></div>
+                <div class="sni-main">
+                  <strong>${escapeHtml(item.domain || item.ip)}</strong>
+                  <span>${escapeHtml(item.ip)} · ${escapeHtml(item.issuer || 'issuer не указан')} · ${escapeHtml(item.latencyMs || 0)} мс</span>
+                </div>
+              </article>`)
+              .join('') || '<p class="muted">Пока нет результатов. Запустите поиск по IP или домену вашего сервера.</p>'}
+          </div>
+        </section>
+      </div>
     `;
   }
 

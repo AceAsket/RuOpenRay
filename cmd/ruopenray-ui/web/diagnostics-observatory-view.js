@@ -69,43 +69,45 @@ function observatoryPanel() {
   return `
     <section class="panel observatory-panel">
       <div class="panel-title">
-        <div><h2>Автопроверка групп серверов</h2><span>Это встроенная проверка Xray для групп серверов. Ручная проверка RuOpenRay остается в разделе “Серверы” и не меняет конфигурацию Xray.</span></div>
+        <div><h2>Автопроверка групп серверов</h2><span>Встроенная проверка Xray для групп серверов. Ручная проверка RuOpenRay остаётся в разделе «Подключения» и не меняет конфиг Xray.</span></div>
         <div class="split-actions">
           <button class="btn secondary ${state.busyAction === 'checkObservatoryTargets' ? 'is-busy' : ''}" data-action="checkObservatoryTargets" ${checkTags.length && state.busyAction !== 'checkObservatoryTargets' ? '' : 'disabled'}>${state.busyAction === 'checkObservatoryTargets' ? 'Проверяю...' : 'Проверить через RuOpenRay'}</button>
           <button class="btn ${state.busyAction === 'enableObservatoryForProxy' ? 'is-busy' : ''}" data-action="enableObservatoryForProxy" ${state.busyAction === 'enableObservatoryForProxy' ? 'disabled' : ''}>${state.busyAction === 'enableObservatoryForProxy' ? 'Включаю...' : 'Включить для прокси'}</button>
         </div>
       </div>
-      <div class="observatory-settings">
-        <div class="form-row">
-          <label>URL проверки</label>
-          <input id="observatoryCheckUrl" value="${escapeHtml(probeURL)}" placeholder="https://www.gstatic.com/generate_204" />
-        </div>
-        <div class="form-row">
-          <label>Интервал автопроверки</label>
-          <input id="observatoryInterval" value="${escapeHtml(probeInterval)}" placeholder="10s, 30s, 1m" />
-        </div>
-        <p class="inline-help">Резервирование и исключение недоступных участников требуют автопроверки Xray. Параметры общие для всех групп; настроить их можно при создании или редактировании группы серверов.</p>
-      </div>
-      <div class="manual-check-settings">
-        <strong>Ручная проверка RuOpenRay</strong>
-        <div class="manual-check-grid">
+      <div class="ui-bento-grid observatory-settings-bento">
+        <div class="observatory-settings">
           <div class="form-row">
-            <label>Метод</label>
-            <select id="serverCheckMode">
-              <option value="http" ${state.serverCheckMode === 'http' ? 'selected' : ''}>HTTP через прокси</option>
-              <option value="endpoint" ${state.serverCheckMode === 'endpoint' ? 'selected' : ''}>Порт сервера</option>
-            </select>
+            <label>URL проверки</label>
+            <input id="observatoryCheckUrl" value="${escapeHtml(probeURL)}" placeholder="https://www.gstatic.com/generate_204" />
           </div>
           <div class="form-row">
-            <label>Таймаут, мс</label>
-            <input id="serverCheckTimeout" type="number" min="300" max="15000" step="100" value="${escapeHtml(state.serverCheckTimeout)}" />
+            <label>Интервал автопроверки</label>
+            <input id="observatoryInterval" value="${escapeHtml(probeInterval)}" placeholder="10s, 30s, 1m" />
           </div>
-          <div class="form-row">
-            <label>Попыток</label>
-            <input id="serverCheckAttempts" type="number" min="1" max="5" step="1" value="${escapeHtml(state.serverCheckAttempts)}" />
-          </div>
+          <p class="inline-help">Резервирование и исключение недоступных участников требуют автопроверки Xray.</p>
         </div>
-        <span>Ручная проверка показывает результат в панели. Автопроверка Xray управляет резервированием и исключением недоступных участников.</span>
+        <div class="manual-check-settings">
+          <strong>Ручная проверка RuOpenRay</strong>
+          <div class="manual-check-grid">
+            <div class="form-row">
+              <label>Метод</label>
+              <select id="serverCheckMode">
+                <option value="http" ${state.serverCheckMode === 'http' ? 'selected' : ''}>HTTP через прокси</option>
+                <option value="endpoint" ${state.serverCheckMode === 'endpoint' ? 'selected' : ''}>Порт сервера</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Таймаут, мс</label>
+              <input id="serverCheckTimeout" type="number" min="300" max="15000" step="100" value="${escapeHtml(state.serverCheckTimeout)}" />
+            </div>
+            <div class="form-row">
+              <label>Попыток</label>
+              <input id="serverCheckAttempts" type="number" min="1" max="5" step="1" value="${escapeHtml(state.serverCheckAttempts)}" />
+            </div>
+          </div>
+          <span>Ручная проверка показывает результат в панели; автопроверка Xray управляет резервированием.</span>
+        </div>
       </div>
       <div class="observatory-grid">
         <article>
