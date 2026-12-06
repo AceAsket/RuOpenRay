@@ -3,18 +3,19 @@ import { proxyDisplayName } from './proxy-label.js';
 
 const subViewEntries = [
   { id: 'sub:routing:rules', group: 'Разделы', title: 'Маршруты › Правила', keywords: 'routing rules домены ip', tab: 'routing', routingView: 'rules', icon: 'routing' },
-  { id: 'sub:routing:presets', group: 'Разделы', title: 'Маршруты › Пресеты и сервисы', keywords: 'presets сценарии youtube discord games', tab: 'routing', routingView: 'presets', icon: 'routing' },
-  { id: 'sub:routing:balancers', group: 'Разделы', title: 'Маршруты › Балансировщики', keywords: 'balancer failover observatory', tab: 'routing', routingView: 'balancers', icon: 'routing' },
-  { id: 'sub:routing:devices', group: 'Разделы', title: 'Маршруты › Устройства LAN и Firewall', keywords: 'lan devices firewall tproxy bypass', tab: 'routing', routingView: 'devices', icon: 'devices' },
-  { id: 'sub:diagnostics:connectivity', group: 'Разделы', title: 'Диагностика › Проверка соединения', keywords: 'connectivity dpi test ping', tab: 'diagnostics', diagnosticsView: 'connectivity', icon: 'diagnostics' },
+  { id: 'sub:routing:scenarios', group: 'Разделы', title: 'Маршруты › Сценарии и пресеты', keywords: 'presets сценарии youtube discord games', tab: 'routing', routingView: 'scenarios', icon: 'routing' },
+  { id: 'sub:routing:intercept', group: 'Разделы', title: 'Маршруты › Перехват LAN и Firewall', keywords: 'lan devices firewall tproxy bypass перехват', tab: 'routing', routingView: 'intercept', icon: 'devices' },
+  { id: 'sub:routing:map', group: 'Разделы', title: 'Маршруты › Карта firewall', keywords: 'map карта nftables путь пакета', tab: 'routing', routingView: 'map', icon: 'routing' },
+  { id: 'sub:routing:geo', group: 'Разделы', title: 'Маршруты › Geo-базы и списки', keywords: 'geosite geoip dat nidelon', tab: 'routing', routingView: 'geo', icon: 'routing' },
+  { id: 'sub:servers:balancers', group: 'Разделы', title: 'Подключения › Балансировка', keywords: 'balancer failover observatory группы серверов', tab: 'servers', serversView: 'balancers', icon: 'servers' },
+  { id: 'sub:diagnostics:chain', group: 'Разделы', title: 'Диагностика › Проверка соединения', keywords: 'connectivity dpi test ping проверка', tab: 'diagnostics', diagnosticsView: 'chain', icon: 'diagnostics' },
   { id: 'sub:diagnostics:domains', group: 'Разделы', title: 'Диагностика › Монитор доменов', keywords: 'domain monitor аномалии шторм dns', tab: 'diagnostics', diagnosticsView: 'domains', icon: 'diagnostics' },
   { id: 'sub:diagnostics:traffic', group: 'Разделы', title: 'Диагностика › Трафик и статистика', keywords: 'traffic stats speed bytes', tab: 'diagnostics', diagnosticsView: 'traffic', icon: 'diagnostics' },
-  { id: 'sub:diagnostics:logs', group: 'Разделы', title: 'Диагностика › Логи Xray', keywords: 'logs журнал ошибки', tab: 'diagnostics', diagnosticsView: 'logs', icon: 'diagnostics' },
-  { id: 'sub:dns:adguard', group: 'Разделы', title: 'DNS › AdGuard Home', keywords: 'adguard doh фильтры реклама', tab: 'dns', dnsView: 'adguard', icon: 'dns' },
-  { id: 'sub:dns:geo', group: 'Разделы', title: 'DNS › Geo-базы и списки', keywords: 'geosite geoip dat nidelon', tab: 'dns', dnsView: 'geo', icon: 'dns' },
-  { id: 'sub:settings:security', group: 'Разделы', title: 'Настройки › Безопасность и токены', keywords: 'password пароль token mcp readonly', tab: 'settings', settingsView: 'security', icon: 'settings' },
-  { id: 'sub:settings:backup', group: 'Разделы', title: 'Настройки › Резервные копии', keywords: 'backup restore архив бэкап', tab: 'settings', settingsView: 'backup', icon: 'settings' },
-  { id: 'sub:settings:updates', group: 'Разделы', title: 'Настройки › Обновления и память', keywords: 'update core xray storage cleanup', tab: 'settings', settingsView: 'updates', icon: 'settings' },
+  { id: 'sub:diagnostics:live', group: 'Разделы', title: 'Диагностика › Журнал Xray', keywords: 'logs журнал ошибки', tab: 'diagnostics', diagnosticsView: 'live', icon: 'diagnostics' },
+  { id: 'sub:dns:adguard', group: 'Разделы', title: 'DNS › Рекламорезка (AdGuard Home)', keywords: 'adguard doh фильтры реклама', tab: 'dns', dnsView: 'adguard', icon: 'dns' },
+  { id: 'sub:settings:security', group: 'Разделы', title: 'Настройки › Доступ и токены', keywords: 'password пароль token mcp readonly tls', tab: 'settings', settingsView: 'security', icon: 'settings' },
+  { id: 'sub:settings:storage', group: 'Разделы', title: 'Настройки › Хранилище и резервные копии', keywords: 'backup restore архив бэкап хранилище память', tab: 'settings', settingsView: 'storage', icon: 'settings' },
+  { id: 'sub:settings:updates', group: 'Разделы', title: 'Настройки › Обновления', keywords: 'update core xray релиз', tab: 'settings', settingsView: 'updates', icon: 'settings' },
 ];
 
 export function buildCommandPaletteItems({
@@ -71,10 +72,10 @@ export function buildCommandPaletteItems({
     });
   }
 
-  for (const server of proxyOutbounds.slice(0, 24)) {
+  for (const [idx, server] of proxyOutbounds.slice(0, 24).entries()) {
     const tag = String(server?.tag || '').trim();
     if (!tag) continue;
-    const label = proxyDisplayName(tag);
+    const label = state.privacyMode ? `Сервер #${idx + 1}` : proxyDisplayName(tag);
     const proto = String(server?.protocol || '').toUpperCase();
     const isActive = tag === activeProxyTag;
     items.push({
@@ -82,7 +83,7 @@ export function buildCommandPaletteItems({
       group: 'Серверы',
       title: label,
       subtitle: `${proto || 'PROXY'}${isActive ? ' · активный' : ''}`,
-      keywords: `server vpn ${tag} ${label} ${proto}`,
+      keywords: state.privacyMode ? `server vpn сервер ${proto}` : `server vpn ${tag} ${label} ${proto}`,
       icon: 'servers',
       kind: 'tab',
       tab: 'servers',

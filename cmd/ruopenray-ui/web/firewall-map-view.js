@@ -59,12 +59,15 @@ function firewallMapHookEngines(allChains, hook) {
     const name = String(chain.name || '');
     if (/(?:^|_)b4(?:_|$)|b4_tp/i.test(tbl) || /(?:^|_)b4(?:_|$)/i.test(name)) active.b4 = true;
     if (/awg|amnezia/i.test(tbl) || /awg|amnezia/i.test(name)) active.awg = true;
-    if (tbl === 'ruopenray') active.xray = true;
     for (const rule of Array.isArray(chain.rules) ? chain.rules : []) {
       const exprs = Array.isArray(rule.expr) ? rule.expr : [];
       for (const expr of exprs) {
         if (!expr || typeof expr !== 'object') continue;
-        if ('tproxy' in expr || 'redirect' in expr) active.xray = true;
+        if ('tproxy' in expr) active.xray = true;
+        if ('redirect' in expr && tbl === 'ruopenray') {
+          const port = Number(expr.redirect?.port);
+          if (port !== 53 && port !== 10536) active.xray = true;
+        }
         if ('queue' in expr) active.b4 = true;
       }
       const raw = exprs.length ? JSON.stringify(exprs) : '';
@@ -92,6 +95,16 @@ function firewallMapHookEngines(allChains, hook) {
     .map((key) => ({ key, ...meta[key], active: active[key] }));
 }
 
+function firewallMapActiveConfig(state) {
+  if (typeof state?.appliedConfigText === 'string' && state.appliedConfigText.trim()) {
+    try {
+      const parsed = JSON.parse(state.appliedConfigText);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {}
+  }
+  return state?.config || {};
+}
+
 function firewallMapExitSummary(state, chains) {
   const preEngines = firewallMapHookEngines(chains, 'prerouting');
   const postEngines = firewallMapHookEngines(chains, 'postrouting');
@@ -101,10 +114,11 @@ function firewallMapExitSummary(state, chains) {
 
   const xrayRunning = state?.status?.service?.running === true;
   const fwActive = Boolean(xrayNftLive || state?.firewallStatus?.active);
-  const outbounds = Array.isArray(state?.config?.outbounds) ? state.config.outbounds : [];
+  const activeCfg = firewallMapActiveConfig(state);
+  const outbounds = Array.isArray(activeCfg?.outbounds) ? activeCfg.outbounds : [];
   const proxies = outbounds.filter((o) => o && !['freedom', 'blackhole', 'dns'].includes(String(o.protocol || '').toLowerCase()) && !/^(direct|block|dns|out-amnezia)/i.test(String(o.tag || '')));
-  const balancers = Array.isArray(state?.config?.routing?.balancers) ? state.config.routing.balancers : [];
-  const rules = Array.isArray(state?.config?.routing?.rules) ? state.config.routing.rules : [];
+  const balancers = Array.isArray(activeCfg?.routing?.balancers) ? activeCfg.routing.balancers : [];
+  const rules = Array.isArray(activeCfg?.routing?.rules) ? activeCfg.routing.rules : [];
   const activeTag = state?.activeServerTag || proxies[0]?.tag || '';
   const activeName = state?.privacyMode
     ? (proxies.length ? 'Сервер' : '')
@@ -216,11 +230,13 @@ function computeFirewallMapSim(state, chains) {
   const b4NftLive = postEngines.some((eng) => eng.key === 'b4' && eng.active);
   const awgNftLive = [...preEngines, ...postEngines].some((eng) => eng.key === 'awg' && eng.active);
   const fwStatus = state?.firewallStatus || {};
-  const xrayInterceptActive = xrayNftLive || Boolean(fwStatus.active || fwStatus.enabled);
-  const fwMode = String(fwStatus.routerMode || state?.firewallRouterMode || 'tproxy').toUpperCase();
-  const deviceMode = String(fwStatus.deviceMode || state?.firewallDeviceMode || 'all');
-  const selectedDevices = Array.isArray(fwStatus.devices) ? fwStatus.devices : (Array.isArray(state?.firewallSelectedDevices) ? state.firewallSelectedDevices : []);
-  const sourceExcluded = Boolean(selectedSource && deviceMode === 'selected' && selectedDevices.length > 0 && !selectedDevices.includes(selectedSource));
+  const xrayInterceptActive = xrayNftLive || Boolean(fwStatus.active);
+  const fwMode = String(fwStatus.routerMode || 'tproxy').toUpperCase();
+  const deviceMode = String(fwStatus.deviceMode || 'all');
+  const deviceList = Array.isArray(fwStatus.devices) ? fwStatus.devices : [];
+  const sourceNotSelected = Boolean(selectedSource && deviceMode === 'selected' && deviceList.length > 0 && !deviceList.includes(selectedSource));
+  const sourceInExclude = Boolean(selectedSource && deviceMode === 'exclude' && deviceList.includes(selectedSource));
+  const sourceExcluded = sourceNotSelected || sourceInExclude;
   const sourceLease = leases.find((item) => item.ip === selectedSource);
   const sourceLabel = selectedSource
     ? (state?.privacyMode
@@ -245,7 +261,7 @@ function computeFirewallMapSim(state, chains) {
   const interceptOk = xrayInterceptActive && !sourceExcluded;
   const interceptTitle = !xrayInterceptActive
     ? 'Перехват LAN выключен'
-    : (sourceExcluded ? 'Устройство не в списке перехвата' : `Перехват активен (${fwMode})`);
+    : (sourceInExclude ? 'Устройство в исключениях' : sourceNotSelected ? 'Устройство не в списке перехвата' : `Перехват активен (${fwMode})`);
   const interceptSub = !xrayInterceptActive
     ? 'Пакет идёт напрямую в WAN мимо Xray'
     : (sourceExcluded ? 'Пакет пойдёт в WAN мимо Xray' : 'PREROUTING передаёт трафик в Xray');
@@ -255,7 +271,7 @@ function computeFirewallMapSim(state, chains) {
   const prettyCondition = (item) => {
     const s = String(item || '').trim();
     if (/^default\s*\/\s*catch-all$/i.test(s)) return 'Остальной трафик (по умолчанию)';
-    if (/^source:/i.test(s)) return `Устройство: ${s.slice(7)}`;
+    if (/^source:/i.test(s)) return state?.privacyMode ? 'Устройство: скрыто' : `Устройство: ${s.slice(7)}`;
     if (/^network:/i.test(s)) return `Протокол: ${s.slice(8).toUpperCase()}`;
     if (/^port:/i.test(s)) return `Порт: ${s.slice(5)}`;
     return s;
@@ -277,16 +293,22 @@ function computeFirewallMapSim(state, chains) {
   const tag = rawTag
     ? (state?.privacyMode && !isSystemTag ? (isBalancer ? 'Группа серверов' : 'Сервер') : proxyDisplayName(rawTag, state?.serverMeta?.[rawTag]))
     : '';
-  const outbounds = Array.isArray(state?.config?.outbounds) ? state.config.outbounds : [];
+  const activeCfg = firewallMapActiveConfig(state);
+  const outbounds = Array.isArray(activeCfg?.outbounds) ? activeCfg.outbounds : [];
   const ob = outbounds.find((item) => item?.tag === rawTag);
   const proto = String(ob?.protocol || '').toLowerCase();
+  const sockoptMark = Number(ob?.streamSettings?.sockopt?.mark || 0);
+  const isAmnezia = /^out-amnezia$/i.test(rawTag)
+    || /amnezia|awg/i.test(rawTag)
+    || sockoptMark === 0x52000000
+    || (awgNftLive && /wg/i.test(rawTag));
 
   const plannedDestLabel = (proto === 'blackhole' || /^(block|blackhole)$/i.test(rawTag))
     ? `блокировку (${tag || 'block'})`
-    : (proto === 'freedom' || /^direct/i.test(rawTag))
-      ? ((/b4/i.test(rawTag) || b4NftLive) ? `прямой выход + B4 (${tag})` : `прямой выход (${tag || 'direct'})`)
-      : (/amnezia|awg/i.test(rawTag) || (awgNftLive && /wg/i.test(rawTag)))
-        ? `AmneziaWG (${tag})`
+    : isAmnezia
+      ? `AmneziaWG (${tag || 'out-amnezia'})`
+      : (proto === 'freedom' || /^direct/i.test(rawTag))
+        ? ((/b4/i.test(rawTag) || b4NftLive) ? `прямой выход + B4 (${tag})` : `прямой выход (${tag || 'direct'})`)
         : isBalancer
           ? `балансировщик «${tag}»`
           : `VPN «${tag || 'proxy'}»`;
@@ -305,17 +327,17 @@ function computeFirewallMapSim(state, chains) {
     exitTitle = `Блокировка (${tag || 'block'})`;
     exitTone = 'is-block';
     exitSub = 'Соединение будет отклонено Xray';
+  } else if (isAmnezia) {
+    exitKind = 'awg';
+    exitTitle = `AmneziaWG (${tag || 'out-amnezia'})`;
+    exitTone = 'is-awg';
+    exitSub = 'Через туннель AmneziaWG (fwmark)';
   } else if (proto === 'freedom' || /^direct/i.test(rawTag)) {
     const viaB4 = /b4/i.test(rawTag) || b4NftLive;
     exitKind = viaB4 ? 'b4' : 'direct';
     exitTitle = viaB4 ? `Напрямую + B4 (${tag})` : `Напрямую (${tag || 'direct'})`;
     exitTone = viaB4 ? 'is-b4' : 'is-direct';
     exitSub = viaB4 ? 'Прямой выход с DPI-обходом B4' : 'Через провайдера без VPN';
-  } else if (/amnezia|awg/i.test(rawTag) || (awgNftLive && /wg/i.test(rawTag))) {
-    exitKind = 'awg';
-    exitTitle = `AmneziaWG (${tag})`;
-    exitTone = 'is-awg';
-    exitSub = 'Через туннель AmneziaWG (fwmark)';
   } else if (isBalancer) {
     exitKind = 'xray';
     exitTitle = `Балансировщик: ${tag}`;
@@ -331,9 +353,11 @@ function computeFirewallMapSim(state, chains) {
       : `${res.target} пойдёт через ${plannedDestLabel}`;
   const verdictDetail = !xrayInterceptActive
     ? `На роутере выключен перехват LAN-трафика, поэтому правила Xray к устройствам сети сейчас не применяются. Если включить перехват, сработает «${ruleName}» и трафик пойдёт в ${plannedDestLabel}.`
-    : sourceExcluded
-      ? `Это устройство не входит в список перехватываемых в разделе «Перехват», поэтому его трафик идёт напрямую в WAN.`
-      : `Перехват ${fwMode} передаёт соединение в Xray, где срабатывает «${ruleName}» (${ruleDetail}).`;
+    : sourceInExclude
+      ? `Это устройство добавлено в исключения в разделе «Перехват», поэтому его трафик идёт напрямую в WAN мимо Xray.`
+      : sourceNotSelected
+        ? `Это устройство не входит в список перехватываемых в разделе «Перехват», поэтому его трафик идёт напрямую в WAN.`
+        : `Перехват ${fwMode} передаёт соединение в Xray, где срабатывает «${ruleName}» (${ruleDetail}).`;
 
   // Exact Netfilter SVG trace for this packet:
   const blockedInRouter = interceptOk && exitKind === 'block';
@@ -380,6 +404,20 @@ function computeFirewallMapSim(state, chains) {
   };
 }
 
+function firewallMapChainStationKind(chain) {
+  const tbl = String(chain?.table || '').toLowerCase();
+  const name = String(chain?.name || '').toLowerCase();
+  const type = String(chain?.type || '').toLowerCase();
+  const prio = typeof chain?.priority === 'number' ? chain.priority : null;
+  if (tbl === 'ruopenray') return { code: 'X', kind: 'xray', label: 'Xray' };
+  if (/(?:^|_)b4(?:_|$)|b4_tp/.test(tbl) || /(?:^|_)b4(?:_|$)/.test(name)) return { code: 'B4', kind: 'b4', label: 'B4' };
+  if (/awg|amnezia/.test(tbl) || /awg|amnezia/.test(name)) return { code: 'WG', kind: 'awg', label: 'AWG' };
+  if (name.includes('raw') || (prio !== null && prio <= -250)) return { code: 'R', kind: 'raw', label: 'raw' };
+  if (type === 'nat' || name.includes('nat')) return { code: 'N', kind: 'nat', label: 'nat' };
+  if (name.includes('mangle') || (prio !== null && prio <= -100 && prio > -250)) return { code: 'M', kind: 'mangle', label: 'mangle' };
+  return { code: 'F', kind: 'filter', label: 'filter' };
+}
+
 function firewallMapDiagram(state, chains, hook, scenario, e) {
   const sim = computeFirewallMapSim(state, chains);
   const simTone = sim?.mapTone || '';
@@ -415,34 +453,48 @@ function firewallMapDiagram(state, chains, hook, scenario, e) {
   const isForward = scenario === firewallMapScenarios.forward;
   const isOutput = scenario === firewallMapScenarios.output;
   const exits = firewallMapExitSummary(state, chains);
+  const selectedChainId = state?.firewallMapChain || '';
   const stage = (key, x, y) => {
     const rows = firewallMapBases(chains, key);
     const rulesTotal = rows.reduce((sum, c) => sum + c.rules.length, 0);
-    const engines = firewallMapHookEngines(chains, key);
     const selected = hook === key;
     const active = sim ? sim.mapStages.has(key) : scenario.hooks.includes(key);
     const simCls = sim ? (sim.mapStages.has(key) ? `is-sim-hit is-sim-${simTone}` : 'is-sim-dim') : '';
     const label = firewallMapHooks.find(([name]) => name === key)?.[1] || key;
-    const chipW = 46;
-    const chipGap = 6;
-    const totalChipW = engines.length ? engines.length * chipW + (engines.length - 1) * chipGap : 0;
-    const chipStartX = x - totalChipW / 2;
-    const chips = engines.map((eng, idx) => {
-      const cx = chipStartX + idx * (chipW + chipGap);
-      return `<g class="fm-engine-chip is-${eng.key} ${eng.active ? 'is-live' : 'is-planned'}">
-        <title>${e(eng.tip)} (${eng.active ? 'активно в nftables' : 'точка подключения'})</title>
-        <rect x="${cx}" y="${y+20}" width="${chipW}" height="18" rx="9"/>
-        <text x="${cx + chipW / 2}" y="${y+32}">${eng.label}</text>
+    const shown = rows.slice(0, 4);
+    const more = rows.length - shown.length;
+    const stationCount = shown.length + (more > 0 ? 1 : 0);
+    const railY = y + 23;
+    const spanW = Math.min(156, Math.max(0, (stationCount - 1) * 44));
+    const startX = x - spanW / 2;
+    const stepX = stationCount > 1 ? spanW / (stationCount - 1) : 0;
+    const railLine = stationCount > 1
+      ? `<line class="fm-station-rail" x1="${startX}" y1="${railY}" x2="${startX + spanW}" y2="${railY}"/>`
+      : '';
+    const stations = shown.map((chain, idx) => {
+      const sx = startX + idx * stepX;
+      const st = firewallMapChainStationKind(chain);
+      const cnt = Array.isArray(chain.rules) ? chain.rules.length : 0;
+      const isChainSelected = chain.id === selectedChainId;
+      const prioText = chain.priority === null || chain.priority === undefined ? '' : ` · приоритет ${chain.priority}`;
+      return `<g class="fm-station is-${st.kind} ${cnt > 0 ? 'has-rules' : 'is-empty'} ${isChainSelected ? 'is-selected' : ''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-stage-hook="${key}" data-firewall-map-scroll-inspector="1">
+        <title>${e(`${chain.table}/${chain.name} (${st.label}${prioText}) — ${ruleCount(cnt)}. Нажмите, чтобы открыть правила.`)}</title>
+        <circle class="fm-station-dot" cx="${sx}" cy="${railY}" r="9.5"/>
+        <text class="fm-station-code" x="${sx}" y="${railY + 3.5}">${st.code}</text>
+        <text class="fm-station-cnt" x="${sx}" y="${railY + 20}">${cnt}</text>
       </g>`;
     }).join('');
+    const moreNode = more > 0
+      ? `<g class="fm-station is-more"><title>Ещё ${chainCount(more)} в списке ниже</title><circle class="fm-station-dot" cx="${startX + shown.length * stepX}" cy="${railY}" r="9.5"/><text class="fm-station-code" x="${startX + shown.length * stepX}" y="${railY + 3.5}">+${more}</text></g>`
+      : '';
     return `<g class="fm-stage ${selected?'is-selected':''} ${active?'is-active':''} ${simCls}" role="button" tabindex="0" data-firewall-map-hook="${key}" aria-pressed="${selected}" aria-label="${label}: ${chainCount(rows.length)}">
-      <title>${e(label)}: открыть действующие цепочки</title>
-      <rect class="fm-stage-box" x="${x-94}" y="${y-44}" width="188" height="88" rx="12"/>
-      ${selected || active ? `<rect class="fm-stage-bar" x="${x-78}" y="${y-44}" width="156" height="3" rx="1.5"/>` : ''}
-      <text x="${x}" y="${y-22}" class="fm-stage-code">${key.toUpperCase()}</text>
-      <text x="${x}" y="${y-4}" class="fm-stage-title">${label}</text>
-      <text x="${x}" y="${y+12}" class="fm-stage-count">${chainCount(rows.length)} · ${ruleCount(rulesTotal)}</text>
-      ${chips}
+      <title>${e(label)}: открыть описание этапа и действующие цепочки</title>
+      <rect class="fm-stage-box" x="${x-101}" y="${y-49}" width="202" height="98" rx="12"/>
+      ${selected || active ? `<rect class="fm-stage-bar" x="${x-84}" y="${y-49}" width="168" height="3" rx="1.5"/>` : ''}
+      <text x="${x}" y="${y-28}" class="fm-stage-code">${key.toUpperCase()}</text>
+      <text x="${x}" y="${y-12}" class="fm-stage-title">${label}</text>
+      <text x="${x}" y="${y+3}" class="fm-stage-count">${chainCount(rows.length)} · ${ruleCount(rulesTotal)}</text>
+      ${railLine}${stations}${moreNode}
     </g>`;
   };
   const showExits = !isInput;
@@ -453,7 +505,7 @@ function firewallMapDiagram(state, chains, hook, scenario, e) {
         <button type="button" class="btn secondary compact" data-firewall-map-sim-clear>Сбросить трассу</button>
       </div>`
     : '';
-  return `<div class="fm-diagram-scroll ${sim ? 'has-sim' : ''}" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали">${simBanner}<svg class="fm-diagram" viewBox="0 0 1280 404" role="group" aria-label="Основные этапы обработки IP-пакета">
+  return `<div class="fm-diagram-scroll ${sim ? 'has-sim' : ''}" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали">${simBanner}<svg class="fm-diagram" viewBox="0 0 1280 420" role="group" aria-label="Основные этапы обработки IP-пакета">
     <defs>
       <marker id="fm-arrow-active" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-active" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
       <marker id="fm-arrow-muted" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-muted" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
@@ -461,41 +513,44 @@ function firewallMapDiagram(state, chains, hook, scenario, e) {
       <marker id="fm-arrow-awg" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-awg" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
       <marker id="fm-arrow-block" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-block" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>
     </defs>
-    ${route('M150 82 H187', lan, '', Boolean(r?.lanToPre))}
-    ${route('M380 82 H421', lan, '', Boolean(r?.preToChoice))}
-    ${route('M570 82 H617', isInput, '', Boolean(r?.choiceToIn))}
-    ${route('M810 82 H950', isInput, '', Boolean(r?.inToRouter))}
-    ${route('M498 105 V165', isForward, '', Boolean(r?.choiceToFwd))}
-    ${route('M592 214 H687', isForward, '', Boolean(r?.fwdToPost))}
-    ${route('M880 214 H916 Q924 214 924 206 V164 Q924 156 932 156 H950', showExits && exits.xray.state === 'live', '', Boolean(r?.postToXray))}
-    ${route('M880 214 H950', showExits, showExits && exits.direct.state === 'b4' ? 'is-b4' : '', Boolean(r?.postToDirect))}
-    ${route('M880 214 H916 Q924 214 924 222 V284 Q924 292 932 292 H950', showExits && exits.awg.state === 'live', showExits && exits.awg.state === 'live' ? 'is-awg' : '', Boolean(r?.postToAwg))}
-    ${route('M150 336 H187', isOutput, '', Boolean(r?.routerToOut))}
-    ${route('M380 336 H774 Q786 336 786 324 V263', isOutput, '', Boolean(r?.outToPost))}
+    ${route('M146 86 H180', lan, '', Boolean(r?.lanToPre))}
+    ${route('M387 86 H421', lan, '', Boolean(r?.preToChoice))}
+    ${route('M570 86 H610', isInput, '', Boolean(r?.choiceToIn))}
+    ${route('M817 86 H950', isInput, '', Boolean(r?.inToRouter))}
+    ${route('M498 109 V168', isForward, '', Boolean(r?.choiceToFwd))}
+    ${route('M599 222 H680', isForward, '', Boolean(r?.fwdToPost))}
+    ${route('M887 222 H918 Q926 222 926 214 V162 Q926 154 934 154 H950', showExits && exits.xray.state === 'live', '', Boolean(r?.postToXray))}
+    ${route('M887 222 H950', showExits, showExits && exits.direct.state === 'b4' ? 'is-b4' : '', Boolean(r?.postToDirect))}
+    ${route('M887 222 H918 Q926 222 926 230 V282 Q926 290 934 290 H950', showExits && exits.awg.state === 'live', showExits && exits.awg.state === 'live' ? 'is-awg' : '', Boolean(r?.postToAwg))}
+    ${route('M146 354 H180', isOutput, '', Boolean(r?.routerToOut))}
+    ${route('M387 354 H774 Q786 354 786 342 V276', isOutput, '', Boolean(r?.outToPost))}
     <g class="fm-routing-node ${sim ? `is-sim-hit is-sim-${simTone}` : (lan?'is-active':'')}">
-      <rect class="fm-routing-choice" x="426" y="59" width="144" height="46" rx="23"/>
-      <text x="498" y="78" class="fm-routing-label">Выбор маршрута</text>
-      <text x="498" y="94" class="fm-routing-sub">ip rule · Xray / AWG</text>
+      <rect class="fm-routing-choice" x="426" y="63" width="144" height="46" rx="23"/>
+      <text x="498" y="82" class="fm-routing-label">Выбор маршрута</text>
+      <text x="498" y="98" class="fm-routing-sub">ip rule · Xray / AWG</text>
     </g>
-    ${endpoint(18, 82, 132, 'LAN', sim ? e(sim.res.target.slice(0, 18)) : 'устройства', 'Клиенты локальной сети (телефоны, ПК, ТВ)', lan, true)}
-    ${endpoint(956, 82, 304, sim?.blockedInRouter ? 'Службы роутера · ✕ БЛОК' : 'Службы роутера', sim?.blockedInRouter ? `Xray отклонил ${e(sim.res.target)}` : 'Xray (TPROXY) · AdGuard / DNS · UI', 'Трафик в локальные процессы роутера: перехват Xray, AdGuard/dnsmasq, SSH, веб-панель', isInput, Boolean(r?.inToRouter), Boolean(sim?.blockedInRouter))}
-    ${exitCard(956, 156, 304, 'xray', exits.xray, 'Выход через Xray VPN / прокси и балансировщики', Boolean(r?.postToXray))}
-    ${exitCard(956, 224, 304, 'direct', exits.direct, 'Прямой выход через провайдера (и B4 DPI-обход, если активен)', Boolean(r?.postToDirect))}
-    ${exitCard(956, 292, 304, 'awg', exits.awg, 'Выход через отдельный туннель AmneziaWG (out-amnezia / policy routing)', Boolean(r?.postToAwg))}
-    ${endpoint(18, 336, 132, 'Процессы роутера', sim?.interceptOk && !sim.blockedInRouter ? 'Xray → выход' : 'Xray · DNS · ОС', 'Исходящие соединения самого роутера: туннель Xray к серверу, запросы DNS, обновления', isOutput, Boolean(r?.routerToOut))}
-    ${stage('prerouting', 286, 82)}
-    ${stage('input', 716, 82)}
-    ${stage('forward', 498, 214)}
-    ${stage('postrouting', 786, 214)}
-    ${stage('output', 286, 336)}
+    ${endpoint(18, 86, 128, 'LAN', sim ? e(sim.res.target.slice(0, 18)) : 'устройства', 'Клиенты локальной сети (телефоны, ПК, ТВ)', lan, true)}
+    ${endpoint(956, 86, 304, sim?.blockedInRouter ? 'Службы роутера · ✕ БЛОК' : 'Службы роутера', sim?.blockedInRouter ? `Xray отклонил ${e(sim.res.target)}` : 'Xray (TPROXY) · AdGuard / DNS · UI', 'Трафик в локальные процессы роутера: перехват Xray, AdGuard/dnsmasq, SSH, веб-панель', isInput, Boolean(r?.inToRouter), Boolean(sim?.blockedInRouter))}
+    ${exitCard(956, 154, 304, 'xray', exits.xray, 'Выход через Xray VPN / прокси и балансировщики', Boolean(r?.postToXray))}
+    ${exitCard(956, 222, 304, 'direct', exits.direct, 'Прямой выход через провайдера (и B4 DPI-обход, если активен)', Boolean(r?.postToDirect))}
+    ${exitCard(956, 290, 304, 'awg', exits.awg, 'Выход через отдельный туннель AmneziaWG (out-amnezia / policy routing)', Boolean(r?.postToAwg))}
+    ${endpoint(18, 354, 128, 'Процессы роутера', sim?.interceptOk && !sim.blockedInRouter ? 'Xray → выход' : 'Xray · DNS · ОС', 'Исходящие соединения самого роутера: туннель Xray к серверу, запросы DNS, обновления', isOutput, Boolean(r?.routerToOut))}
+    ${stage('prerouting', 286, 86)}
+    ${stage('input', 716, 86)}
+    ${stage('forward', 498, 222)}
+    ${stage('postrouting', 786, 222)}
+    ${stage('output', 286, 354)}
   </svg>
   ${firewallMapDnsLane(state, e)}
-  <div class="fm-diagram-legend" aria-label="Обозначения компонентов на схеме">
-    <span class="fm-legend-item"><i class="fm-dot is-xray"></i><strong>Xray</strong> TPROXY / REDIRECT</span>
-    <span class="fm-legend-item"><i class="fm-dot is-b4"></i><strong>B4</strong> NFQUEUE DPI</span>
-    <span class="fm-legend-item"><i class="fm-dot is-awg"></i><strong>AWG</strong> fwmark 0x52000000 / NAT</span>
-    <span class="fm-legend-state"><i class="fm-pill-sample is-live"></i>активно сейчас</span>
-    <span class="fm-legend-state"><i class="fm-pill-sample is-planned"></i>точка подключения / выключено</span>
+  <div class="fm-diagram-legend" aria-label="Обозначения цепочек и компонентов на схеме">
+    <span class="fm-legend-item"><i class="fm-dot is-raw"></i><strong>R</strong> raw</span>
+    <span class="fm-legend-item"><i class="fm-dot is-mangle"></i><strong>M</strong> mangle</span>
+    <span class="fm-legend-item"><i class="fm-dot is-filter"></i><strong>F</strong> filter</span>
+    <span class="fm-legend-item"><i class="fm-dot is-nat"></i><strong>N</strong> nat</span>
+    <span class="fm-legend-item"><i class="fm-dot is-xray"></i><strong>X</strong> Xray</span>
+    <span class="fm-legend-item"><i class="fm-dot is-b4"></i><strong>B4</strong> NFQUEUE</span>
+    <span class="fm-legend-item"><i class="fm-dot is-awg"></i><strong>WG</strong> AmneziaWG</span>
+    <span class="fm-legend-state">Клик по кружку цепочки открывает её правила</span>
   </div></div>`;
 }
 
@@ -675,6 +730,14 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
         <span>${e(fact.value)}</span>
       </article>`).join('')}
     </div>
+    ${bases.length ? `<div class="fm-spot-chains-row" aria-label="Цепочки этапа по порядку приоритета">
+      <span class="fm-spot-rules-title">Порядок цепочек в ${e(hook.toUpperCase())}:</span>
+      <div class="fm-spot-chains">${bases.map((chain, idx) => {
+        const st = firewallMapChainStationKind(chain);
+        const cnt = Array.isArray(chain.rules) ? chain.rules.length : 0;
+        return `${idx > 0 ? '<span class="fm-dns-arrow" aria-hidden="true">→</span>' : ''}<button type="button" class="fm-spot-chain-chip is-${st.kind} ${cnt === 0 ? 'is-empty' : ''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-scroll-inspector="1"><i>${st.code}</i><b>${e(chain.table)}/${e(chain.name)}</b><span>${chain.priority !== null && chain.priority !== undefined ? `prio ${chain.priority} · ` : ''}${ruleCount(cnt)}</span></button>`;
+      }).join('')}</div>
+    </div>` : ''}
     ${ruleRows.length
       ? `<div class="fm-spot-rules-box"><span class="fm-spot-rules-title">Что срабатывает сейчас на этом этапе (${ruleCount(totalRules)}):</span><ul class="fm-spot-rules">${ruleRows.join('')}</ul></div>`
       : `<p class="fm-spot-empty">В этом хуке сейчас нет активных правил nftables (${chainCount(bases.length)} с policy по умолчанию).</p>`}

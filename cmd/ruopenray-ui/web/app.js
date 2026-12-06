@@ -2340,11 +2340,20 @@ function executeCommandPaletteItem(item) {
   if (item.kind === 'tab' || item.kind === 'subview') {
     state.tab = item.tab;
     if (item.routingView) state.routingView = item.routingView;
+    if (item.serversView) state.serversView = item.serversView;
     if (item.diagnosticsView) state.diagnosticsView = item.diagnosticsView;
     if (item.dnsView) state.dnsView = item.dnsView;
     if (item.settingsView) state.settingsView = item.settingsView;
     state.mobileNavOpen = false;
     render();
+    if (state.tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
+    if (state.tab === 'dns' && state.dnsView === 'adguard') void adguardActions.adguardRefresh().catch(() => {});
+    if (state.tab === 'settings' && state.settingsView === 'security') {
+      void refreshReadOnlyToken();
+      void refreshTLSSettings();
+      void refreshActiveSessions();
+      void refreshAuditLog();
+    }
     configureLogTimer();
     return;
   }
