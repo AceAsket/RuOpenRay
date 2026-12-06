@@ -202,3 +202,98 @@ func TestDoctorPlainTcpDnsAndGeoDatabasesAndStorage(t *testing.T) {
 		t.Fatalf("unavailable disk metric should warn clearly, got %+v", c)
 	}
 }
+
+func TestDoctorMixedDnsAndSupportSummaryWarpAllowlist(t *testing.T) {
+	findCheck := func(doc map[string]any, id string) doctorCheck {
+		checks, _ := doc["checks"].([]doctorCheck)
+		for _, c := range checks {
+			if c.ID == id {
+				return c
+			}
+		}
+		t.Fatalf("doctor check %q not found", id)
+		return doctorCheck{}
+	}
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	s := &serverState{cfg: appConfig{
+		DataDir:      dir,
+		ActiveConfig: cfgPath,
+		GeoDir:       filepath.Join(dir, "geo"),
+		BackupDir:    filepath.Join(dir, "backups"),
+		ServiceName:  "xray",
+	}}
+
+	// Regression 0.7.5-r2 #3: (a) DoH only -> ok
+	_ = os.WriteFile(cfgPath, []byte(`{"outbounds":[{"tag":"p","protocol":"vless"}],"dns":{"servers":["https://1.1.1.1/dns-query"]}}`), 0o600)
+	dnsOnlyDoH := findCheck(s.runDoctorChecks(), "dns-health")
+	if dnsOnlyDoH.Status != "ok" {
+		t.Fatalf("expected ok for DoH-only DNS, got %+v", dnsOnlyDoH)
+	}
+
+	// (b) plain TCP only -> warn
+	_ = os.WriteFile(cfgPath, []byte(`{"outbounds":[{"tag":"p","protocol":"vless"}],"dns":{"servers":["tcp://192.0.2.1:53"]}}`), 0o600)
+	dnsOnlyTCP := findCheck(s.runDoctorChecks(), "dns-health")
+	if dnsOnlyTCP.Status != "warn" || !strings.Contains(dnsOnlyTCP.Detail, "TCP") {
+		t.Fatalf("expected warn for plain TCP-only DNS, got %+v", dnsOnlyTCP)
+	}
+
+	// (c) mixed: plain TCP for example.org + DoH for others -> warn about mixed unencrypted DNS
+	_ = os.WriteFile(cfgPath, []byte(`{"outbounds":[{"tag":"p","protocol":"vless"}],"dns":{"servers":[{"address":"tcp://192.0.2.1:53","domains":["domain:example.org"]},"https://1.1.1.1/dns-query"]}}`), 0o600)
+	dnsMixed := findCheck(s.runDoctorChecks(), "dns-health")
+	if dnsMixed.Status != "warn" || !strings.Contains(dnsMixed.Detail, "Смешанная") || !strings.Contains(dnsMixed.Detail, "без шифрования") {
+		t.Fatalf("expected warn explaining mixed unencrypted DNS, got %+v", dnsMixed)
+	}
+
+	// Regression 0.7.5-r2 #4: supportSummaryPayload must not leak WARP accountId, addressV4, addressV6, or endpoint,
+	// while warpStatusMap() keeps full fields for the WARP configuration form.
+	if err := s.saveWarpAccount(&WarpAccount{
+		AccountID:     "WARP_ACCT_MARKER_9911",
+		AccountType:   "free",
+		PrivateKey:    "WARP_PRIV_MARKER_1122",
+		PublicKey:     "WARP_PUB_MARKER_3344",
+		PeerPublicKey: "WARP_PEER_MARKER_5566",
+		AddressV4:     "172.16.99.42/32",
+		AddressV6:     "2606:4700:110::dead:beef/128",
+		Endpoint:      "warp-private-marker.example.test:2408",
+		MTU:           1340,
+		DialerProxy:   "secret-proxy-tag",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	summary := s.supportSummaryPayload()
+	body, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	for _, secret := range []string{
+		"WARP_ACCT_MARKER_9911",
+		"172.16.99.42/32",
+		"2606:4700:110::dead:beef/128",
+		"warp-private-marker.example.test:2408",
+		"WARP_PRIV_MARKER_1122",
+		"WARP_PUB_MARKER_3344",
+		"WARP_PEER_MARKER_5566",
+		"secret-proxy-tag",
+	} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("supportSummaryPayload leaked private WARP field %q in %s", secret, text)
+		}
+	}
+	warpSummary, _ := summary["warp"].(map[string]any)
+	if warpSummary["configured"] != true || warpSummary["mtu"] != 1340 || warpSummary["chained"] != true {
+		t.Fatalf("expected safe allowlisted WARP summary fields, got %+v", warpSummary)
+	}
+
+	// Full warpStatusMap() must remain intact for the WARP config UI
+	fullStatus := s.warpStatusMap()
+	if fullStatus["accountId"] != "WARP_ACCT_MARKER_9911" ||
+		fullStatus["addressV4"] != "172.16.99.42/32" ||
+		fullStatus["addressV6"] != "2606:4700:110::dead:beef/128" ||
+		fullStatus["endpoint"] != "warp-private-marker.example.test:2408" {
+		t.Fatalf("warpStatusMap lost required form fields: %+v", fullStatus)
+	}
+}

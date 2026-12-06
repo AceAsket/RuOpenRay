@@ -32,7 +32,7 @@ export function warpPanelView({ state, proxyOutbounds = [], escapeHtml }) {
       </div>
     </div>
 
-    ${error ? `<div class="settings-warning compact danger"><strong>Ошибка WARP</strong><span>${escapeHtml(error)}</span></div>` : ''}
+    ${error ? `<div class="settings-warning compact danger"><strong>Ошибка WARP</strong><span>${escapeHtml(error)}</span>${!state?.warpFormSynced ? `<button type="button" class="btn secondary compact" data-action="refreshWarpStatus" ${loading ? 'disabled' : ''}>Повторить загрузку</button>` : ''}</div>` : ''}
 
     <div class="warp-status-grid">
       <article class="warp-kpi ${configured ? 'is-ok' : ''}">

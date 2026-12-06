@@ -3083,6 +3083,7 @@ function bind() {
       saveDeviceRegistryEntry: v075Actions.saveDeviceRegistryEntry,
       deleteDeviceRegistryEntry: v075Actions.deleteDeviceRegistryEntry,
       runDnsSpeedTest: v075Actions.runDnsSpeedTest,
+      refreshWarpStatus: v075Actions.refreshWarpStatus,
       registerWarp: v075Actions.registerWarp,
       saveWarpConfig: v075Actions.saveWarpConfig,
       applyWarpOutboundDraft: v075Actions.applyWarpOutboundDraft,

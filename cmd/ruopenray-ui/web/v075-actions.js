@@ -222,7 +222,7 @@ export function createV075Actions({
   function syncWarpFormFromStatus(status) {
     if (!status || typeof status !== 'object') return;
     state.warpStatus = status;
-    if (status.dialerProxy !== undefined) state.warpDialerProxy = String(status.dialerProxy || '');
+    state.warpDialerProxy = String(status.dialerProxy || '');
     state.warpEndpoint = String(status.endpoint || status.defaultEndpoint || 'engage.cloudflareclient.com:2408');
     state.warpMtu = String(status.mtu || status.defaultMtu || 1280);
     state.warpPeerPublicKey = String(status.peerPublicKey || '');
@@ -232,16 +232,19 @@ export function createV075Actions({
       ? status.reserved.join(', ')
       : '';
     state.warpFormSynced = true;
+    state.warpError = '';
   }
 
   async function refreshWarpStatus() {
     try {
       const res = await request('/api/warp');
-      if (res?.ok) {
-        syncWarpFormFromStatus(res);
-        render();
-      }
-    } catch {}
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось загрузить профиль Cloudflare WARP');
+      syncWarpFormFromStatus(res);
+    } catch (error) {
+      state.warpError = error?.message || 'Не удалось загрузить профиль Cloudflare WARP';
+    } finally {
+      render();
+    }
   }
 
   function upsertWarpOutboundIntoDraft(outbound) {
@@ -288,19 +291,45 @@ export function createV075Actions({
     try {
       const status = state.warpStatus || {};
       const synced = Boolean(state.warpFormSynced);
-      const defaultReserved = Array.isArray(status.reserved) && status.reserved.length === 3
-        ? status.reserved.join(', ')
-        : '';
-      const payload = {
-        endpoint: String(synced ? state.warpEndpoint : (state.warpEndpoint || status.endpoint || '')).trim(),
-        mtu: Number(state.warpMtu || status.mtu || 1280) || 1280,
-        dialerProxy: String(synced ? state.warpDialerProxy : (state.warpDialerProxy ?? status.dialerProxy ?? '')).trim(),
-        privateKey: String(state.warpPrivateKey || '').trim(),
-        peerPublicKey: String(synced ? state.warpPeerPublicKey : (state.warpPeerPublicKey || status.peerPublicKey || '')).trim(),
-        addressV4: String(synced ? state.warpAddressV4 : (state.warpAddressV4 || status.addressV4 || '')).trim(),
-        addressV6: String(synced ? state.warpAddressV6 : (state.warpAddressV6 || status.addressV6 || '')).trim(),
-        reserved: String(synced ? state.warpReserved : (state.warpReserved || defaultReserved)).trim(),
-      };
+      let payload;
+      if (synced) {
+        payload = {
+          endpoint: String(state.warpEndpoint || '').trim(),
+          mtu: Number(state.warpMtu || status.mtu || 1280) || 1280,
+          dialerProxy: String(state.warpDialerProxy || '').trim(),
+          privateKey: String(state.warpPrivateKey || '').trim(),
+          peerPublicKey: String(state.warpPeerPublicKey || '').trim(),
+          addressV4: String(state.warpAddressV4 || '').trim(),
+          addressV6: String(state.warpAddressV6 || '').trim(),
+          reserved: String(state.warpReserved || '').trim(),
+        };
+      } else {
+        payload = {};
+        const endpoint = String(state.warpEndpoint || '').trim();
+        if (endpoint) payload.endpoint = endpoint;
+        const mtuRaw = String(state.warpMtu ?? '').trim();
+        if (mtuRaw) {
+          const mtuNum = Number(mtuRaw);
+          if (Number.isFinite(mtuNum) && mtuNum >= 1000 && mtuNum <= 1500) {
+            payload.mtu = mtuNum;
+          }
+        }
+        const dialerProxy = String(state.warpDialerProxy || '').trim();
+        if (dialerProxy) payload.dialerProxy = dialerProxy;
+        const privateKey = String(state.warpPrivateKey || '').trim();
+        if (privateKey) payload.privateKey = privateKey;
+        const peerPublicKey = String(state.warpPeerPublicKey || '').trim();
+        if (peerPublicKey) payload.peerPublicKey = peerPublicKey;
+        const addressV4 = String(state.warpAddressV4 || '').trim();
+        if (addressV4) payload.addressV4 = addressV4;
+        const addressV6 = String(state.warpAddressV6 || '').trim();
+        if (addressV6) payload.addressV6 = addressV6;
+        const reserved = String(state.warpReserved || '').trim();
+        if (reserved) payload.reserved = reserved;
+        if (Object.keys(payload).length === 0) {
+          throw new Error('Профиль WARP не загружен — повторите загрузку или укажите изменяемые параметры.');
+        }
+      }
       const res = await request('/api/warp/config', {
         method: 'POST',
         body: JSON.stringify(payload),

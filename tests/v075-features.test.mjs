@@ -14,6 +14,7 @@ import { warpPanelView } from '../cmd/ruopenray-ui/web/warp-view.js';
 import { doctorPanelView } from '../cmd/ruopenray-ui/web/doctor-view.js';
 import { createV075Actions } from '../cmd/ruopenray-ui/web/v075-actions.js';
 import { createDnsActions } from '../cmd/ruopenray-ui/web/dns-actions.js';
+import { createFirewallModel } from '../cmd/ruopenray-ui/web/firewall-model.js';
 
 test('quickAddMenuView renders popover items when open', () => {
   const closed = quickAddMenuView({ state: { quickAddMenuOpen: false }, escapeHtml });
@@ -337,4 +338,97 @@ test('regression #9: configHistoryDialogView enables rollback for large unchecke
   assert.match(html, /крупный снимок · проверка при откате/);
   assert.match(html, /data-history-restore="\/etc\/ruopenray-ui\/backups\/broken\.json"\s+disabled>/);
   assert.match(html, /повреждён/);
+});
+
+test('regression 0.7.5-r2 #1: failed WARP load shows error and saving MTU preserves IPv6, reserved, and dialerProxy', async () => {
+  const serverAccount = {
+    ok: true,
+    configured: true,
+    endpoint: 'engage.cloudflareclient.com:2408',
+    mtu: 1280,
+    dialerProxy: 'proxy-eu',
+    peerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+    addressV4: '172.16.0.2',
+    addressV6: '2606:4700:110::2',
+    reserved: [12, 34, 56],
+  };
+  let failGetWarp = true;
+  let lastPostBody = null;
+  const state = { config: { outbounds: [] } };
+  const actions = createV075Actions({
+    state,
+    render() {},
+    syncConfig(next) { state.config = next; },
+    async request(url, opts) {
+      if (url === '/api/warp') {
+        if (failGetWarp) throw new Error('Router timeout while loading WARP');
+        return structuredClone(serverAccount);
+      }
+      if (url === '/api/warp/config') {
+        const body = JSON.parse(opts.body);
+        lastPostBody = body;
+        if (Object.hasOwn(body, 'mtu')) serverAccount.mtu = body.mtu;
+        if (Object.hasOwn(body, 'addressV6')) serverAccount.addressV6 = body.addressV6;
+        if (Object.hasOwn(body, 'dialerProxy')) serverAccount.dialerProxy = body.dialerProxy;
+        if (Object.hasOwn(body, 'reserved')) {
+          serverAccount.reserved = body.reserved ? body.reserved.split(',').map((n) => Number(n.trim())) : [];
+        }
+        return structuredClone(serverAccount);
+      }
+      return { ok: true };
+    },
+  });
+
+  // Step 1: initial GET /api/warp fails -> error is visible in state and rendered UI
+  await actions.refreshWarpStatus();
+  assert.match(state.warpError, /Router timeout/);
+  const errHtml = warpPanelView({ state, proxyOutbounds: [{ tag: 'proxy-eu', protocol: 'vless' }], escapeHtml });
+  assert.match(errHtml, /Router timeout/);
+  assert.match(errHtml, /data-action="refreshWarpStatus"/);
+
+  // Step 2: user edits ONLY MTU and saves -> untouched fields are omitted so server preserves them
+  state.warpMtu = '1360';
+  await actions.saveWarpConfig();
+  assert.deepEqual(lastPostBody, { mtu: 1360 });
+  assert.equal(serverAccount.mtu, 1360);
+  assert.equal(serverAccount.addressV6, '2606:4700:110::2');
+  assert.deepEqual(serverAccount.reserved, [12, 34, 56]);
+  assert.equal(serverAccount.dialerProxy, 'proxy-eu');
+
+  // Step 3: after successful load, intentional clearing still clears fields on server
+  failGetWarp = false;
+  await actions.refreshWarpStatus();
+  assert.equal(state.warpError, '');
+  state.warpAddressV6 = '';
+  state.warpReserved = '';
+  state.warpDialerProxy = '';
+  await actions.saveWarpConfig();
+  assert.equal(serverAccount.addressV6, '');
+  assert.deepEqual(serverAccount.reserved, []);
+  assert.equal(serverAccount.dialerProxy, '');
+});
+
+test('regression 0.7.5-r2 #2: firewallDeviceChoices prefers active lease over offline registry entry on same IP regardless of order', () => {
+  const activeB = { ip: '192.168.1.50', hostname: 'Device-B', mac: 'bb:bb:bb:bb:bb:bb', offline: false };
+  const offlineA = { ip: '192.168.1.50', name: 'Device-A', mac: 'aa:aa:aa:aa:aa:aa', offline: true };
+  const makeModel = (leases) => createFirewallModel({
+    state: { leases },
+    configInbounds: () => [],
+    configOutbounds: () => [],
+    routeRules: () => [],
+    splitRouteValues: () => [],
+    deviceRules: () => [],
+    routeRuleName: () => '',
+    describeRouteRule: () => '',
+  });
+
+  // Order 1: active lease first, stale offline registry entry second (as returned by server)
+  const choices1 = makeModel([activeB, offlineA]).firewallDeviceChoices();
+  assert.equal(choices1.length, 1);
+  assert.deepEqual(choices1[0], { ip: '192.168.1.50', name: 'Device-B', mac: 'bb:bb:bb:bb:bb:bb' });
+
+  // Order 2: stale offline registry entry first, active lease second
+  const choices2 = makeModel([offlineA, activeB]).firewallDeviceChoices();
+  assert.equal(choices2.length, 1);
+  assert.deepEqual(choices2[0], { ip: '192.168.1.50', name: 'Device-B', mac: 'bb:bb:bb:bb:bb:bb' });
 });

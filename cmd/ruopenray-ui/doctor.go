@@ -111,7 +111,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 					continue
 				}
 				lower := strings.ToLower(addr)
-				if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "https+local://") || strings.HasPrefix(lower, "tls://") || strings.HasPrefix(lower, "quic://") {
+				if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "https+local://") || strings.HasPrefix(lower, "tls://") || strings.HasPrefix(lower, "quic://") || strings.HasPrefix(lower, "quic+local://") {
 					hasEncryptedXrayDNS = true
 				} else {
 					hasPlainXrayDNS = true
@@ -240,6 +240,16 @@ func (s *serverState) runDoctorChecks() map[string]any {
 			Title:     "Защита DNS-запросов",
 			Status:    "warn",
 			Detail:    detail,
+			FixLabel:  "Настроить DNS",
+			FixAction: "jump:dns/servers",
+		})
+	case hasEncryptedXrayDNS && hasPlainXrayDNS && !adguardLan:
+		checks = append(checks, doctorCheck{
+			ID:        "dns-health",
+			Category:  "dns",
+			Title:     "Защита DNS-запросов",
+			Status:    "warn",
+			Detail:    "Смешанная конфигурация DNS в Xray: наряду с шифрованными серверами используются открытые (UDP/TCP), поэтому часть DNS-запросов может уходить без шифрования.",
 			FixLabel:  "Настроить DNS",
 			FixAction: "jump:dns/servers",
 		})
@@ -614,6 +624,26 @@ func (s *serverState) supportGeoSummary() map[string]any {
 	}
 }
 
+func (s *serverState) supportWarpSummary() map[string]any {
+	status := s.warpStatusMap()
+	out := map[string]any{
+		"configured":      boolPayload(status, "configured", false),
+		"outboundPresent": boolPayload(status, "outboundPresent", false),
+	}
+	if mtu := numberAny(status["mtu"]); mtu > 0 {
+		out["mtu"] = int(mtu)
+	} else if defMtu := numberAny(status["defaultMtu"]); defMtu > 0 {
+		out["mtu"] = int(defMtu)
+	}
+	if accType := strings.TrimSpace(fmt.Sprint(status["accountType"])); accType != "" && accType != "<nil>" {
+		out["accountType"] = accType
+	}
+	dialer := strings.TrimSpace(fmt.Sprint(status["dialerProxy"]))
+	activeDialer := strings.TrimSpace(fmt.Sprint(status["activeDialer"]))
+	out["chained"] = (dialer != "" && dialer != "<nil>") || (activeDialer != "" && activeDialer != "<nil>")
+	return out
+}
+
 func (s *serverState) supportSummaryPayload() map[string]any {
 	doctor := s.runDoctorChecks()
 	cfgSummary := map[string]any{"readable": false}
@@ -649,7 +679,7 @@ func (s *serverState) supportSummaryPayload() map[string]any {
 		"config":      cfgSummary,
 		"firewall":    redactDiagnosticAny(s.firewallStatus(), nil, "", ""),
 		"lanDns":      redactDiagnosticAny(s.lanDNSUpstreamStatus(nil), nil, "", ""),
-		"warp":        redactDiagnosticAny(s.warpStatusMap(), nil, "", ""),
+		"warp":        s.supportWarpSummary(),
 		"geo":         s.supportGeoSummary(),
 		"storage":     s.storageReport(),
 	}
