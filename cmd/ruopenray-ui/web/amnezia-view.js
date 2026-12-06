@@ -666,7 +666,7 @@ AllowedIPs = 0.0.0.0/0">${escapeHtml(text)}</textarea>
       ${amneziaImportDialog(clientConfig)}
       ${embedded ? '' : `<section class="route-hero amnezia-hero">
         <div>
-          <span class="eyebrow">AmneziaWG</span>
+          <span class="eyebrow">AmneziaWG <span class="action-scope-badge is-live">Применяется сразу</span></span>
           <h2>${escapeHtml(heroTitle)}</h2>
           <p>${escapeHtml(heroDetail)}</p>
         </div>

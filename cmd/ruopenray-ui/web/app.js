@@ -2569,9 +2569,10 @@ function bindRowMenusAndFoldableHelp() {
       });
     });
   }
-  document.querySelectorAll('.field-hint, .settings-note, .panel-note, .form-note').forEach((node) => {
+  document.querySelectorAll('[data-help-fold="1"], .field-hint, .settings-note, .panel-note, .form-note').forEach((node) => {
+    const explicit = node.dataset.helpFold === '1';
     const text = String(node.textContent || '').trim();
-    if (text.length < 130 || node.dataset.helpFoldBound) return;
+    if ((!explicit && text.length < 130) || node.dataset.helpFoldBound) return;
     node.dataset.helpFoldBound = '1';
     node.dataset.helpFold = '1';
     node.title = 'Нажмите, чтобы развернуть описание';
@@ -3320,7 +3321,7 @@ function bind() {
 
 }
 
-const nonEditingControlSelector = '[type="search"], #geoCatalogSearch, #routeSearch, #routePresetSearch, #leaseSearch, #domainMonitorQuery, #domainMonitorFilter, #domainMonitorSort, #domainMonitorMode, #domainMonitorDeviceFilter, #logKind, #logLevel, #logQuery, #logLines, #logSort, #logIntervalSec, #logLive, #logFollow, #firewallMapQuery, #firewallMapFamily, #firewallMapScenario, #firewallMapHook, #firewallMapRuleLimit, [data-subscription-candidate-search]';
+const nonEditingControlSelector = '[type="search"], #geoCatalogSearch, #routeSearch, #routePresetSearch, #leaseSearch, #domainMonitorQuery, #domainMonitorFilter, #domainMonitorSort, #domainMonitorMode, #domainMonitorDeviceFilter, #logKind, #logLevel, #logQuery, #logLines, #logSort, #logIntervalSec, #logLive, #logFollow, #firewallMapQuery, #firewallMapFamily, #firewallMapScenario, #firewallMapHook, #firewallMapRuleLimit, #firewallMapSimTarget, #firewallMapSimSource, [data-subscription-candidate-search]';
 for (const eventName of ['input', 'change']) {
   app.addEventListener(eventName, (event) => {
     const target = event.target;

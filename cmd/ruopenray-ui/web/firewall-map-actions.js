@@ -38,8 +38,53 @@ export function createFirewallMapController({ state, request, render }) {
     render();
   }
 
+  async function runSimulation(targetOverride) {
+    const target = String(targetOverride ?? state.firewallMapSimTarget ?? '').trim();
+    if (!target) {
+      state.firewallMapSimResult = { ok: false, error: 'Введите домен или IP-адрес, например youtube.com или 1.1.1.1' };
+      render();
+      return;
+    }
+    state.firewallMapSimTarget = target;
+    state.firewallMapSimLoading = true;
+    state.firewallMapSimResult = null;
+    render();
+    try {
+      state.firewallMapSimResult = await request('/api/routing/explain', {
+        method: 'POST',
+        body: JSON.stringify({
+          target,
+          source: String(state.firewallMapSimSource || '').trim(),
+          config: state.config || {},
+        }),
+      });
+    } catch (error) {
+      state.firewallMapSimResult = { ok: false, error: error.message || 'Не удалось проследить путь пакета' };
+    } finally {
+      state.firewallMapSimLoading = false;
+      render();
+    }
+  }
+
   function bind() {
     document.querySelectorAll('[data-firewall-map-refresh]').forEach((button) => button.addEventListener('click', () => void load({ force: true })));
+    document.querySelectorAll('[data-firewall-map-toggle-empty]').forEach((button) => button.addEventListener('click', () => {
+      state.firewallMapShowEmpty = !state.firewallMapShowEmpty;
+      render();
+    }));
+    document.querySelector('#firewallMapSimTarget')?.addEventListener('input', (event) => {
+      state.firewallMapSimTarget = event.target.value;
+    });
+    document.querySelector('#firewallMapSimSource')?.addEventListener('change', (event) => {
+      state.firewallMapSimSource = event.target.value;
+    });
+    document.querySelector('#firewallMapSimForm')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void runSimulation();
+    });
+    document.querySelectorAll('[data-firewall-map-sim-preset]').forEach((button) => button.addEventListener('click', () => {
+      void runSimulation(button.dataset.firewallMapSimPreset || '');
+    }));
     document.querySelectorAll('[data-firewall-map-family]').forEach((button) => button.addEventListener('click', () => {
       const family = button.dataset.firewallMapFamily;
       if (!['ip', 'ip6', 'all'].includes(family)) return;

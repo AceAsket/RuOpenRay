@@ -310,7 +310,7 @@ function dnsServersSection(dns) {
     <div class="dns-servers-layout">
     <section class="panel dns-add-panel">
       <div class="panel-title">
-        <div><h2>Добавить DNS</h2><span>Выберите готовый защищённый сервис или раскройте форму для своего адреса.</span></div>
+        <div><h2>Добавить DNS <span class="action-scope-badge is-draft">Черновик Xray</span></h2><span>Выберите готовый защищённый сервис или раскройте форму для своего адреса.</span></div>
       </div>
       <div class="dns-quick-presets">
         ${popularPresets.map(([name, address, detail]) => {
@@ -815,15 +815,26 @@ function dnsPanel() {
       : stats.servers % 10 >= 2 && stats.servers % 10 <= 4
         ? 'сервера'
         : 'серверов';
-  const dnsTabs = [
-    ['servers', 'DNS-серверы'],
-    ['policies', 'Для доменов'],
-    ['hosts', 'Локальные имена'],
-    ['lan', 'DNS устройств'],
-    ['adguard', 'Рекламорезка'],
-    ['guard', 'Проверка и защита'],
-    ['advanced', 'Дополнительно']
+  const dnsGroups = [
+    {
+      label: 'Основное',
+      tabs: [
+        ['servers', 'DNS-серверы'],
+        ['lan', 'DNS устройств'],
+        ['adguard', 'Рекламорезка'],
+        ['guard', 'Проверка и защита']
+      ]
+    },
+    {
+      label: 'Дополнительно',
+      tabs: [
+        ['policies', 'Для доменов'],
+        ['hosts', 'Локальные имена'],
+        ['advanced', 'Дополнительно']
+      ]
+    }
   ];
+  const dnsTabs = dnsGroups.flatMap((group) => group.tabs);
   const view = dnsTabs.some(([value]) => value === state.dnsView) ? state.dnsView : 'servers';
   const views = {
     servers: () => dnsServersSection(dns),
@@ -852,8 +863,15 @@ function dnsPanel() {
     </section>
 
     <section class="routing-nav-panel dns-nav-panel">
-      <div class="routing-subnav" role="tablist" aria-label="Подменю DNS">
-        ${dnsTabs.map(([value, label]) => `<button type="button" class="${view === value ? 'active' : ''}" data-dns-view="${value}">${label}</button>`).join('')}
+      <div class="settings-subnav-groups" role="tablist" aria-label="Подменю DNS">
+        ${dnsGroups.map((group) => `
+          <div class="settings-subnav-group" role="presentation">
+            <span>${escapeHtml(group.label)}</span>
+            <div class="settings-subnav" role="presentation">
+              ${group.tabs.map(([value, label]) => `<button type="button" role="tab" aria-selected="${view === value ? 'true' : 'false'}" class="${view === value ? 'active' : ''}" data-dns-view="${value}">${label}</button>`).join('')}
+            </div>
+          </div>
+        `).join('')}
       </div>
     </section>
 

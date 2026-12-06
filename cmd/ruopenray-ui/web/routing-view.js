@@ -125,7 +125,7 @@ function routingRulesPanel() {
   return `
     <section class="panel routing-simple-panel">
       <div class="panel-title">
-        <div><h2>Правила маршрутизации</h2><span>${userRulesCount} пользовательских · ${managedRules.length} служебных скрыто. Xray читает правила сверху вниз.</span></div>
+        <div><h2>Правила маршрутизации <span class="action-scope-badge is-draft">Черновик Xray</span></h2><span>${userRulesCount} пользовательских · ${managedRules.length} служебных скрыто. Xray читает правила сверху вниз.</span></div>
         <div class="split-actions">
           <button class="btn secondary ${state.routeAuditRunning ? 'is-busy' : ''}" data-route-audit ${state.routeAuditRunning ? 'disabled' : ''}>${state.routeAuditRunning ? 'Проверяю пересечения...' : 'Найти дубли и пересечения'}</button>
           <button class="btn secondary ${state.configTesting ? 'is-busy' : ''}" data-action="test" ${state.configTesting || state.configApplying ? 'disabled' : ''}>${state.configTesting ? 'Проверяю...' : 'Проверить черновик'}</button>
@@ -537,15 +537,31 @@ function interceptAdvancedAccordion() {
 }
 
 function routingPanel() {
-  const routingTabs = [
-    ['rules', 'Правила'],
-    ['scenarios', 'Сценарии'],
-    ['intercept', 'Перехват'],
-    ['map', 'Карта firewall'],
-    ['leaks', 'Защита от утечек'],
-    ['geo', 'Geo'],
-    ['geo-editor', 'Редактор geo']
+  const routingGroups = [
+    {
+      label: 'Маршруты',
+      tabs: [
+        ['rules', 'Правила'],
+        ['scenarios', 'Сценарии']
+      ]
+    },
+    {
+      label: 'Сеть и защита',
+      tabs: [
+        ['intercept', 'Перехват'],
+        ['leaks', 'Защита от утечек']
+      ]
+    },
+    {
+      label: 'Справочники и схема',
+      tabs: [
+        ['geo', 'Geo'],
+        ['geo-editor', 'Редактор geo'],
+        ['map', 'Карта firewall']
+      ]
+    }
   ];
+  const routingTabs = routingGroups.flatMap((group) => group.tabs);
   const view = routingTabs.some(([value]) => value === state.routingView) ? state.routingView : 'rules';
   const views = {
     rules: routingRulesPanel,
@@ -565,8 +581,15 @@ function routingPanel() {
   return `
     ${setupContext}
     <section class="routing-nav-panel">
-      <div class="routing-subnav" role="tablist" aria-label="Подменю маршрутизации">
-        ${routingTabs.map(([value, label]) => `<button type="button" class="${view === value ? 'active' : ''}" data-routing-view="${value}">${label}</button>`).join('')}
+      <div class="settings-subnav-groups" role="tablist" aria-label="Подменю маршрутизации">
+        ${routingGroups.map((group) => `
+          <div class="settings-subnav-group" role="presentation">
+            <span>${escapeHtml(group.label)}</span>
+            <div class="settings-subnav" role="presentation">
+              ${group.tabs.map(([value, label]) => `<button type="button" role="tab" aria-selected="${view === value ? 'true' : 'false'}" class="${view === value ? 'active' : ''}" data-routing-view="${value}">${label}</button>`).join('')}
+            </div>
+          </div>
+        `).join('')}
       </div>
     </section>
     ${views[view]()}

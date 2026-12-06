@@ -128,8 +128,8 @@ export function createCompatView({ state, escapeHtml, pageUrl = globalThis.locat
       <div class="compat-tab-panel" id="compat-panel-${view}" role="tabpanel" aria-labelledby="compat-tab-${view}">${content}</div>
     </div>`;
     if (view === 'b4') return tabPage(`${b4Panel({ state, escapeHtml, pageUrl })}${b4Section(compat)}`);
-    if (view === 'adguard') return tabPage(`${adguardSettings(state, escapeHtml, pageUrl)}${adguardSection(compat)}`);
-    if (view === 'amnezia') return tabPage(amneziaPanel({ embedded: true }));
+    if (view === 'adguard') return tabPage(`<div class="compat-orient-bar"><span>Основной экран фильтрации рекламы находится в разделе <strong>DNS → Рекламорезка</strong>.</span><button type="button" class="btn secondary compact" data-tab-jump="dns">Открыть раздел DNS</button></div>${adguardSettings(state, escapeHtml, pageUrl)}${adguardSection(compat)}`);
+    if (view === 'amnezia') return tabPage(`<div class="compat-orient-bar"><span>Полное управление туннелями и диагностикой находится в основном разделе <strong>AmneziaWG</strong>.</span><button type="button" class="btn secondary compact" data-tab-jump="amnezia">Открыть раздел AmneziaWG</button></div>${amneziaPanel({ embedded: true })}`);
     const adguard = compat.adguardHome || adguardFallback;
     const adguardStatus = state.adguardStatus || {};
     const adguardFound = Boolean(adguardStatus.configured || adguard.available || adguard.configPath);

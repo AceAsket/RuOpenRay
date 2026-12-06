@@ -495,6 +495,52 @@ function activeProxyName() {
   return tag ? proxyDisplayName(tag, state.serverMeta?.[tag]) : 'не выбран';
 }
 
+function setupReadinessStrip(readiness) {
+  const coreReady = Boolean(state.status?.core?.available);
+  const proxyCount = proxyOutboundsSafe().length;
+  if (!coreReady || !proxyCount) return '';
+  const serviceRunning = state.status?.service?.running === true;
+  const fw = state.firewallStatus || {};
+  const fwActive = Boolean(fw.active && (fw.routerMode === 'redirect' || (fw.ipRule && fw.ipRoute)));
+  const rulesReady = state.setupFallbackMode === 'proxy' || Number(readiness.proxyRuleCount || 0) > 0;
+  const adguardActive = Boolean(state.lanDnsStatus?.adguardLanActive || state.status?.adguard?.running);
+  const dnsOk = adguardActive || state.lanDnsStatus?.mode === 'xray' || state.lanDnsStatus?.mode === 'upstream' || Boolean(state.lanDnsStatus?.readiness?.ready);
+  const dnsLabel = adguardActive ? 'AdGuard Home' : (state.lanDnsStatus?.mode === 'xray' ? 'Xray DNS' : (state.lanDnsStatus?.mode === 'upstream' ? 'Внешний DNS' : 'Системный'));
+  const allWorking = serviceRunning && fwActive;
+  const headline = allWorking
+    ? 'Роутер уже настроен и работает'
+    : (serviceRunning ? 'Xray запущен, но перехват LAN выключен' : 'Конфигурация готова, сервис Xray остановлен');
+  const subtitle = allWorking
+    ? 'Мастер ниже нужен только если хотите перенастроить сервер или сценарии.'
+    : (serviceRunning ? 'Клиенты сети пока идут мимо Xray — откройте шаг «Запуск» или раздел «Перехват».' : 'Перейдите на шаг «Запуск», чтобы запустить сервис и маршрутизацию.');
+  const quickAction = allWorking
+    ? '<button class="btn secondary compact" type="button" data-tab-jump="dashboard">На панель</button>'
+    : '<button class="btn warning compact" type="button" data-setup-step="launch">К шагу «Запуск»</button>';
+  const items = [
+    { ok: serviceRunning, label: 'Ядро Xray', detail: serviceRunning ? 'работает' : 'остановлен', attr: 'data-action="openInstallWizard"' },
+    { ok: true, label: 'Подключение', detail: activeProxyName(), attr: 'data-tab-jump="servers"' },
+    { ok: rulesReady, label: 'Правила', detail: state.setupFallbackMode === 'proxy' ? 'весь трафик' : `${readiness.proxyRuleCount || 0} правил`, attr: 'data-tab-jump="routing"' },
+    { ok: fwActive, label: 'Перехват LAN', detail: fwActive ? String(fw.routerMode || 'tproxy').toUpperCase() : 'выключен', attr: 'data-setup-step="launch"' },
+    { ok: dnsOk, label: 'DNS', detail: dnsLabel, attr: 'data-tab-jump="dns"' },
+  ];
+  return `<section class="setup-readiness-strip ${allWorking ? 'is-ok' : 'is-warn'}" aria-label="Текущее состояние роутера">
+    <div class="setup-readiness-head">
+      <div>
+        <strong>${escapeHtml(headline)}</strong>
+        <span>${escapeHtml(subtitle)}</span>
+      </div>
+      <div class="split-actions">${quickAction}</div>
+    </div>
+    <div class="setup-readiness-pills">
+      ${items.map((item) => `<button type="button" class="setup-readiness-pill ${item.ok ? 'ok' : 'warn'}" ${item.attr}>
+        <i>${item.ok ? '✓' : '○'}</i>
+        <b>${escapeHtml(item.label)}</b>
+        <span>${escapeHtml(item.detail)}</span>
+      </button>`).join('')}
+    </div>
+  </section>`;
+}
+
 function setupPage() {
   const readiness = setupReadiness();
   if (!['direct', 'proxy'].includes(state.setupFallbackMode)) {
@@ -526,6 +572,7 @@ function setupPage() {
   const primaryDisabled = state.setupApplying || state.setupRollbacking || (isLast && !launchReady);
   return `
     <section class="setup-page">
+      ${setupReadinessStrip(readiness)}
       <div class="setup-guided-layout">
         <aside class="setup-guide-rail">
           ${setupWizardStepper(steps)}

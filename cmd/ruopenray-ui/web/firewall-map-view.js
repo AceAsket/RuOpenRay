@@ -30,21 +30,12 @@ export function firewallMapPanel(state, escapeHtml) {
     <p class="fm-explanation">Подсветка показывает схему выбранного сценария, а не трассу конкретного пакета. Условия правил, NAT, метки и policy routing могут изменить или завершить его путь.</p>
     ${snapshot.flowtables ? '<p class="fm-counter-note">В ruleset есть flowtable: ускоренный трафик может проходить мимо счётчиков показанных правил.</p>' : ''}
     ${all ? '' : `${firewallMapDiagram(chains, hook, scenario, e)}
+      ${firewallMapSimulator(state, chains, e)}
       ${firewallMapWalkthrough(state, chains, scenario, e)}
       <div class="fm-hook-buttons" role="group" aria-label="Этапы Netfilter">${firewallMapHooks.map(([key,label])=>`<button type="button" class="btn secondary compact ${key===hook?'fm-hook-selected':''}" data-firewall-map-hook="${key}" aria-pressed="${key===hook}">${label} <small>${firewallMapBases(chains,key).length}</small></button>`).join('')}</div>`}
     <div class="fm-inspector-grid">
       <section class="fm-chain-browser" aria-label="Цепочки nftables">
-        <div class="fm-section-head"><h3>${all ? 'Все цепочки' : `Цепочки ${e(hook.toUpperCase())}`}</h3><span>${all?chains.length:bases.length}</span></div>
-        ${all ? `<input id="firewallMapSearch" type="search" aria-label="Поиск цепочек" placeholder="Таблица или цепочка" value="${e(state.firewallMapQuery || '')}">` : '<p class="muted">Меньший приоритет выполняется раньше. При одинаковом приоритете порядок между цепочками не гарантирован.</p>'}
-        <div class="fm-chain-list">${(all?chains:bases).map((chain)=>{
-          const search = `${chain.family} ${chain.table} ${chain.name}`.toLowerCase();
-          const hidden = all && state.firewallMapQuery && !search.includes(state.firewallMapQuery.trim().toLowerCase());
-          const empty = !Array.isArray(chain.rules) || chain.rules.length === 0;
-          return `<button type="button" class="fm-chain-choice ${chain.id===selected?.id?'is-selected':''} ${chain.table==='ruopenray'?'is-managed':''} ${empty?'is-empty':''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-search-text="${e(search)}" aria-pressed="${chain.id===selected?.id}" ${hidden?'hidden':''}>
-            <span class="fm-chain-title"><strong>${e(chain.name)}</strong>${chain.table==='ruopenray'?'<small class="fm-managed-badge">RuOpenRay</small>':''}</span>
-            <span>${e(chain.family)} · ${e(chain.table)}${chain.hook?` · ${e(chain.hook)}`:''}</span>
-            <small>${chain.priority===null||chain.priority===undefined?'':`Приоритет ${e(chain.priority)} · `}${ruleCount(chain.rules.length)}${chain.policy?` · policy ${e(chain.policy)}`:''}</small></button>`;
-        }).join('') || '<p class="muted">На этом этапе нет базовых цепочек выбранного семейства.</p>'}</div>
+        ${firewallMapChainBrowser(state, chains, bases, selected, hook, all, e)}
       </section>
       ${firewallMapChainDetail(state, selected, e)}
     </div>
@@ -237,10 +228,169 @@ function firewallMapWalkthrough(state, chains, scenario, e) {
       </div>
       <div class="split-actions">
         <button type="button" class="btn secondary compact" data-routing-view="rules">Правила Xray (${xrayRuleCount})</button>
-        <button type="button" class="btn secondary compact" data-routing-view="firewall">Настроить перехват</button>
+        <button type="button" class="btn secondary compact" data-routing-view="intercept">Настроить перехват</button>
       </div>
     </div>
     <div class="fm-walk-grid">${steps}</div>
+  </section>`;
+}
+
+function firewallMapChainBrowser(state, chains, bases, selected, hook, all, e) {
+  const isSpecial = (chain) =>
+    chain.table === 'ruopenray'
+    || /(?:^|_)b4(?:_|$)|awg|amnezia/i.test(`${chain.table || ''} ${chain.name || ''}`);
+  const emptySystemCount = all
+    ? 0
+    : bases.filter((chain) => (!Array.isArray(chain.rules) || chain.rules.length === 0) && !isSpecial(chain) && chain.id !== selected?.id).length;
+  const visibleRows = all
+    ? chains
+    : (state.firewallMapShowEmpty
+      ? bases
+      : bases.filter((chain) => (Array.isArray(chain.rules) && chain.rules.length > 0) || isSpecial(chain) || chain.id === selected?.id));
+  const toggleButton = !all && emptySystemCount > 0
+    ? `<button type="button" class="btn secondary compact fm-toggle-empty" data-firewall-map-toggle-empty>${state.firewallMapShowEmpty ? `Скрыть пустые системные (${emptySystemCount})` : `Показать пустые системные (+${emptySystemCount})`}</button>`
+    : '';
+  return `<div class="fm-section-head"><h3>${all ? 'Все цепочки' : `Цепочки ${e(hook.toUpperCase())}`}</h3><span>${all ? chains.length : (emptySystemCount > 0 && !state.firewallMapShowEmpty ? `${visibleRows.length} из ${bases.length}` : bases.length)}</span></div>
+    ${all ? `<input id="firewallMapSearch" type="search" aria-label="Поиск цепочек" placeholder="Таблица или цепочка" value="${e(state.firewallMapQuery || '')}">` : '<p class="muted">Меньший приоритет выполняется раньше. При одинаковом приоритете порядок между цепочками не гарантирован.</p>'}
+    <div class="fm-chain-list">${visibleRows.map((chain) => {
+      const search = `${chain.family} ${chain.table} ${chain.name}`.toLowerCase();
+      const hidden = all && state.firewallMapQuery && !search.includes(state.firewallMapQuery.trim().toLowerCase());
+      const empty = !Array.isArray(chain.rules) || chain.rules.length === 0;
+      return `<button type="button" class="fm-chain-choice ${chain.id === selected?.id ? 'is-selected' : ''} ${chain.table === 'ruopenray' ? 'is-managed' : ''} ${empty ? 'is-empty' : ''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-search-text="${e(search)}" aria-pressed="${chain.id === selected?.id}" ${hidden ? 'hidden' : ''}>
+        <span class="fm-chain-title"><strong>${e(chain.name)}</strong>${chain.table === 'ruopenray' ? '<small class="fm-managed-badge">RuOpenRay</small>' : ''}</span>
+        <span>${e(chain.family)} · ${e(chain.table)}${chain.hook ? ` · ${e(chain.hook)}` : ''}</span>
+        <small>${chain.priority === null || chain.priority === undefined ? '' : `Приоритет ${e(chain.priority)} · `}${ruleCount(chain.rules.length)}${chain.policy ? ` · policy ${e(chain.policy)}` : ''}</small></button>`;
+    }).join('') || '<p class="muted">На этом этапе нет базовых цепочек выбранного семейства.</p>'}${toggleButton}</div>`;
+}
+
+function firewallMapSimulator(state, chains, e) {
+  const leases = Array.isArray(state?.leases) ? state.leases.filter((item) => item?.ip) : [];
+  const selectedSource = String(state?.firewallMapSimSource || '');
+  const leaseOptions = leases.slice(0, 60).map((item) => {
+    const label = item.hostname && item.hostname !== '*' ? `${item.hostname} (${item.ip})` : item.ip;
+    return `<option value="${e(item.ip)}" ${selectedSource === item.ip ? 'selected' : ''}>${e(label)}</option>`;
+  }).join('');
+  const loading = Boolean(state?.firewallMapSimLoading);
+  const res = state?.firewallMapSimResult;
+  const presets = ['youtube.com', 'gosuslugi.ru', '1.1.1.1'];
+  let traceMarkup = '';
+  if (res && !res.ok) {
+    traceMarkup = `<div class="fm-sim-error" role="alert">${e(res.error || 'Не удалось проследить путь пакета')}</div>`;
+  } else if (res?.ok) {
+    const preEngines = firewallMapHookEngines(chains, 'prerouting');
+    const postEngines = firewallMapHookEngines(chains, 'postrouting');
+    const xrayNftLive = preEngines.some((eng) => eng.key === 'xray' && eng.active);
+    const b4NftLive = postEngines.some((eng) => eng.key === 'b4' && eng.active);
+    const awgNftLive = [...preEngines, ...postEngines].some((eng) => eng.key === 'awg' && eng.active);
+    const fwStatus = state?.firewallStatus || {};
+    const xrayInterceptActive = xrayNftLive || Boolean(fwStatus.active || fwStatus.enabled);
+    const fwMode = String(fwStatus.routerMode || state?.firewallRouterMode || 'tproxy').toUpperCase();
+    const deviceMode = String(fwStatus.deviceMode || state?.firewallDeviceMode || 'all');
+    const selectedDevices = Array.isArray(fwStatus.devices) ? fwStatus.devices : (Array.isArray(state?.firewallSelectedDevices) ? state.firewallSelectedDevices : []);
+    const sourceExcluded = Boolean(selectedSource && deviceMode === 'selected' && selectedDevices.length > 0 && !selectedDevices.includes(selectedSource));
+    const sourceLease = leases.find((item) => item.ip === selectedSource);
+    const sourceLabel = sourceLease ? (sourceLease.hostname && sourceLease.hostname !== '*' ? `${sourceLease.hostname} · ${sourceLease.ip}` : sourceLease.ip) : (selectedSource || 'Любое устройство LAN');
+
+    const lanDns = state?.status?.lanDns || {};
+    const adguardRunning = Boolean(state?.status?.adguard?.running || state?.adguardStatus?.running);
+    const dnsTitle = res.ip && !res.domain
+      ? 'IP напрямую'
+      : (adguardRunning ? 'AdGuard → Xray DNS' : (lanDns.mode === 'xray' ? 'Xray DNS' : (lanDns.mode === 'upstream' ? 'Внешний DNS' : 'Системный dnsmasq')));
+    const dnsSub = res.ip && !res.domain
+      ? 'DNS-запрос не требуется'
+      : (lanDns.active || adguardRunning ? 'Домен виден маршрутизации' : 'Стандартное разрешение DNS');
+
+    const interceptOk = xrayInterceptActive && !sourceExcluded;
+    const interceptTitle = !xrayInterceptActive
+      ? 'Перехват LAN выключен'
+      : (sourceExcluded ? 'Устройство не в списке перехвата' : `Перехват активен (${fwMode})`);
+    const interceptSub = !xrayInterceptActive
+      ? 'Пакет идёт напрямую в WAN мимо Xray'
+      : (sourceExcluded ? 'Пакет пойдёт в WAN мимо Xray' : 'PREROUTING передаёт трафик в Xray');
+
+    const matched = res.matched;
+    const ruleTitle = matched
+      ? `Правило #${matched.ruleNumber}`
+      : 'Правило по умолчанию';
+    const ruleSub = matched
+      ? ((Array.isArray(matched.matchedBy) && matched.matchedBy.length) ? matched.matchedBy.slice(0, 2).join(', ') : `Совпадение из ${res.rulesScanned || 0} правил`)
+      : `Из ${res.rulesScanned || 0} правил совпадений нет`;
+
+    const dest = String(res.destination || '');
+    const tag = matched?.balancerTag
+      ? matched.balancerTag
+      : (matched?.outboundTag || res.fallback || dest.replace(/^(outbound|balancer):/, ''));
+    const isBalancer = dest.startsWith('balancer:') || Boolean(matched?.balancerTag);
+    const outbounds = Array.isArray(state?.config?.outbounds) ? state.config.outbounds : [];
+    const ob = outbounds.find((item) => item?.tag === tag);
+    const proto = String(ob?.protocol || '').toLowerCase();
+    let exitTitle = `VPN / Прокси: ${tag || '—'}`;
+    let exitTone = 'is-vpn';
+    let exitSub = proto ? `Протокол ${proto.toUpperCase()}` : 'Через туннель Xray';
+    if (!interceptOk) {
+      exitTitle = b4NftLive ? 'Напрямую (WAN + B4)' : 'Напрямую (WAN)';
+      exitTone = 'is-warn';
+      exitSub = `Если включить перехват → ${tag || dest || 'direct'}`;
+    } else if (proto === 'blackhole' || /^(block|blackhole)$/i.test(tag)) {
+      exitTitle = `Блокировка (${tag || 'block'})`;
+      exitTone = 'is-block';
+      exitSub = 'Соединение будет отклонено Xray';
+    } else if (proto === 'freedom' || /^direct/i.test(tag)) {
+      const viaB4 = /b4/i.test(tag) || b4NftLive;
+      exitTitle = viaB4 ? `Напрямую + B4 (${tag})` : `Напрямую (${tag || 'direct'})`;
+      exitTone = viaB4 ? 'is-b4' : 'is-direct';
+      exitSub = viaB4 ? 'Прямой выход с DPI-обходом B4' : 'Через провайдера без VPN';
+    } else if (/amnezia|awg/i.test(tag) || (awgNftLive && /wg/i.test(tag))) {
+      exitTitle = `AmneziaWG (${tag})`;
+      exitTone = 'is-awg';
+      exitSub = 'Через туннель AmneziaWG (fwmark)';
+    } else if (isBalancer) {
+      exitTitle = `Балансировщик: ${tag}`;
+      exitTone = 'is-vpn';
+      exitSub = 'Автовыбор рабочего сервера';
+    }
+
+    const extraNote = res.uncertain && Array.isArray(res.uncertainEarlier) && res.uncertainEarlier.length
+      ? `<p class="fm-sim-note">Выше есть ${ruleCount(res.uncertainEarlier.length)}, зависящих от IP после DNS или порта — итоговый выбор может зависеть от контекста соединения.</p>`
+      : '';
+    const fixAction = !xrayInterceptActive
+      ? `<button type="button" class="btn secondary compact" data-routing-view="intercept">Настроить перехват LAN</button>`
+      : '';
+
+    traceMarkup = `<div class="fm-sim-result">
+      <div class="fm-sim-trace" role="list" aria-label="Симуляция пути пакета для ${e(res.target)}">
+        <div class="fm-sim-node" role="listitem"><small>1. Источник</small><strong>${e(sourceLabel)}</strong><span>Цель: ${e(res.target)}</span></div>
+        <span class="fm-sim-arrow" aria-hidden="true">→</span>
+        <div class="fm-sim-node" role="listitem"><small>2. DNS</small><strong>${e(dnsTitle)}</strong><span>${e(dnsSub)}</span></div>
+        <span class="fm-sim-arrow" aria-hidden="true">→</span>
+        <div class="fm-sim-node ${interceptOk ? 'is-ok' : 'is-warn'}" role="listitem"><small>3. Netfilter</small><strong>${e(interceptTitle)}</strong><span>${e(interceptSub)}</span></div>
+        <span class="fm-sim-arrow" aria-hidden="true">→</span>
+        <div class="fm-sim-node ${interceptOk ? '' : 'is-dim'}" role="listitem"><small>4. Xray</small><strong>${e(ruleTitle)}</strong><span>${e(ruleSub)}</span></div>
+        <span class="fm-sim-arrow" aria-hidden="true">→</span>
+        <div class="fm-sim-node ${exitTone}" role="listitem"><small>5. Выход</small><strong>${e(exitTitle)}</strong><span>${e(exitSub)}</span></div>
+      </div>
+      ${(extraNote || fixAction) ? `<div class="fm-sim-foot">${extraNote}${fixAction}</div>` : ''}
+    </div>`;
+  }
+  return `<section class="fm-simulator" aria-label="Проверка пути конкретного пакета">
+    <div class="fm-sim-head">
+      <div>
+        <h3>Проверить путь пакета</h3>
+        <span>Введите сайт или IP — покажем реальный маршрут через DNS, перехват Netfilter и правила Xray.</span>
+      </div>
+      <div class="fm-sim-presets" aria-label="Примеры проверки">
+        ${presets.map((sample) => `<button type="button" class="fm-sim-chip" data-firewall-map-sim-preset="${e(sample)}">${e(sample)}</button>`).join('')}
+      </div>
+    </div>
+    <form id="firewallMapSimForm" class="fm-sim-form">
+      <input id="firewallMapSimTarget" type="text" autocomplete="off" spellcheck="false" placeholder="Например: youtube.com, gosuslugi.ru или 1.1.1.1" value="${e(state?.firewallMapSimTarget || '')}" aria-label="Домен или IP-адрес для проверки пути">
+      <select id="firewallMapSimSource" aria-label="Устройство локальной сети">
+        <option value="">Любое устройство LAN</option>
+        ${leaseOptions}
+      </select>
+      <button type="submit" class="btn primary compact ${loading ? 'is-busy' : ''}" ${loading ? 'disabled' : ''}>${loading ? 'Проверяю…' : 'Проследить путь'}</button>
+    </form>
+    ${traceMarkup}
   </section>`;
 }
 
