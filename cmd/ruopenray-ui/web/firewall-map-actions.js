@@ -99,6 +99,15 @@ export function createFirewallMapController({ state, request, render }) {
     const sourceInput = document.querySelector('#firewallMapSimSource');
     const sourceList = document.querySelector('#firewallMapSimSourceList');
     const sourceEmpty = document.querySelector('[data-firewall-map-source-empty]');
+    const sourceHintEl = document.querySelector('[data-firewall-map-source-hint]');
+    const setSourceHint = (text) => {
+      const msg = String(text || '');
+      state.firewallMapSimSourceHint = msg;
+      if (sourceHintEl) {
+        sourceHintEl.textContent = msg;
+        sourceHintEl.hidden = !msg;
+      }
+    };
     const isIpv4 = (val) => /^(?:\d{1,3}\.){3}\d{1,3}$/.test(val) && val.split('.').every((n) => Number(n) >= 0 && Number(n) <= 255);
     let activeOptionIndex = -1;
 
@@ -136,7 +145,7 @@ export function createFirewallMapController({ state, request, render }) {
       const cleanIp = String(ip || '').trim();
       state.firewallMapSimSource = cleanIp;
       state.firewallMapSimSourceQuery = '';
-      state.firewallMapSimSourceHint = '';
+      setSourceHint('');
       const hadActive = Boolean(state.firewallMapSimResult || activeSim);
       activeSim?.controller.abort();
       activeSim = null;
@@ -177,30 +186,30 @@ export function createFirewallMapController({ state, request, render }) {
       if (!raw) {
         state.firewallMapSimSource = '';
         state.firewallMapSimSourceQuery = '';
-        state.firewallMapSimSourceHint = '';
+        setSourceHint('');
         return true;
       }
       if (confirmedIp && !unconfirmedQuery) {
-        state.firewallMapSimSourceHint = '';
+        setSourceHint('');
         return true;
       }
       if (isIpv4(raw)) {
         state.firewallMapSimSource = raw;
         state.firewallMapSimSourceQuery = '';
-        state.firewallMapSimSourceHint = '';
+        setSourceHint('');
         return true;
       }
-      // Unconfirmed non-IP search text: hold submission and prompt user to confirm a device
+      // Unconfirmed non-IP search text: keep focus in input and keep filtered list open in-place (no DOM re-render!)
       const { deviceMatches } = filterSourceOptions(raw);
       openList();
       state.firewallMapSimSource = '';
       state.firewallMapSimSourceQuery = raw;
-      state.firewallMapSimSourceHint = deviceMatches > 1
+      setSourceHint(deviceMatches > 1
         ? `Найдено ${deviceMatches} устройств — выберите нужное из списка (↓/↑ и Enter) или введите полный IPv4.`
         : deviceMatches === 1
           ? 'Выберите найденное устройство из списка (↓ и Enter) или очистите поле.'
-          : 'Устройство не найдено — выберите вариант из списка, введите IPv4 или очистите поле.';
-      render();
+          : 'Устройство не найдено — выберите вариант из списка, введите IPv4 или очистите поле.');
+      sourceInput.focus?.();
       return false;
     };
 
@@ -216,7 +225,7 @@ export function createFirewallMapController({ state, request, render }) {
         const trimmed = val.trim();
         openList();
         filterSourceOptions(val);
-        state.firewallMapSimSourceHint = '';
+        setSourceHint('');
         if (!trimmed) {
           state.firewallMapSimSource = '';
           state.firewallMapSimSourceQuery = '';
@@ -304,6 +313,7 @@ export function createFirewallMapController({ state, request, render }) {
       void runSimulation();
     });
     document.querySelectorAll('[data-firewall-map-sim-preset]').forEach((button) => button.addEventListener('click', () => {
+      if (!resolveSourceBeforeSubmit()) return;
       void runSimulation(button.dataset.firewallMapSimPreset || '');
     }));
     document.querySelectorAll('[data-firewall-map-sim-clear]').forEach((button) => button.addEventListener('click', () => {

@@ -112,7 +112,10 @@ export function firewallMapRuleEffects(rule) {
     hasAccept: false,
     hasMangle: false,
     hasLog: false,
+    hasVmap: false,
+    vmapOutcome: '', // 'jump' | 'drop' | 'accept' | 'return' | 'mixed' | ''
   };
+  const vmapKinds = new Set();
   for (const expr of Array.isArray(rule?.expr) ? rule.expr : []) {
     if (!expr || typeof expr !== 'object') continue;
     if (Object.hasOwn(expr, 'tproxy')) effects.hasTproxy = true;
@@ -122,11 +125,40 @@ export function firewallMapRuleEffects(rule) {
     if (Object.hasOwn(expr, 'reject')) effects.hasReject = true;
     if (Object.hasOwn(expr, 'masquerade')) { effects.hasNat = true; effects.hasMasquerade = true; }
     if (Object.hasOwn(expr, 'dnat') || Object.hasOwn(expr, 'snat')) effects.hasNat = true;
-    if (Object.hasOwn(expr, 'jump') || Object.hasOwn(expr, 'goto') || Object.hasOwn(expr, 'vmap')) effects.hasJump = true;
+    if (Object.hasOwn(expr, 'jump') || Object.hasOwn(expr, 'goto')) effects.hasJump = true;
     if (Object.hasOwn(expr, 'return')) effects.hasReturn = true;
     if (Object.hasOwn(expr, 'accept')) effects.hasAccept = true;
     if (Object.hasOwn(expr, 'mangle')) effects.hasMangle = true;
     if (Object.hasOwn(expr, 'log')) effects.hasLog = true;
+    if (Object.hasOwn(expr, 'vmap')) {
+      effects.hasVmap = true;
+      const entries = Array.isArray(expr.vmap?.data?.set) ? expr.vmap.data.set : [];
+      for (const pair of entries) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const verdict = pair[1];
+        if (!verdict || typeof verdict !== 'object') continue;
+        if (Object.hasOwn(verdict, 'jump') || Object.hasOwn(verdict, 'goto')) {
+          vmapKinds.add('jump');
+        } else if (Object.hasOwn(verdict, 'drop') || Object.hasOwn(verdict, 'reject')) {
+          vmapKinds.add('drop');
+        } else if (Object.hasOwn(verdict, 'accept')) {
+          vmapKinds.add('accept');
+        } else if (Object.hasOwn(verdict, 'return')) {
+          vmapKinds.add('return');
+        } else {
+          vmapKinds.add('other');
+        }
+      }
+    }
+  }
+  if (effects.hasVmap) {
+    if (vmapKinds.size === 1) {
+      const [only] = [...vmapKinds];
+      effects.vmapOutcome = only === 'other' ? 'mixed' : only;
+      if (only === 'jump') effects.hasJump = true;
+    } else {
+      effects.vmapOutcome = 'mixed';
+    }
   }
   return effects;
 }

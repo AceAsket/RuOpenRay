@@ -329,10 +329,17 @@ test('regression fm #1-#3: combobox click has no change race, unconfirmed text h
     querySelectorAll: (sel) => (sel === '[data-firewall-map-source-pick]' ? options : []),
   });
   const sourceEmpty = makeEl({ hidden: true });
-  const sourceInput = makeEl({ id: 'firewallMapSimSource', dataset: { selectedIp: '' } });
+  const sourceHintEl = makeEl({ hidden: true, textContent: '' });
+  const sourceInput = makeEl({
+    id: 'firewallMapSimSource',
+    dataset: { selectedIp: '' },
+    focused: false,
+    focus() { this.focused = true; },
+  });
   const sourceWrap = makeEl({
     contains: (node) => node === sourceInput || options.includes(node),
   });
+  const presetYoutube = makeEl({ dataset: { firewallMapSimPreset: 'youtube.com' } });
   const form = makeEl();
 
   globalThis.document = {
@@ -341,10 +348,15 @@ test('regression fm #1-#3: combobox click has no change race, unconfirmed text h
       if (sel === '#firewallMapSimSource') return sourceInput;
       if (sel === '#firewallMapSimSourceList') return sourceList;
       if (sel === '[data-firewall-map-source-empty]') return sourceEmpty;
+      if (sel === '[data-firewall-map-source-hint]') return sourceHintEl;
       if (sel === '#firewallMapSimForm') return form;
       return null;
     },
-    querySelectorAll: (sel) => (sel === '[data-firewall-map-source-pick]' ? options : []),
+    querySelectorAll: (sel) => {
+      if (sel === '[data-firewall-map-source-pick]') return options;
+      if (sel === '[data-firewall-map-sim-preset]') return [presetYoutube];
+      return [];
+    },
   };
 
   try {
@@ -397,14 +409,24 @@ test('regression fm #1-#3: combobox click has no change race, unconfirmed text h
     assert.equal(requests.length, 2);
     assert.match(state.firewallMapSimSourceHint, /Устройство не найдено/);
 
-    // #2 (multiple matches + Enter): must also hold submit instead of sending stale IP
+    // #2 (multiple matches + Enter): must hold submit AND keep focus + open filtered list without full re-render
     sourceInput.value = 'honor';
     sourceInput.emit('input');
+    const rendersBeforeAmbiguous = renders;
+    sourceInput.focused = false;
     sourceInput.emit('keydown', { key: 'Enter' });
     assert.equal(requests.length, 2);
+    assert.equal(renders, rendersBeforeAmbiguous);
+    assert.equal(sourceInput.focused, true);
+    assert.equal(sourceList.hidden, false);
+    assert.equal(opt42.hidden, false);
+    assert.equal(opt43.hidden, false);
+    assert.equal(opt4.hidden, true);
+    assert.equal(sourceHintEl.hidden, false);
+    assert.match(sourceHintEl.textContent, /Найдено 2/);
     assert.match(state.firewallMapSimSourceHint, /Найдено 2/);
 
-    // #3: ArrowDown selects suggestion and Enter confirms it; Tab inside wrap keeps list open, outside closes it
+    // #3: ArrowDown immediately after hint selects suggestion and Enter confirms it; Tab inside wrap keeps list open, outside closes it
     sourceInput.emit('keydown', { key: 'ArrowDown' });
     assert.equal(opt42.classes.has('is-active'), true);
     assert.equal(sourceInput.attrs['aria-activedescendant'], 'fmSourceOpt1');
@@ -419,6 +441,28 @@ test('regression fm #1-#3: combobox click has no change race, unconfirmed text h
     assert.equal(state.firewallMapSimSource, '192.168.50.43');
     assert.equal(requests.length, 3);
     assert.equal(requests[2].body.source, '192.168.50.43');
+
+    // Preset button respects typed LAN IPv4 and validates unconfirmed text just like submit
+    sourceInput.value = '192.168.50.130';
+    sourceInput.emit('input');
+    sourceWrap.emit('focusout', { relatedTarget: presetYoutube });
+    presetYoutube.emit('click');
+    await Promise.resolve();
+    assert.equal(requests.length, 4);
+    assert.equal(requests[3].body.target, 'youtube.com');
+    assert.equal(requests[3].body.source, '192.168.50.130');
+
+    // Preset button with ambiguous text holds submission and reopens list + focuses input
+    sourceInput.value = 'honor';
+    sourceInput.emit('input');
+    sourceWrap.emit('focusout', { relatedTarget: presetYoutube });
+    sourceInput.focused = false;
+    presetYoutube.emit('click');
+    await Promise.resolve();
+    assert.equal(requests.length, 4);
+    assert.equal(sourceInput.focused, true);
+    assert.equal(sourceList.hidden, false);
+    assert.equal(sourceHintEl.hidden, false);
   } finally {
     globalThis.document = prevDoc;
   }
@@ -486,4 +530,72 @@ test('regression fm #4-#7: AST rule badges, multi-target vmap protocols, ruopenr
   // #5: vmap displays BOTH TCP and UDP target buttons with protocol labels
   assert.match(html, /data-firewall-map-chain="c-tcp"[^>]*>TCP → vmap_tcp/);
   assert.match(html, /data-firewall-map-chain="c-udp"[^>]*>UDP → vmap_udp/);
+});
+
+test('regression fm: foreign queue shows NFQUEUE (not B4 DPI) and non-jump vmap uses verdict badge', () => {
+  const state = fixture();
+  state.firewallMap.chains = [
+    chain('foreign-pre', 'inet', 'ids_table', 'prerouting', 'prerouting', -120, [
+      {
+        handle: '10',
+        comment: 'b4 audit note',
+        expr: [{ queue: { num: 23 } }],
+        targets: [],
+      },
+      {
+        handle: '11',
+        expr: [{
+          vmap: {
+            key: { meta: { key: 'l4proto' } },
+            data: {
+              set: [
+                ['tcp', { drop: null }],
+                ['udp', { accept: null }],
+              ],
+            },
+          },
+        }],
+        targets: [],
+      },
+      {
+        handle: '12',
+        expr: [{
+          vmap: {
+            key: { meta: { key: 'l4proto' } },
+            data: {
+              set: [
+                ['tcp', { drop: null }],
+                ['udp', { reject: null }],
+              ],
+            },
+          },
+        }],
+        targets: [],
+      },
+    ]),
+    chain('b4-post', 'inet', 'ruopenray_b4_direct', 'postrouting', 'postrouting', -150, [
+      {
+        handle: '20',
+        expr: [{ queue: { num: 537 } }],
+        targets: [],
+      },
+    ]),
+  ];
+
+  // Prerouting spotlight: foreign queue -> NFQUEUE (no B4 DPI), mixed vmap -> По карте решений (no Переход), drop vmap -> Сброс
+  state.firewallMapHook = 'prerouting';
+  const htmlPre = firewallMapPanel(state, escapeHtml);
+  assert.match(htmlPre, /fm-spot-verdict is-nat[^>]*>NFQUEUE</);
+  assert.doesNotMatch(htmlPre, /fm-spot-verdict is-b4[^>]*>B4 DPI</);
+  assert.match(htmlPre, /Передача пакета в очередь NFQUEUE</);
+  assert.doesNotMatch(htmlPre, /очередь B4 NFQUEUE/);
+  assert.match(htmlPre, /fm-spot-verdict is-mark[^>]*>По карте решений</);
+  assert.match(htmlPre, /fm-spot-verdict is-drop[^>]*>Сброс</);
+  assert.doesNotMatch(htmlPre, /fm-spot-verdict is-jump[^>]*>Переход</);
+
+  // Postrouting spotlight: confirmed ruopenray_b4_direct queue -> B4 DPI
+  state.firewallMapHook = 'postrouting';
+  const htmlPost = firewallMapPanel(state, escapeHtml);
+  assert.match(htmlPost, /fm-spot-verdict is-b4[^>]*>B4 DPI</);
+  assert.match(htmlPost, /Передача пакета в очередь B4 NFQUEUE для обхода DPI/);
 });

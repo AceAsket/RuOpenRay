@@ -68,7 +68,7 @@ function firewallMapHookEngines(allChains, hook) {
           const port = Number(expr.redirect?.port);
           if (port !== 53 && port !== 10536) active.xray = true;
         }
-        if ('queue' in expr) active.b4 = true;
+        if ('queue' in expr && firewallMapIsB4Owned(chain, rule)) active.b4 = true;
       }
       const raw = exprs.length ? JSON.stringify(exprs) : '';
       if (raw.includes('1375731712') || /"awg|ruopenray-awg/i.test(raw)) active.awg = true;
@@ -840,12 +840,29 @@ function firewallMapTableOwner(table) {
   return { tone: 'foreign', label: 'Сторонняя таблица', hint: 'внешняя подсистема' };
 }
 
-function firewallMapActionBadge(rule) {
+function firewallMapIsB4Owned(chain) {
+  const tbl = String(chain?.table || '');
+  const name = String(chain?.name || '');
+  return /(?:^|_)b4(?:_|$)|b4_tp/i.test(tbl) || /(?:^|_)b4(?:_|$)/i.test(name);
+}
+
+function firewallMapActionBadge(rule, chain) {
   const fx = firewallMapRuleEffects(rule);
   if (fx.hasTproxy || fx.hasRedirect) return { tone: 'xray', label: 'Перехват' };
-  if (fx.hasQueue) return { tone: 'b4', label: 'B4 DPI' };
+  if (fx.hasQueue) {
+    return firewallMapIsB4Owned(chain, rule)
+      ? { tone: 'b4', label: 'B4 DPI' }
+      : { tone: 'nat', label: 'NFQUEUE' };
+  }
   if (fx.hasDrop || fx.hasReject) return { tone: 'drop', label: 'Сброс' };
   if (fx.hasNat) return { tone: 'nat', label: 'NAT' };
+  if (fx.hasVmap) {
+    if (fx.vmapOutcome === 'jump') return { tone: 'jump', label: 'Переход' };
+    if (fx.vmapOutcome === 'drop') return { tone: 'drop', label: 'Сброс' };
+    if (fx.vmapOutcome === 'accept') return { tone: 'allow', label: 'Пропуск' };
+    if (fx.vmapOutcome === 'return') return { tone: 'bypass', label: 'Обход' };
+    return { tone: 'mark', label: 'По карте решений' };
+  }
   if (fx.hasJump) return { tone: 'jump', label: 'Переход' };
   if (fx.hasReturn) return { tone: 'bypass', label: 'Обход' };
   if (fx.hasAccept) return { tone: 'allow', label: 'Пропуск' };
@@ -854,7 +871,7 @@ function firewallMapActionBadge(rule) {
   return { tone: 'muted', label: 'Проверка' };
 }
 
-function firewallMapHumanRuleDesc(rule, parsed) {
+function firewallMapHumanRuleDesc(rule, parsed, chain) {
   const comment = String(rule?.comment || '');
   const fx = firewallMapRuleEffects(rule);
   const conds = (parsed?.conditions || []).join(' · ');
@@ -876,7 +893,11 @@ function firewallMapHumanRuleDesc(rule, parsed) {
   if (/Drop invalid/i.test(comment)) return 'Отбрасывание повреждённых пакетов (invalid)';
   if (fx.hasMasquerade) return 'NAT (Masquerade): подмена локальных адресов на внешний IP роутера';
   if (fx.hasTproxy || fx.hasRedirect) return 'Прозрачный перехват трафика в Xray';
-  if (fx.hasQueue) return 'Передача пакета в очередь B4 NFQUEUE для обхода DPI';
+  if (fx.hasQueue) {
+    return firewallMapIsB4Owned(chain, rule)
+      ? 'Передача пакета в очередь B4 NFQUEUE для обхода DPI'
+      : 'Передача пакета в очередь NFQUEUE';
+  }
   if (targets.some((t) => /^handle_reject$/i.test(String(t?.name || '')))) return 'Отклонение остального неразрешённого трафика (reject)';
   if (/Семейство == IPv6/i.test(conds) && fx.hasDrop) return 'Отбрасывание IPv6-пакетов в этой цепочке';
   if (/Входящий интерфейс != br-lan/i.test(conds) && fx.hasReturn) return 'Пропуск пакетов не с интерфейса br-lan (мимо перехвата)';
@@ -1023,8 +1044,8 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
     const hiddenCount = Math.max(0, chain.rules.length - visibleRules.length);
     const items = visibleRules.map((rule) => {
       const parsed = firewallMapRuleText(rule);
-      const human = firewallMapHumanRuleDesc(rule, parsed);
-      const badge = firewallMapActionBadge(rule);
+      const human = firewallMapHumanRuleDesc(rule, parsed, chain);
+      const badge = firewallMapActionBadge(rule, chain);
       const vmapLabels = firewallMapVmapTargetLabels(rule);
       const jumpTargets = (rule.targets || []).filter((t) => t.kind === 'jump' || t.kind === 'goto');
       const actText = parsed.actions.length ? parsed.actions.join(', ') : 'продолжить';
@@ -1328,7 +1349,7 @@ function firewallMapSimulator(state, chains, e) {
           ${leaseOptions}
           <div class="fm-sim-source-empty" data-firewall-map-source-empty hidden>Устройство не найдено — введите IPv4 вручную или очистите поле</div>
         </div>
-        ${sourceHint ? `<div class="fm-sim-source-hint" role="status">${e(sourceHint)}</div>` : ''}
+        <div class="fm-sim-source-hint" data-firewall-map-source-hint role="status" ${sourceHint ? '' : 'hidden'}>${e(sourceHint)}</div>
       </div>
       <button type="submit" class="btn primary compact ${loading ? 'is-busy' : ''}" ${loading ? 'disabled' : ''}>${loading ? 'Проверяю…' : 'Показать на карте'}</button>
     </form>
