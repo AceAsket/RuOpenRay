@@ -182,7 +182,7 @@ test('doctorPanelView separates problems from passed checks and exposes Support 
   assert.match(html, /Показать \(1\)/);
   assert.match(html, /Обезличенный Support Bundle/);
   assert.match(html, /Скачать Support Bundle \(\.tar\.gz\)/);
-  assert.match(html, /"redacted":true/);
+  assert.match(html, /&quot;redacted&quot;:true/);
 });
 
 test('v075 Doctor actions navigate on jump: fixes and call API on backend fix:', async () => {
