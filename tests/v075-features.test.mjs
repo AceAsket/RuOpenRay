@@ -13,6 +13,7 @@ import {
 import { warpPanelView } from '../cmd/ruopenray-ui/web/warp-view.js';
 import { doctorPanelView } from '../cmd/ruopenray-ui/web/doctor-view.js';
 import { createV075Actions } from '../cmd/ruopenray-ui/web/v075-actions.js';
+import { createDnsActions } from '../cmd/ruopenray-ui/web/dns-actions.js';
 
 test('quickAddMenuView renders popover items when open', () => {
   const closed = quickAddMenuView({ state: { quickAddMenuOpen: false }, escapeHtml });
@@ -215,4 +216,125 @@ test('v075 Doctor actions navigate on jump: fixes and call API on backend fix:',
   await actions.copySupportSummary();
   assert.ok(calls.includes('GET /api/diagnostics/support-summary'));
   assert.match(state.supportSummaryText, /"redacted": true/);
+});
+
+test('regression #1: adding DNS from speed test skips manual DoH auth and preserves manual form fields', async () => {
+  const state = {
+    config: { dns: { servers: [] } },
+    dnsAddress: 'https://private.corp.example/dns-query',
+    dnsDomains: 'corp.local',
+    dnsAuthEnabled: true,
+    dnsAuthUser: 'alice',
+    dnsAuthPassword: 'super-secret-password',
+  };
+  const dnsActions = createDnsActions({
+    state,
+    request: async () => ({ ok: true }),
+    render() {},
+    syncConfig(next) { state.config = next; },
+    syncLanDnsStatus() {},
+    activeProxyTag: () => 'proxy',
+    splitRouteValues: (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean),
+    dnsConfig: () => state.config.dns || { servers: [] },
+    normalizeDnsAddressInput: (addr) => ({ config: addr }),
+    ensureDnsBootstrapHosts: () => {},
+  });
+  const v075 = createV075Actions({
+    state,
+    request: async () => ({ ok: true }),
+    render() {},
+    addDnsServerAddress: (addr) => dnsActions.addDnsServer({ addressOverride: addr, domainsOverride: [], skipAuth: true }),
+  });
+
+  v075.applyDnsSpeedResult('https://1.1.1.1/dns-query');
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.deepEqual(state.config.dns.servers, ['https://1.1.1.1/dns-query']);
+  assert.equal(state.dnsAddress, 'https://private.corp.example/dns-query');
+  assert.equal(state.dnsDomains, 'corp.local');
+  assert.equal(state.dnsAuthEnabled, true);
+  assert.equal(state.dnsAuthUser, 'alice');
+  assert.equal(state.dnsAuthPassword, 'super-secret-password');
+});
+
+test('regression #4: editing only WARP MTU preserves IPv6 and reserved, while intentional clearing clears both', async () => {
+  const serverAccount = {
+    ok: true,
+    configured: true,
+    endpoint: 'engage.cloudflareclient.com:2408',
+    mtu: 1280,
+    dialerProxy: 'proxy-eu',
+    peerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+    addressV4: '172.16.0.2',
+    addressV6: '2606:4700:110::2',
+    reserved: [12, 34, 56],
+  };
+  const state = { config: { outbounds: [] } };
+  const actions = createV075Actions({
+    state,
+    render() {},
+    syncConfig(next) { state.config = next; },
+    async request(url, opts) {
+      if (url === '/api/warp') return structuredClone(serverAccount);
+      if (url === '/api/warp/config') {
+        const body = JSON.parse(opts.body);
+        serverAccount.mtu = body.mtu;
+        serverAccount.addressV6 = body.addressV6;
+        serverAccount.reserved = body.reserved ? body.reserved.split(',').map((n) => Number(n.trim())) : [];
+        return structuredClone(serverAccount);
+      }
+      return { ok: true };
+    },
+  });
+
+  // Full cycle: load -> edit ONLY MTU -> save -> reload
+  await actions.refreshWarpStatus();
+  state.warpMtu = '1360';
+  await actions.saveWarpConfig();
+  await actions.refreshWarpStatus();
+  assert.equal(serverAccount.mtu, 1360);
+  assert.equal(serverAccount.addressV6, '2606:4700:110::2');
+  assert.deepEqual(serverAccount.reserved, [12, 34, 56]);
+  assert.equal(state.warpAddressV6, '2606:4700:110::2');
+  assert.equal(state.warpReserved, '12, 34, 56');
+
+  // Intentional clearing must still clear both on server
+  state.warpAddressV6 = '';
+  state.warpReserved = '';
+  await actions.saveWarpConfig();
+  assert.equal(serverAccount.addressV6, '');
+  assert.deepEqual(serverAccount.reserved, []);
+});
+
+test('regression #9: configHistoryDialogView enables rollback for large unchecked backups and disables corrupted JSON', () => {
+  const html = configHistoryDialogView({
+    state: {
+      configHistoryOpen: true,
+      configHistoryItems: [
+        {
+          name: 'large.json',
+          path: '/etc/ruopenray-ui/backups/large.json',
+          size: 2 * 1024 * 1024 + 2048,
+          modifiedAt: '2026-12-06T12:00:00Z',
+          reason: 'Перед применением',
+          validJson: false,
+          validationState: 'unchecked',
+        },
+        {
+          name: 'broken.json',
+          path: '/etc/ruopenray-ui/backups/broken.json',
+          size: 120,
+          modifiedAt: '2026-12-06T11:00:00Z',
+          reason: 'Перед применением',
+          validJson: false,
+          validationState: 'invalid',
+        },
+      ],
+    },
+    escapeHtml,
+  });
+  assert.match(html, /data-history-restore="\/etc\/ruopenray-ui\/backups\/large\.json"\s*>/);
+  assert.match(html, /крупный снимок · проверка при откате/);
+  assert.match(html, /data-history-restore="\/etc\/ruopenray-ui\/backups\/broken\.json"\s+disabled>/);
+  assert.match(html, /повреждён/);
 });

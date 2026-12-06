@@ -10,15 +10,16 @@ import (
 )
 
 type configHistoryItem struct {
-	Name           string `json:"name"`
-	Path           string `json:"path"`
-	Size           int64  `json:"size"`
-	ModifiedAt     string `json:"modifiedAt"`
-	Reason         string `json:"reason"`
-	RulesCount     int    `json:"rulesCount"`
-	OutboundsCount int    `json:"outboundsCount"`
-	BalancersCount int    `json:"balancersCount"`
-	ValidJSON      bool   `json:"validJson"`
+	Name            string `json:"name"`
+	Path            string `json:"path"`
+	Size            int64  `json:"size"`
+	ModifiedAt      string `json:"modifiedAt"`
+	Reason          string `json:"reason"`
+	RulesCount      int    `json:"rulesCount"`
+	OutboundsCount  int    `json:"outboundsCount"`
+	BalancersCount  int    `json:"balancersCount"`
+	ValidJSON       bool   `json:"validJson"`
+	ValidationState string `json:"validationState"` // "valid", "invalid", "unchecked"
 }
 
 func describeConfigBackupReason(filename string) string {
@@ -98,24 +99,29 @@ func (s *serverState) listConfigHistory(limit int) []configHistoryItem {
 			ModifiedAt: item.modTime.UTC().Format(time.RFC3339),
 			Reason:     describeConfigBackupReason(item.name),
 		}
-		if item.size <= 2*1024*1024 {
-			if body, err := os.ReadFile(item.path); err == nil {
-				var parsed map[string]any
-				if json.Unmarshal(body, &parsed) == nil && parsed != nil {
-					rec.ValidJSON = true
-					if outbounds, ok := parsed["outbounds"].([]any); ok {
-						rec.OutboundsCount = len(outbounds)
+		if item.size > 2*1024*1024 {
+			rec.ValidationState = "unchecked"
+		} else if body, err := os.ReadFile(item.path); err == nil {
+			var parsed map[string]any
+			if json.Unmarshal(body, &parsed) == nil && parsed != nil {
+				rec.ValidJSON = true
+				rec.ValidationState = "valid"
+				if outbounds, ok := parsed["outbounds"].([]any); ok {
+					rec.OutboundsCount = len(outbounds)
+				}
+				if routing, ok := parsed["routing"].(map[string]any); ok {
+					if rules, ok := routing["rules"].([]any); ok {
+						rec.RulesCount = len(rules)
 					}
-					if routing, ok := parsed["routing"].(map[string]any); ok {
-						if rules, ok := routing["rules"].([]any); ok {
-							rec.RulesCount = len(rules)
-						}
-						if balancers, ok := routing["balancers"].([]any); ok {
-							rec.BalancersCount = len(balancers)
-						}
+					if balancers, ok := routing["balancers"].([]any); ok {
+						rec.BalancersCount = len(balancers)
 					}
 				}
+			} else {
+				rec.ValidationState = "invalid"
 			}
+		} else {
+			rec.ValidationState = "invalid"
 		}
 		items = append(items, rec)
 	}

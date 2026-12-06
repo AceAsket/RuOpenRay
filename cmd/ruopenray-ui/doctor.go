@@ -111,7 +111,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 					continue
 				}
 				lower := strings.ToLower(addr)
-				if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "https+local://") || strings.HasPrefix(lower, "tls://") || strings.HasPrefix(lower, "tcp://") || strings.HasPrefix(lower, "quic://") {
+				if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "https+local://") || strings.HasPrefix(lower, "tls://") || strings.HasPrefix(lower, "quic://") {
 					hasEncryptedXrayDNS = true
 				} else {
 					hasPlainXrayDNS = true
@@ -230,9 +230,9 @@ func (s *serverState) runDoctorChecks() map[string]any {
 			FixAction: "jump:dns/lan",
 		})
 	case !hasEncryptedXrayDNS && !adguardLan:
-		detail := "В Xray не настроены шифрованные DoH/DoT/TCP DNS-серверы — запросы имён могут быть видны провайдеру."
+		detail := "В Xray не настроены шифрованные DoH/DoT/DoQ DNS-серверы — запросы имён могут быть видны провайдеру."
 		if hasPlainXrayDNS {
-			detail = "Используется только незашифрованный UDP DNS — добавьте DoH-сервер (можно подобрать через Замер скорости DNS)."
+			detail = "Используется только незашифрованный DNS (UDP/TCP) — добавьте DoH/DoT-сервер (можно подобрать через Замер скорости DNS)."
 		}
 		checks = append(checks, doctorCheck{
 			ID:        "dns-health",
@@ -259,9 +259,8 @@ func (s *serverState) runDoctorChecks() map[string]any {
 
 	// 6. Geo databases presence & freshness
 	geo := s.geoStatus()
-	filesMap, _ := geo["files"].(map[string]any)
-	geoipInfo, _ := filesMap["geoip.dat"].(map[string]any)
-	geositeInfo, _ := filesMap["geosite.dat"].(map[string]any)
+	geoipInfo, _ := geo["geoip"].(map[string]any)
+	geositeInfo, _ := geo["geosite"].(map[string]any)
 	geoipExists := boolPayload(geoipInfo, "exists", false)
 	geositeExists := boolPayload(geositeInfo, "exists", false)
 	if !geoipExists || !geositeExists {
@@ -347,36 +346,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 	}
 
 	// 9. Flash storage headroom
-	storage := s.storageReport()
-	fsMap, _ := storage["filesystem"].(map[string]any)
-	freeBytes := int64(0)
-	switch v := fsMap["freeBytes"].(type) {
-	case int64:
-		freeBytes = v
-	case uint64:
-		freeBytes = int64(v)
-	case float64:
-		freeBytes = int64(v)
-	}
-	if freeBytes > 0 && freeBytes < 8*1024*1024 {
-		checks = append(checks, doctorCheck{
-			ID:        "storage-space",
-			Category:  "system",
-			Title:     "Свободное место на flash",
-			Status:    "warn",
-			Detail:    fmt.Sprintf("На разделе данных осталось менее 8 МБ (%d КБ) — очистите старые бэкапы или логи.", freeBytes/1024),
-			FixLabel:  "Открыть хранилище",
-			FixAction: "jump:settings/storage",
-		})
-	} else {
-		checks = append(checks, doctorCheck{
-			ID:       "storage-space",
-			Category: "system",
-			Title:    "Хранилище роутера",
-			Status:   "ok",
-			Detail:   "Свободного места достаточно для обновлений и резервных копий.",
-		})
-	}
+	checks = append(checks, doctorStorageCheck(s.storageReport()))
 
 	// 10. Default password hygiene
 	if s.isDefaultPassword() {
@@ -513,6 +483,137 @@ func (s *serverState) applyDoctorFix(action string) map[string]any {
 	}
 }
 
+func doctorStorageCheck(storage map[string]any) doctorCheck {
+	diskMap, _ := storage["disk"].(map[string]any)
+	if diskMap == nil || !boolPayload(diskMap, "ok", false) {
+		return doctorCheck{
+			ID:        "storage-space",
+			Category:  "system",
+			Title:     "Хранилище роутера",
+			Status:    "warn",
+			Detail:    "Не удалось получить показания свободного места на диске — проверьте раздел «Хранилище».",
+			FixLabel:  "Открыть хранилище",
+			FixAction: "jump:settings/storage",
+		}
+	}
+	freeRaw, hasFree := diskMap["free"]
+	if !hasFree || freeRaw == nil {
+		return doctorCheck{
+			ID:        "storage-space",
+			Category:  "system",
+			Title:     "Хранилище роутера",
+			Status:    "warn",
+			Detail:    "Метрика свободного места недоступна — проверьте раздел «Хранилище».",
+			FixLabel:  "Открыть хранилище",
+			FixAction: "jump:settings/storage",
+		}
+	}
+	var freeBytes int64
+	var parsed bool
+	switch v := freeRaw.(type) {
+	case int:
+		freeBytes = int64(v)
+		parsed = true
+	case int64:
+		freeBytes = v
+		parsed = true
+	case uint64:
+		freeBytes = int64(v)
+		parsed = true
+	case float64:
+		freeBytes = int64(v)
+		parsed = true
+	}
+	if !parsed || freeBytes < 0 {
+		return doctorCheck{
+			ID:        "storage-space",
+			Category:  "system",
+			Title:     "Хранилище роутера",
+			Status:    "warn",
+			Detail:    "Некорректная метрика свободного места — проверьте раздел «Хранилище».",
+			FixLabel:  "Открыть хранилище",
+			FixAction: "jump:settings/storage",
+		}
+	}
+	if freeBytes == 0 {
+		return doctorCheck{
+			ID:        "storage-space",
+			Category:  "system",
+			Title:     "На flash закончилось место",
+			Status:    "fail",
+			Detail:    "Свободного места 0 байт — сохранения конфигурации, бэкапы и обновления не смогут записаться. Срочно очистите хранилище.",
+			FixLabel:  "Очистить хранилище",
+			FixAction: "jump:settings/storage",
+		}
+	}
+	if freeBytes < 8*1024*1024 {
+		return doctorCheck{
+			ID:        "storage-space",
+			Category:  "system",
+			Title:     "Свободное место на flash",
+			Status:    "warn",
+			Detail:    fmt.Sprintf("На разделе данных осталось менее 8 МБ (%d КБ) — очистите старые бэкапы или логи.", freeBytes/1024),
+			FixLabel:  "Открыть хранилище",
+			FixAction: "jump:settings/storage",
+		}
+	}
+	return doctorCheck{
+		ID:       "storage-space",
+		Category: "system",
+		Title:    "Хранилище роутера",
+		Status:   "ok",
+		Detail:   fmt.Sprintf("Свободного места достаточно (%d МБ свободно).", freeBytes/(1024*1024)),
+	}
+}
+
+func supportGeoFileSummary(raw any, fallbackName string) map[string]any {
+	m, _ := raw.(map[string]any)
+	if m == nil {
+		return map[string]any{"name": fallbackName, "exists": false}
+	}
+	name := strings.TrimSpace(fmt.Sprint(m["name"]))
+	if name == "" || name == "<nil>" {
+		name = fallbackName
+	}
+	out := map[string]any{
+		"name":   name,
+		"exists": boolPayload(m, "exists", false),
+	}
+	if size := numberAny(m["size"]); size > 0 {
+		out["size"] = size
+	}
+	if mod, ok := m["modifiedAt"].(string); ok && mod != "" {
+		out["modifiedAt"] = mod
+	}
+	if role := strings.TrimSpace(fmt.Sprint(m["role"])); role != "" && role != "<nil>" {
+		out["role"] = role
+	}
+	return out
+}
+
+func (s *serverState) supportGeoSummary() map[string]any {
+	geo := s.geoStatus()
+	installed := []map[string]any{}
+	if files, ok := geo["files"].([]map[string]any); ok {
+		for _, f := range files {
+			installed = append(installed, supportGeoFileSummary(f, ""))
+		}
+	} else {
+		for _, raw := range anySlice(geo["files"]) {
+			installed = append(installed, supportGeoFileSummary(raw, ""))
+		}
+	}
+	customCount := len(s.geoCustomSources())
+	overrideCount := len(s.geoPresetOverrides())
+	return map[string]any{
+		"geoip":                supportGeoFileSummary(geo["geoip"], "geoip.dat"),
+		"geosite":              supportGeoFileSummary(geo["geosite"], "geosite.dat"),
+		"installedFiles":       installed,
+		"customSourcesCount":   customCount,
+		"presetOverridesCount": overrideCount,
+	}
+}
+
 func (s *serverState) supportSummaryPayload() map[string]any {
 	doctor := s.runDoctorChecks()
 	cfgSummary := map[string]any{"readable": false}
@@ -549,7 +650,7 @@ func (s *serverState) supportSummaryPayload() map[string]any {
 		"firewall":    redactDiagnosticAny(s.firewallStatus(), nil, "", ""),
 		"lanDns":      redactDiagnosticAny(s.lanDNSUpstreamStatus(nil), nil, "", ""),
 		"warp":        redactDiagnosticAny(s.warpStatusMap(), nil, "", ""),
-		"geo":         s.geoStatus(),
+		"geo":         s.supportGeoSummary(),
 		"storage":     s.storageReport(),
 	}
 }

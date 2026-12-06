@@ -229,6 +229,7 @@ function clearAuth() {
   state.deviceRegistry = [];
   state.dnsSpeedTestResult = null;
   state.warpStatus = null;
+  state.warpFormSynced = false;
   state.doctorReport = null;
   state.supportSummaryText = '';
   clearAuthToken({ preserveRemember: true });
@@ -1471,9 +1472,7 @@ const v075Actions = createV075Actions({
   refresh: () => refresh(),
   handleTabLoaded: (tab) => handleTabLoaded(tab),
   addDnsServerAddress: (addr) => {
-    state.dnsAddress = addr;
-    state.dnsDomains = '';
-    void addDnsServer();
+    void addDnsServer({ addressOverride: addr, domainsOverride: [], skipAuth: true });
   },
   routeKinds,
   routeTargetOptions,

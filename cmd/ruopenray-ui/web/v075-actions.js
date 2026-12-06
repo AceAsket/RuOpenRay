@@ -223,8 +223,15 @@ export function createV075Actions({
     if (!status || typeof status !== 'object') return;
     state.warpStatus = status;
     if (status.dialerProxy !== undefined) state.warpDialerProxy = String(status.dialerProxy || '');
-    if (status.endpoint) state.warpEndpoint = String(status.endpoint);
-    if (status.mtu) state.warpMtu = String(status.mtu);
+    state.warpEndpoint = String(status.endpoint || status.defaultEndpoint || 'engage.cloudflareclient.com:2408');
+    state.warpMtu = String(status.mtu || status.defaultMtu || 1280);
+    state.warpPeerPublicKey = String(status.peerPublicKey || '');
+    state.warpAddressV4 = String(status.addressV4 || '');
+    state.warpAddressV6 = String(status.addressV6 || '');
+    state.warpReserved = Array.isArray(status.reserved) && status.reserved.length === 3
+      ? status.reserved.join(', ')
+      : '';
+    state.warpFormSynced = true;
   }
 
   async function refreshWarpStatus() {
@@ -279,18 +286,24 @@ export function createV075Actions({
     state.warpError = '';
     render();
     try {
+      const status = state.warpStatus || {};
+      const synced = Boolean(state.warpFormSynced);
+      const defaultReserved = Array.isArray(status.reserved) && status.reserved.length === 3
+        ? status.reserved.join(', ')
+        : '';
+      const payload = {
+        endpoint: String(synced ? state.warpEndpoint : (state.warpEndpoint || status.endpoint || '')).trim(),
+        mtu: Number(state.warpMtu || status.mtu || 1280) || 1280,
+        dialerProxy: String(synced ? state.warpDialerProxy : (state.warpDialerProxy ?? status.dialerProxy ?? '')).trim(),
+        privateKey: String(state.warpPrivateKey || '').trim(),
+        peerPublicKey: String(synced ? state.warpPeerPublicKey : (state.warpPeerPublicKey || status.peerPublicKey || '')).trim(),
+        addressV4: String(synced ? state.warpAddressV4 : (state.warpAddressV4 || status.addressV4 || '')).trim(),
+        addressV6: String(synced ? state.warpAddressV6 : (state.warpAddressV6 || status.addressV6 || '')).trim(),
+        reserved: String(synced ? state.warpReserved : (state.warpReserved || defaultReserved)).trim(),
+      };
       const res = await request('/api/warp/config', {
         method: 'POST',
-        body: JSON.stringify({
-          endpoint: String(state.warpEndpoint || '').trim(),
-          mtu: Number(state.warpMtu || 1280) || 1280,
-          dialerProxy: String(state.warpDialerProxy || '').trim(),
-          privateKey: String(state.warpPrivateKey || '').trim(),
-          peerPublicKey: String(state.warpPeerPublicKey || '').trim(),
-          addressV4: String(state.warpAddressV4 || '').trim(),
-          addressV6: String(state.warpAddressV6 || '').trim(),
-          reserved: String(state.warpReserved || '').trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       if (!res?.ok) throw new Error(res?.error || 'Не удалось сохранить параметры WARP');
       syncWarpFormFromStatus(res);

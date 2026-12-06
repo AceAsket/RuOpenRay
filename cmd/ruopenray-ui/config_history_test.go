@@ -37,4 +37,44 @@ func TestListConfigHistory(t *testing.T) {
 	if items[0].Reason != "Перед откатом" || items[1].Reason != "Перед применением" {
 		t.Fatalf("unexpected reasons: %q / %q", items[0].Reason, items[1].Reason)
 	}
+	if items[0].ValidationState != "valid" || !items[0].ValidJSON {
+		t.Fatalf("expected valid state for small valid backup, got %+v", items[0])
+	}
+}
+
+func TestListConfigHistoryDistinguishesLargeUncheckedFromCorruptedJSON(t *testing.T) {
+	dir := t.TempDir()
+	backupDir := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	largeFile := filepath.Join(backupDir, "config-before-apply-large.json")
+	pad := make([]byte, 2*1024*1024+512)
+	for i := range pad {
+		pad[i] = 'a'
+	}
+	largeBody := append(append([]byte(`{"routing":{"rules":[{"domain":["`), pad...), []byte(`"]}]}}`)...)
+	if err := os.WriteFile(largeFile, largeBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badFile := filepath.Join(backupDir, "config-before-apply-bad.json")
+	if err := os.WriteFile(badFile, []byte(`{"broken": `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Now().Add(-2 * time.Minute)
+	t2 := time.Now().Add(-1 * time.Minute)
+	_ = os.Chtimes(badFile, t1, t1)
+	_ = os.Chtimes(largeFile, t2, t2)
+
+	s := &serverState{cfg: appConfig{DataDir: dir, BackupDir: backupDir}}
+	items := s.listConfigHistory(10)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+	if items[0].Name != filepath.Base(largeFile) || items[0].ValidationState != "unchecked" {
+		t.Fatalf("expected large backup to be unchecked (not invalid), got %+v", items[0])
+	}
+	if items[1].Name != filepath.Base(badFile) || items[1].ValidationState != "invalid" || items[1].ValidJSON {
+		t.Fatalf("expected corrupted small backup to be invalid, got %+v", items[1])
+	}
 }

@@ -93,19 +93,19 @@ export function warpPanelView({ state, proxyOutbounds = [], escapeHtml }) {
         </div>
         <div class="form-row">
           <label for="warpPeerPublicKey">Peer PublicKey</label>
-          <input id="warpPeerPublicKey" value="${escapeHtml(state?.warpPeerPublicKey || (privacy ? '' : (status.peerPublicKey || 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=')))}" placeholder="bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=" />
+          <input id="warpPeerPublicKey" value="${escapeHtml(privacy ? '' : (state?.warpFormSynced ? (state.warpPeerPublicKey || '') : (state?.warpPeerPublicKey || status.peerPublicKey || 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=')))}" placeholder="bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=" />
         </div>
         <div class="form-row">
           <label for="warpAddressV4">Внутренний IPv4</label>
-          <input id="warpAddressV4" value="${escapeHtml(state?.warpAddressV4 || (privacy ? '' : (status.addressV4 || '172.16.0.2/32')))}" placeholder="172.16.0.2/32" />
+          <input id="warpAddressV4" value="${escapeHtml(privacy ? '' : (state?.warpFormSynced ? (state.warpAddressV4 || '') : (state?.warpAddressV4 || status.addressV4 || '172.16.0.2/32')))}" placeholder="172.16.0.2/32" />
         </div>
         <div class="form-row">
           <label for="warpAddressV6">Внутренний IPv6 (необязательно)</label>
-          <input id="warpAddressV6" value="${escapeHtml(state?.warpAddressV6 || (privacy ? '' : (status.addressV6 || '')))}" placeholder="2606:4700:110::2/128" />
+          <input id="warpAddressV6" value="${escapeHtml(privacy ? '' : (state?.warpFormSynced ? (state.warpAddressV6 || '') : (state?.warpAddressV6 || status.addressV6 || '')))}" placeholder="2606:4700:110::2/128" />
         </div>
         <div class="form-row">
           <label for="warpReserved">Reserved bytes (например: 12, 34, 56 или client_id)</label>
-          <input id="warpReserved" value="${escapeHtml(state?.warpReserved || (Array.isArray(status.reserved) ? status.reserved.join(', ') : ''))}" placeholder="12, 34, 56" />
+          <input id="warpReserved" value="${escapeHtml(privacy ? '' : (state?.warpFormSynced ? (state.warpReserved || '') : (state?.warpReserved || (Array.isArray(status.reserved) ? status.reserved.join(', ') : ''))))}" placeholder="12, 34, 56" />
         </div>
         ${configured ? `<div class="warp-key-summary"><span>PublicKey: <code>${escapeHtml(maskKey(status.publicKey))}</code></span></div>` : ''}
       </div>

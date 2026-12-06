@@ -127,19 +127,24 @@ export function createDnsActions({
     ];
   }
 
-  async function addDnsServer() {
-    const address = dnsAddressWithAuth(state.dnsAddress);
+  async function addDnsServer(options = {}) {
+    const useOverride = typeof options?.addressOverride === 'string' && options.addressOverride.trim() !== '';
+    const skipAuth = Boolean(options?.skipAuth);
+    const rawAddress = useOverride ? options.addressOverride.trim() : state.dnsAddress;
+    const address = skipAuth ? String(rawAddress || '').trim() : dnsAddressWithAuth(rawAddress);
     if (!address) {
       state.message = 'Укажите DNS-сервер, например https://dns.google:443/dns-query';
       render();
       return;
     }
-    if (state.dnsAuthEnabled && !String(address).toLowerCase().startsWith('https://')) {
+    if (!skipAuth && state.dnsAuthEnabled && !String(address).toLowerCase().startsWith('https://')) {
       state.message = 'DNS-авторизация поддержана только для DoH URL https://...';
       render();
       return;
     }
-    const domains = splitRouteValues(state.dnsDomains);
+    const domains = Array.isArray(options?.domainsOverride)
+      ? options.domainsOverride
+      : splitRouteValues(state.dnsDomains);
     const normalized = normalizeDnsAddressInput(address);
     const server = typeof normalized.config === 'object'
       ? { ...normalized.config, ...(domains.length ? { domains } : {}) }
@@ -158,7 +163,9 @@ export function createDnsActions({
     servers.push(server);
     if (isDohServer(server)) prioritizeDohServers(next);
     syncConfig(next);
-    state.dnsDomains = '';
+    if (!Array.isArray(options?.domainsOverride)) {
+      state.dnsDomains = '';
+    }
     state.dnsBootstrapResult = bootstrap;
     state.message = dnsAddMessage(server, bootstrap);
     render();

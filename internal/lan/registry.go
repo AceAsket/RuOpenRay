@@ -216,13 +216,17 @@ func DeleteDeviceEntry(dataDir string, key string) ([]DeviceEntry, error) {
 
 func MergeLeasesWithRegistry(leases []map[string]any, registry []DeviceEntry) []map[string]any {
 	byMAC := make(map[string]DeviceEntry, len(registry))
-	byIP := make(map[string]DeviceEntry, len(registry))
+	byIPOnly := make(map[string]DeviceEntry, len(registry))
+	byIPAny := make(map[string]DeviceEntry, len(registry))
 	for _, item := range registry {
 		if item.MAC != "" {
 			byMAC[item.MAC] = item
 		}
 		if item.IP != "" {
-			byIP[item.IP] = item
+			byIPAny[item.IP] = item
+			if item.MAC == "" {
+				byIPOnly[item.IP] = item
+			}
 		}
 	}
 	matchedIDs := map[string]bool{}
@@ -243,9 +247,13 @@ func MergeLeasesWithRegistry(leases []map[string]any, registry []DeviceEntry) []
 		var ok bool
 		if mac != "" {
 			entry, ok = byMAC[mac]
-		}
-		if !ok && ip != "" {
-			entry, ok = byIP[ip]
+			if !ok && ip != "" {
+				// Never reuse a different known MAC's registry entry on IP reassignment;
+				// allow IP-only registry entries (without MAC) to match.
+				entry, ok = byIPOnly[ip]
+			}
+		} else if ip != "" {
+			entry, ok = byIPAny[ip]
 		}
 		if ok {
 			matchedIDs[entry.ID] = true

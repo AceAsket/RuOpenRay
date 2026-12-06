@@ -49,6 +49,7 @@ export function createInitialState() {
   warpAddressV4: '',
   warpAddressV6: '',
   warpReserved: '',
+  warpFormSynced: false,
   doctorReport: null,
   doctorLoading: false,
   doctorError: '',

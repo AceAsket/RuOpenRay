@@ -50,3 +50,34 @@ func TestDeviceRegistryCRUDAndMerge(t *testing.T) {
 		t.Fatalf("unexpected registry after delete: %+v", afterDelete)
 	}
 }
+
+func TestMergeLeasesRejectsDifferentMacOnReassignedIPButKeepsIPOnlyEntries(t *testing.T) {
+	registry := []DeviceEntry{
+		{
+			ID:         "aa:bb:cc:dd:ee:01",
+			MAC:        "aa:bb:cc:dd:ee:01",
+			IP:         "192.168.50.10",
+			CustomName: "Apple TV",
+			Icon:       "tv",
+			Note:       "Гостиная",
+		},
+		{
+			ID:         "ip:192.168.50.77",
+			MAC:        "",
+			IP:         "192.168.50.77",
+			CustomName: "Принтер",
+			Icon:       "iot",
+		},
+	}
+	leases := []map[string]any{
+		{"ip": "192.168.50.10", "mac": "aa:bb:cc:dd:ee:99", "name": "new-laptop", "source": "/tmp/dhcp.leases"},
+		{"ip": "192.168.50.77", "mac": "aa:bb:cc:dd:ee:88", "name": "hp-raw", "source": "/tmp/dhcp.leases"},
+	}
+	merged := MergeLeasesWithRegistry(leases, registry)
+	if merged[0]["name"] != "new-laptop" || merged[0]["customName"] != nil || merged[0]["registryId"] != nil || merged[0]["icon"] != "device" {
+		t.Fatalf("reassigned IP with different MAC must not inherit old registry entry: %+v", merged[0])
+	}
+	if merged[1]["name"] != "Принтер" || merged[1]["icon"] != "iot" || merged[1]["registryId"] != "ip:192.168.50.77" {
+		t.Fatalf("IP-only registry entry must still match DHCP lease: %+v", merged[1])
+	}
+}

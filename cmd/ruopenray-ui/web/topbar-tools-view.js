@@ -70,13 +70,21 @@ export function configHistoryDialogView({ state, escapeHtml }) {
       ${items.length ? `<div class="config-history-list">
         ${items.map((item, idx) => {
           const busy = restoring === item.path;
+          const validationState = String(item.validationState || (item.validJson ? 'valid' : 'invalid'));
+          const isInvalid = validationState === 'invalid';
+          const isUnchecked = validationState === 'unchecked';
+          const countsLabel = isUnchecked
+            ? 'крупный снимок · проверка при откате'
+            : isInvalid
+              ? 'повреждённый JSON'
+              : `${Number(item.outboundsCount || 0)} вых. · ${Number(item.rulesCount || 0)} прав.${item.balancersCount ? ` · ${Number(item.balancersCount)} бал.` : ''}`;
           return `<article class="config-history-row">
             <div class="config-history-meta">
-              <strong>${escapeHtml(item.reason || 'Снимок')}${idx === 0 ? ' <em class="tag">последний</em>' : ''}</strong>
-              <span>${escapeHtml(formatTime(item.modifiedAt))} · ${escapeHtml(byteSize(item.size || 0))} · ${Number(item.outboundsCount || 0)} вых. · ${Number(item.rulesCount || 0)} прав.${item.balancersCount ? ` · ${Number(item.balancersCount)} бал.` : ''}</span>
+              <strong>${escapeHtml(item.reason || 'Снимок')}${idx === 0 ? ' <em class="tag">последний</em>' : ''}${isInvalid ? ' <em class="tag">повреждён</em>' : ''}</strong>
+              <span>${escapeHtml(formatTime(item.modifiedAt))} · ${escapeHtml(byteSize(item.size || 0))} · ${escapeHtml(countsLabel)}</span>
               <small>${escapeHtml(item.name || '')}</small>
             </div>
-            <button type="button" class="btn secondary compact ${busy ? 'is-busy' : ''}" data-history-restore="${escapeHtml(item.path)}" ${restoring || !item.validJson ? 'disabled' : ''}>${busy ? 'Откатываю…' : 'Откатить'}</button>
+            <button type="button" class="btn secondary compact ${busy ? 'is-busy' : ''}" data-history-restore="${escapeHtml(item.path)}" ${restoring || isInvalid ? 'disabled' : ''}>${busy ? 'Откатываю…' : 'Откатить'}</button>
           </article>`;
         }).join('')}
       </div>` : ''}

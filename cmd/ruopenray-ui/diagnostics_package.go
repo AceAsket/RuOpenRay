@@ -319,6 +319,20 @@ func redactDiagnosticAny(value any, tags map[string]string, key string, parentKe
 			out = append(out, redactDiagnosticAny(item, tags, key, parentKey))
 		}
 		return out
+	case []string:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, redactDiagnosticString(item, tags, key, parentKey))
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, 0, len(typed))
+		for _, item := range typed {
+			if m, ok := redactDiagnosticAny(item, tags, key, parentKey).(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
 	case string:
 		return redactDiagnosticString(typed, tags, key, parentKey)
 	default:
