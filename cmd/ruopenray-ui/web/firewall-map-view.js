@@ -24,13 +24,13 @@ export function firewallMapPanel(state, escapeHtml) {
     <div class="fm-toolbar">
       <div class="segmented" aria-label="Представление карты">${choice('data-firewall-map-view', 'topology', 'Схема', !all)}${choice('data-firewall-map-view', 'chains', 'Все цепочки', all)}</div>
       <div class="segmented" aria-label="Семейство пакетов">${[['ip','IPv4'],['ip6','IPv6'],['all','Все семейства']].map(([key,label]) => choice('data-firewall-map-family',key,label,family===key)).join('')}</div>
+      ${all ? '' : `<label class="fm-scenario"><span>Схема прохождения</span><select id="firewallMapScenario" aria-label="Схема прохождения">${Object.entries(firewallMapScenarios).map(([key,item])=>`<option value="${key}" ${scenario===item?'selected':''}>${item.label}</option>`).join('')}</select></label>`}
       <span class="fm-snapshot-time">Снимок ${e(time)} · ${countLabel(Number(snapshot.tables) || 0, ['таблица', 'таблицы', 'таблиц'])} · ${chainCount(snapshot.chains.length)} · ${ruleCount(Number(snapshot.ruleCount) || 0)}</span>
     </div>
     <p class="fm-explanation">Подсветка показывает схему выбранного сценария, а не трассу конкретного пакета. Условия правил, NAT, метки и policy routing могут изменить или завершить его путь.</p>
     ${snapshot.flowtables ? '<p class="fm-counter-note">В ruleset есть flowtable: ускоренный трафик может проходить мимо счётчиков показанных правил.</p>' : ''}
-    ${all ? '' : `<label class="fm-scenario"><span>Схема прохождения</span><select id="firewallMapScenario" aria-label="Схема прохождения">${Object.entries(firewallMapScenarios).map(([key,item])=>`<option value="${key}" ${scenario===item?'selected':''}>${item.label}</option>`).join('')}</select></label>
-      ${firewallMapDiagram(chains, hook, scenario, e)}
-      <div class="fm-hook-buttons" role="group" aria-label="Этапы Netfilter">${firewallMapHooks.map(([key,label])=>`<button type="button" class="btn secondary ${key===hook?'fm-hook-selected':''}" data-firewall-map-hook="${key}" aria-pressed="${key===hook}">${label} <small>${firewallMapBases(chains,key).length}</small></button>`).join('')}</div>`}
+    ${all ? '' : `${firewallMapDiagram(chains, hook, scenario, e)}
+      <div class="fm-hook-buttons" role="group" aria-label="Этапы Netfilter">${firewallMapHooks.map(([key,label])=>`<button type="button" class="btn secondary compact ${key===hook?'fm-hook-selected':''}" data-firewall-map-hook="${key}" aria-pressed="${key===hook}">${label} <small>${firewallMapBases(chains,key).length}</small></button>`).join('')}</div>`}
     <div class="fm-inspector-grid">
       <section class="fm-chain-browser" aria-label="Цепочки nftables">
         <div class="fm-section-head"><h3>${all ? 'Все цепочки' : `Цепочки ${e(hook.toUpperCase())}`}</h3><span>${all?chains.length:bases.length}</span></div>
@@ -52,24 +52,54 @@ export function firewallMapPanel(state, escapeHtml) {
 
 function firewallMapDiagram(chains, hook, scenario, e) {
   const route = (d, active) => `<path class="fm-route ${active?'is-active':''}" d="${d}" marker-end="url(#fm-arrow-${active?'active':'muted'})"/>`;
+  const endpoint = (x, y, w, label, active) => `<g class="fm-endpoint ${active?'is-active':''}">
+    <rect x="${x}" y="${y-18}" width="${w}" height="36" rx="18"/>
+    <text x="${x+w/2}" y="${y+4.5}">${label}</text></g>`;
   const lan = scenario !== firewallMapScenarios.output;
-  const stage = (key,x,y) => {
-    const rows = firewallMapBases(chains,key);
-    const selected = hook===key, active = scenario.hooks.includes(key);
-    const label = firewallMapHooks.find(([name])=>name===key)?.[1] || key;
+  const isInput = scenario === firewallMapScenarios.input;
+  const isForward = scenario === firewallMapScenarios.forward;
+  const isOutput = scenario === firewallMapScenarios.output;
+  const stage = (key, x, y) => {
+    const rows = firewallMapBases(chains, key);
+    const rulesTotal = rows.reduce((sum, c) => sum + c.rules.length, 0);
+    const hasManaged = rows.some((c) => c.table === 'ruopenray');
+    const selected = hook === key;
+    const active = scenario.hooks.includes(key);
+    const label = firewallMapHooks.find(([name]) => name === key)?.[1] || key;
     return `<g class="fm-stage ${selected?'is-selected':''} ${active?'is-active':''}" role="button" tabindex="0" data-firewall-map-hook="${key}" aria-pressed="${selected}" aria-label="${label}: ${chainCount(rows.length)}">
-      <title>${e(label)}: открыть действующие цепочки</title><rect x="${x-86}" y="${y-38}" width="172" height="76" rx="12"/>
-      <text x="${x}" y="${y-13}" class="fm-stage-code">${key.toUpperCase()}</text><text x="${x}" y="${y+6}">${label}</text><text x="${x}" y="${y+24}" class="fm-stage-count">${chainCount(rows.length)} · ${ruleCount(rows.reduce((sum,c)=>sum+c.rules.length,0))}</text></g>`;
+      <title>${e(label)}: открыть действующие цепочки</title>
+      <rect class="fm-stage-box" x="${x-90}" y="${y-37}" width="180" height="74" rx="12"/>
+      ${selected || active ? `<rect class="fm-stage-bar" x="${x-74}" y="${y-37}" width="148" height="3" rx="1.5"/>` : ''}
+      ${hasManaged ? `<circle class="fm-stage-managed-dot" cx="${x+76}" cy="${y-22}" r="4"><title>Есть цепочка RuOpenRay</title></circle>` : ''}
+      <text x="${x}" y="${y-13}" class="fm-stage-code">${key.toUpperCase()}</text>
+      <text x="${x}" y="${y+5}" class="fm-stage-title">${label}</text>
+      <text x="${x}" y="${y+24}" class="fm-stage-count">${chainCount(rows.length)} · ${ruleCount(rulesTotal)}</text>
+    </g>`;
   };
-  return `<div class="fm-diagram-scroll" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали"><svg class="fm-diagram" viewBox="0 0 980 430" role="group" aria-label="Основные этапы обработки IP-пакета">
-    <defs>${['active','muted'].map(kind=>`<marker id="fm-arrow-${kind}" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path class="fm-arrow-${kind}" d="M0 0 6 3 0 6Z"/></marker>`).join('')}</defs>
-    ${route('M94 88H174',lan)}${route('M346 88H449',lan)}${route('M492 88H564',scenario===firewallMapScenarios.input)}
-    ${route('M736 88H840',scenario===firewallMapScenarios.input)}${route('M470 110V202',scenario===firewallMapScenarios.forward)}
-    ${route('M556 240H604',scenario===firewallMapScenarios.forward)}${route('M776 240H850',scenario!==firewallMapScenarios.input)}
-    ${route('M94 365H174',scenario===firewallMapScenarios.output)}${route('M346 365H555L690 280',scenario===firewallMapScenarios.output)}
-    <path class="fm-routing-choice" d="M470 66 492 88 470 110 448 88Z"/><text x="470" y="138" class="fm-routing-label">Выбор маршрута</text>
-    <g class="fm-endpoint"><circle cx="70" cy="88" r="24"/><text x="70" y="93">LAN</text><text x="866" y="93">Роутер</text><circle cx="866" cy="88" r="26"/><text x="885" y="244">Сеть</text><circle cx="885" cy="240" r="28"/><text x="70" y="370">Роутер</text><circle cx="70" cy="365" r="27"/></g>
-    ${stage('prerouting',260,88)}${stage('input',650,88)}${stage('forward',470,240)}${stage('postrouting',690,240)}${stage('output',260,365)}
+  return `<div class="fm-diagram-scroll" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали"><svg class="fm-diagram" viewBox="0 0 1040 364" role="group" aria-label="Основные этапы обработки IP-пакета">
+    <defs>${['active','muted'].map(kind=>`<marker id="fm-arrow-${kind}" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-${kind}" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>`).join('')}</defs>
+    ${route('M108 74 H147', lan)}
+    ${route('M332 74 H377', lan)}
+    ${route('M526 74 H577', isInput)}
+    ${route('M762 74 H913', isInput)}
+    ${route('M454 93 V152', isForward)}
+    ${route('M544 194 H663', isForward)}
+    ${route('M848 194 H913', !isInput)}
+    ${route('M116 304 H147', isOutput)}
+    ${route('M332 304 H746 Q758 304 758 292 V236', isOutput)}
+    <g class="fm-routing-node ${lan?'is-active':''}">
+      <rect class="fm-routing-choice" x="382" y="55" width="144" height="38" rx="19"/>
+      <text x="454" y="78" class="fm-routing-label">Выбор маршрута</text>
+    </g>
+    ${endpoint(24, 74, 84, 'LAN', lan)}
+    ${endpoint(918, 74, 98, 'Роутер', isInput)}
+    ${endpoint(918, 194, 98, 'Сеть', !isInput)}
+    ${endpoint(24, 304, 92, 'Роутер', isOutput)}
+    ${stage('prerouting', 242, 74)}
+    ${stage('input', 672, 74)}
+    ${stage('forward', 454, 194)}
+    ${stage('postrouting', 758, 194)}
+    ${stage('output', 242, 304)}
   </svg></div>`;
 }
 
