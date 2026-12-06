@@ -2396,7 +2396,19 @@ body[data-theme] .server-config-validation-note {
   color: var(--muted);
 }
 
-/* Routing ("Сценарии и правила"): prevent choice/segmented label clipping & 700px tall squeezed buttons */
+/* Routing ("Сценарии и правила"): clean single-column inner stack inside 2-col bento + unclipped labels */
+body[data-theme] .ui-bento-grid .intercept-compact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+body[data-theme] .ui-bento-grid .intercept-setting-card,
+body[data-theme] .ui-bento-grid .intercept-setting-card.wide {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
 body[data-theme] .ui-bento-grid .intercept-choice-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2476,6 +2488,19 @@ body[data-theme] .dns-policy-actions {
 
 body[data-theme] .dns-policy-actions .btn {
   white-space: nowrap;
+}
+
+body[data-theme] .dns-bento-split .dns-policy-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+body[data-theme] .dns-bento-split :is(input, select, textarea) {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 /* Diagnostics ("Диагностика"): sleek top strip + prevent text clipping */
