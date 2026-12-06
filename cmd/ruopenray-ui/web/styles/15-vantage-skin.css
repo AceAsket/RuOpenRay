@@ -1849,6 +1849,18 @@ body[data-ui-mode="simple"] [data-advanced-only="1"] {
   display: none !important;
 }
 
+/* Topbar History & Mode icon SVGs */
+body[data-theme] .topbar-history-btn svg,
+body[data-theme] .topbar-mode-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* Topbar Quick Add (+ Добавить) popover */
 body[data-theme] .topbar-quick-add-wrap {
   position: relative;
@@ -2119,6 +2131,12 @@ body[data-theme] .dns-speedtest-name strong {
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
+  white-space: nowrap;
+}
+
+body[data-theme] .dns-speedtest-name .tag {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 body[data-theme] .dns-speedtest-name small {
@@ -2139,7 +2157,7 @@ body[data-theme] .dns-speedtest-bar-wrap {
 
 body[data-theme] .dns-speedtest-bar {
   flex: 1;
-  height: 6px;
+  height: 7px;
   border-radius: 999px;
   background: var(--s3);
   overflow: hidden;
@@ -2152,9 +2170,9 @@ body[data-theme] .dns-speedtest-bar i {
   background: var(--accent);
 }
 
-body[data-theme] .dns-speedtest-row.is-fast .dns-speedtest-bar i { background: var(--ok); }
-body[data-theme] .dns-speedtest-row.is-mid .dns-speedtest-bar i { background: var(--warn); }
-body[data-theme] .dns-speedtest-row.is-slow .dns-speedtest-bar i { background: var(--danger); }
+body[data-theme] .dns-speedtest-row.is-fast .dns-speedtest-bar i { background: var(--ok, #22c55e); }
+body[data-theme] .dns-speedtest-row.is-mid .dns-speedtest-bar i { background: var(--amber, #f59e0b); }
+body[data-theme] .dns-speedtest-row.is-slow .dns-speedtest-bar i { background: var(--danger, #ef4444); }
 
 body[data-theme] .dns-speedtest-ms {
   min-width: 50px;

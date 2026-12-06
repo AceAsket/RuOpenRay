@@ -1473,6 +1473,8 @@ const v075Actions = createV075Actions({
     state.dnsDomains = '';
     void addDnsServer();
   },
+  routeKinds,
+  routeTargetOptions,
 });
 
 const setupView = createSetupView({

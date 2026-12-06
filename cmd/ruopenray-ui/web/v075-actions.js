@@ -1,4 +1,6 @@
 import { saveUiMode } from './storage.js';
+import { escapeHtml } from './formatters.js';
+import { ruleLogicPreviewMarkup } from './topbar-tools-view.js';
 
 export function createV075Actions({
   state,
@@ -8,6 +10,8 @@ export function createV075Actions({
   refresh,
   handleTabLoaded,
   addDnsServerAddress,
+  routeKinds = {},
+  routeTargetOptions = () => [],
 }) {
   function toggleUiMode() {
     state.uiMode = saveUiMode(state.uiMode === 'simple' ? 'advanced' : 'simple');
@@ -390,6 +394,27 @@ export function createV075Actions({
     document.querySelector('#warpAddressV4')?.addEventListener('input', (e) => { state.warpAddressV4 = e.target.value; });
     document.querySelector('#warpAddressV6')?.addEventListener('input', (e) => { state.warpAddressV6 = e.target.value; });
     document.querySelector('#warpReserved')?.addEventListener('input', (e) => { state.warpReserved = e.target.value; });
+
+    const refreshRuleLogicPreview = () => {
+      const box = document.querySelector('.route-logic-preview');
+      if (!box) return;
+      const outboundTargetOptions = (routeTargetOptions() || [])
+        .filter((option) => String(option.value || '').startsWith('outbound:'))
+        .map((option) => ({ tag: String(option.value).replace(/^outbound:/, ''), label: option.label }));
+      box.outerHTML = ruleLogicPreviewMarkup({ state, routeKinds, outboundTargetOptions, escapeHtml });
+    };
+    document.querySelector('#routeValue')?.addEventListener('input', (e) => {
+      state.routeValue = e.target.value;
+      refreshRuleLogicPreview();
+    });
+    document.querySelector('#routeOutbound')?.addEventListener('change', (e) => {
+      state.routeOutbound = e.target.value;
+      refreshRuleLogicPreview();
+    });
+    document.querySelector('#routeBalancer')?.addEventListener('change', (e) => {
+      state.routeBalancer = e.target.value;
+      refreshRuleLogicPreview();
+    });
   }
 
   return {

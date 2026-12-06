@@ -215,8 +215,8 @@ export function dnsSpeedTestCardView({ state, escapeHtml }) {
     ${err ? `<div class="settings-warning compact danger"><strong>Ошибка замера</strong><span>${escapeHtml(err)}</span></div>` : ''}
     ${rows.length ? `<div class="dns-speedtest-list">
       ${rows.map((item, idx) => {
-        const pct = item.ok ? Math.max(8, Math.min(100, Math.round((item.latencyMs / maxLatency) * 100))) : 100;
-        const tone = !item.ok ? 'is-bad' : item.latencyMs <= 45 ? 'is-fast' : item.latencyMs <= 120 ? 'is-mid' : 'is-slow';
+        const pct = item.ok ? Math.max(10, Math.min(100, Math.round((item.latencyMs / maxLatency) * 100))) : 100;
+        const tone = !item.ok ? 'is-bad' : item.latencyMs <= 90 ? 'is-fast' : item.latencyMs <= 180 ? 'is-mid' : 'is-slow';
         const isBest = fastestAny && item.id === fastestAny.id;
         return `<div class="dns-speedtest-row ${tone}">
           <div class="dns-speedtest-name">
