@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -18,7 +19,11 @@ func (s *serverState) handleDeviceRegistryAPI(w http.ResponseWriter, r *http.Req
 	case http.MethodPost:
 		payload, err := readJSON(w, r)
 		if err != nil {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			status := http.StatusBadRequest
+			if errors.Is(err, lan.ErrDeviceConflict) {
+				status = http.StatusConflict
+			}
+			writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 		entry, list, err := lan.UpsertDeviceEntryWithOriginalID(s.cfg.DataDir, lan.DeviceEntry{
@@ -29,7 +34,11 @@ func (s *serverState) handleDeviceRegistryAPI(w http.ResponseWriter, r *http.Req
 			Note:       trimmedPayloadString(payload, "note"),
 		}, trimmedPayloadString(payload, "originalId"))
 		if err != nil {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			status := http.StatusBadRequest
+			if errors.Is(err, lan.ErrDeviceConflict) {
+				status = http.StatusConflict
+			}
+			writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 		s.recordAudit(r, "device-registry-save", true, fmt.Sprintf("%s (%s)", entry.CustomName, entry.ID))
@@ -53,7 +62,11 @@ func (s *serverState) handleDeviceRegistryAPI(w http.ResponseWriter, r *http.Req
 		}
 		list, err := lan.DeleteDeviceEntry(s.cfg.DataDir, key)
 		if err != nil {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			status := http.StatusBadRequest
+			if errors.Is(err, lan.ErrDeviceConflict) {
+				status = http.StatusConflict
+			}
+			writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 		s.recordAudit(r, "device-registry-delete", true, key)

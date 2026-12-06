@@ -68,7 +68,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 	hasLegacyAwgMark := false
 	hasEncryptedXrayDNS := false
 	hasPlainXrayDNS := false
-	hasUnsupportedDoTXrayDNS := false
+	unsupportedDoTAddrs := []string{}
 	if cfgErr != nil {
 		checks = append(checks, doctorCheck{
 			ID:        "xray-config",
@@ -116,7 +116,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 				if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "https+local://") || strings.HasPrefix(lower, "quic://") || strings.HasPrefix(lower, "quic+local://") {
 					hasEncryptedXrayDNS = true
 				} else if strings.HasPrefix(lower, "tls://") {
-					hasUnsupportedDoTXrayDNS = true
+					unsupportedDoTAddrs = append(unsupportedDoTAddrs, addr)
 					hasPlainXrayDNS = true
 				} else {
 					hasPlainXrayDNS = true
@@ -232,66 +232,7 @@ func (s *serverState) runDoctorChecks() map[string]any {
 
 	// 5. DNS path & leak hygiene
 	lanDNS := s.lanDNSUpstreamStatus(nil)
-	dnsConflict := boolPayload(lanDNS, "dnsPortConflict", false)
-	adguardLan := boolPayload(lanDNS, "adguardLanActive", false)
-	switch {
-	case dnsConflict:
-		checks = append(checks, doctorCheck{
-			ID:        "dns-health",
-			Category:  "dns",
-			Title:     "Конфликт DNS-порта",
-			Status:    "fail",
-			Detail:    "Обнаружен конфликт порта DNS на роутере — клиенты могут терять разрешение имён.",
-			FixLabel:  "Открыть LAN DNS",
-			FixAction: "jump:dns/lan",
-		})
-	case hasUnsupportedDoTXrayDNS && !adguardLan:
-		checks = append(checks, doctorCheck{
-			ID:        "dns-health",
-			Category:  "dns",
-			Title:     "Защита DNS-запросов",
-			Status:    "warn",
-			Detail:    "Обнаружен DNS-адрес tls:// (DoT), который Xray не поддерживает как шифрованный DNS — используйте DoH (https://) или AdGuard Home.",
-			FixLabel:  "Настроить DNS",
-			FixAction: "jump:dns/servers",
-		})
-	case !hasEncryptedXrayDNS && !adguardLan:
-		detail := "В Xray не настроены шифрованные DoH/DoQ DNS-серверы — запросы имён могут быть видны провайдеру."
-		if hasPlainXrayDNS {
-			detail = "Используется только незашифрованный DNS (UDP/TCP) — добавьте DoH-сервер (можно подобрать через Замер скорости DNS)."
-		}
-		checks = append(checks, doctorCheck{
-			ID:        "dns-health",
-			Category:  "dns",
-			Title:     "Защита DNS-запросов",
-			Status:    "warn",
-			Detail:    detail,
-			FixLabel:  "Настроить DNS",
-			FixAction: "jump:dns/servers",
-		})
-	case hasEncryptedXrayDNS && hasPlainXrayDNS && !adguardLan:
-		checks = append(checks, doctorCheck{
-			ID:        "dns-health",
-			Category:  "dns",
-			Title:     "Защита DNS-запросов",
-			Status:    "warn",
-			Detail:    "Смешанная конфигурация DNS в Xray: наряду с шифрованными серверами используются открытые (UDP/TCP), поэтому часть DNS-запросов может уходить без шифрования.",
-			FixLabel:  "Настроить DNS",
-			FixAction: "jump:dns/servers",
-		})
-	default:
-		note := "Используется шифрованный DNS в Xray."
-		if adguardLan {
-			note = "Активен AdGuard Home для LAN-клиентов."
-		}
-		checks = append(checks, doctorCheck{
-			ID:       "dns-health",
-			Category: "dns",
-			Title:    "Защита DNS-запросов",
-			Status:   "ok",
-			Detail:   note,
-		})
-	}
+	checks = append(checks, doctorDNSHealthCheck(lanDNS, hasEncryptedXrayDNS, hasPlainXrayDNS, unsupportedDoTAddrs))
 
 	// 6. Geo databases presence & freshness
 	geo := s.geoStatus()
@@ -577,6 +518,80 @@ func (s *serverState) applyDoctorFix(action string) map[string]any {
 		}
 	default:
 		return map[string]any{"ok": false, "error": "Неизвестное автоисправление Доктора"}
+	}
+}
+
+func doctorDNSHealthCheck(lanDNS map[string]any, hasEncryptedXrayDNS, hasPlainXrayDNS bool, unsupportedDoTAddrs []string) doctorCheck {
+	dnsConflict := boolPayload(lanDNS, "dnsPortConflict", false)
+	adguardLan := boolPayload(lanDNS, "adguardLanActive", false)
+	adguardMap, _ := lanDNS["adguardHome"].(map[string]any)
+	adguardPath := strings.ToLower(strings.TrimSpace(fmt.Sprint(adguardMap["dnsPath"])))
+	adguardUsesXrayDNS := adguardPath == "xray-dns" || (boolPayload(adguardMap, "usesXray", false) && adguardPath != "doh-vpn")
+	xrayDNSInUse := !adguardLan || adguardUsesXrayDNS
+	chainNote := ""
+	if adguardLan && adguardUsesXrayDNS {
+		chainNote = " (цепочка LAN → AdGuard Home → Xray)"
+	}
+
+	switch {
+	case dnsConflict:
+		return doctorCheck{
+			ID:        "dns-health",
+			Category:  "dns",
+			Title:     "Конфликт DNS-порта",
+			Status:    "fail",
+			Detail:    "Обнаружен конфликт порта DNS на роутере — клиенты могут терять разрешение имён.",
+			FixLabel:  "Открыть LAN DNS",
+			FixAction: "jump:dns/lan",
+		}
+	case xrayDNSInUse && len(unsupportedDoTAddrs) > 0:
+		return doctorCheck{
+			ID:        "dns-health",
+			Category:  "dns",
+			Title:     "Защита DNS-запросов",
+			Status:    "warn",
+			Detail:    fmt.Sprintf("В Xray DNS указан неподдерживаемый адрес DoT (%s)%s — Xray не поддерживает tls:// как шифрованный DNS; используйте DoH (https://) или AdGuard Home.", strings.Join(unsupportedDoTAddrs, ", "), chainNote),
+			FixLabel:  "Настроить DNS",
+			FixAction: "jump:dns/servers",
+		}
+	case xrayDNSInUse && !hasEncryptedXrayDNS:
+		detail := fmt.Sprintf("В Xray не настроены шифрованные DoH/DoQ DNS-серверы%s — запросы имён могут быть видны провайдеру.", chainNote)
+		if hasPlainXrayDNS {
+			detail = fmt.Sprintf("Используется только незашифрованный DNS (UDP/TCP)%s — добавьте DoH-сервер (можно подобрать через Замер скорости DNS).", chainNote)
+		}
+		return doctorCheck{
+			ID:        "dns-health",
+			Category:  "dns",
+			Title:     "Защита DNS-запросов",
+			Status:    "warn",
+			Detail:    detail,
+			FixLabel:  "Настроить DNS",
+			FixAction: "jump:dns/servers",
+		}
+	case xrayDNSInUse && hasEncryptedXrayDNS && hasPlainXrayDNS:
+		return doctorCheck{
+			ID:        "dns-health",
+			Category:  "dns",
+			Title:     "Защита DNS-запросов",
+			Status:    "warn",
+			Detail:    fmt.Sprintf("Смешанная конфигурация DNS в Xray%s: наряду с шифрованными серверами используются открытые (UDP/TCP), поэтому часть DNS-запросов может уходить без шифрования.", chainNote),
+			FixLabel:  "Настроить DNS",
+			FixAction: "jump:dns/servers",
+		}
+	default:
+		note := "Используется шифрованный DNS в Xray."
+		if adguardLan && !adguardUsesXrayDNS {
+			note = "Активен AdGuard Home для LAN-клиентов."
+		} else if adguardLan && adguardUsesXrayDNS {
+			note = "Активна цепочка LAN → AdGuard Home → Xray с шифрованным DNS в Xray."
+		}
+		return doctorCheck{
+			ID:       "dns-health",
+			Category: "dns",
+			Title:    "Защита DNS-запросов",
+			Status:   "ok",
+			Detail:   note,
+		}
 	}
 }
 

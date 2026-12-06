@@ -331,8 +331,30 @@ func TestDoctorUnsupportedDoTAndForeignInterceptors(t *testing.T) {
 	// Even mixed with DoH, tls:// must still warn (never green ok)
 	_ = os.WriteFile(cfgPath, []byte(`{"outbounds":[{"tag":"p","protocol":"vless"}],"dns":{"servers":["tls://1.1.1.1:853","https://1.1.1.1/dns-query"]}}`), 0o600)
 	dnsMixedDoT := findCheck(s.runDoctorChecks(), "dns-health")
-	if dnsMixedDoT.Status != "warn" {
-		t.Fatalf("expected warn for tls:// even alongside DoH, got %+v", dnsMixedDoT)
+	if dnsMixedDoT.Status != "warn" || !strings.Contains(dnsMixedDoT.Detail, "tls://1.1.1.1:853") {
+		t.Fatalf("expected warn mentioning tls://1.1.1.1:853 even alongside DoH, got %+v", dnsMixedDoT)
+	}
+	// LAN -> AdGuard Home -> Xray chain with tls://1.1.1.1:853 in Xray must also warn naming the address
+	chainCheck := doctorDNSHealthCheck(map[string]any{
+		"adguardLanActive": true,
+		"adguardHome": map[string]any{
+			"usesXray": true,
+			"dnsPath":  "xray-dns",
+		},
+	}, false, true, []string{"tls://1.1.1.1:853"})
+	if chainCheck.Status != "warn" || !strings.Contains(chainCheck.Detail, "tls://1.1.1.1:853") {
+		t.Fatalf("expected warn mentioning tls://1.1.1.1:853 for LAN->AdGuard->Xray chain, got %+v", chainCheck)
+	}
+	// Direct AdGuard DoH (not forwarding to Xray DNS) stays ok
+	directAdGuardCheck := doctorDNSHealthCheck(map[string]any{
+		"adguardLanActive": true,
+		"adguardHome": map[string]any{
+			"usesXray": false,
+			"dnsPath":  "doh-direct",
+		},
+	}, false, true, []string{"tls://1.1.1.1:853"})
+	if directAdGuardCheck.Status != "ok" {
+		t.Fatalf("expected ok when AdGuard handles DoH directly without Xray DNS, got %+v", directAdGuardCheck)
 	}
 
 	// Regression #8: nftables foreign interceptor detection across direct, jump, goto, cycle, unreachable, unavailable

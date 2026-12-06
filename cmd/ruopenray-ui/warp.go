@@ -108,11 +108,46 @@ func validateWarpAddress(raw string, wantV6 bool) error {
 	return nil
 }
 
+func isValidWarpHostname(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	if trimmed == "" || len(trimmed) > 253 {
+		return false
+	}
+	labels := strings.Split(trimmed, ".")
+	allNumeric := true
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+			isDigit := ch >= '0' && ch <= '9'
+			if isAlpha {
+				allNumeric = false
+			}
+			if !isAlpha && !isDigit && ch != '-' {
+				return false
+			}
+		}
+	}
+	return !allNumeric
+}
+
 func validateWarpEndpoint(raw string) error {
 	clean := strings.TrimSpace(raw)
 	host, portStr, err := net.SplitHostPort(clean)
-	if err != nil || strings.TrimSpace(host) == "" {
+	if err != nil || host == "" || strings.TrimSpace(host) != host {
 		return fmt.Errorf("некорректный endpoint WARP (ожидается host:port): %q", clean)
+	}
+	if _, err := netip.ParseAddr(host); err != nil && !isValidWarpHostname(host) {
+		return fmt.Errorf("некорректный хост в endpoint WARP: %q", host)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {

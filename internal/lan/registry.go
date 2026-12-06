@@ -2,6 +2,7 @@ package lan
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -171,6 +172,8 @@ func UpsertDeviceEntry(dataDir string, input DeviceEntry) (DeviceEntry, []Device
 	return UpsertDeviceEntryWithOriginalID(dataDir, input, "")
 }
 
+var ErrDeviceConflict = errors.New("конфликт записи устройства")
+
 func UpsertDeviceEntryWithOriginalID(dataDir string, input DeviceEntry, originalID string) (DeviceEntry, []DeviceEntry, error) {
 	mac := NormalizeMAC(input.MAC)
 	ip := NormalizeIPv4(input.IP)
@@ -202,21 +205,22 @@ func UpsertDeviceEntryWithOriginalID(dataDir string, input DeviceEntry, original
 				break
 			}
 		}
-		if origIdx >= 0 {
-			for j := range list {
-				if j == origIdx {
-					continue
-				}
-				if list[j].ID == id || (mac != "" && list[j].MAC == mac) || (mac == "" && ip != "" && list[j].IP == ip && list[j].MAC == "") {
-					return DeviceEntry{}, nil, fmt.Errorf("устройство с таким адресом уже существует в реестре")
-				}
-			}
-			list[origIdx] = entry
-			if err := SaveDeviceRegistry(dataDir, list); err != nil {
-				return DeviceEntry{}, nil, err
-			}
-			return entry, LoadDeviceRegistry(dataDir), nil
+		if origIdx < 0 {
+			return DeviceEntry{}, nil, fmt.Errorf("%w: исходная запись устройства уже удалена", ErrDeviceConflict)
 		}
+		for j := range list {
+			if j == origIdx {
+				continue
+			}
+			if list[j].ID == id || (mac != "" && list[j].MAC == mac) || (mac == "" && ip != "" && list[j].IP == ip && list[j].MAC == "") {
+				return DeviceEntry{}, nil, fmt.Errorf("%w: устройство с таким адресом уже существует в реестре", ErrDeviceConflict)
+			}
+		}
+		list[origIdx] = entry
+		if err := SaveDeviceRegistry(dataDir, list); err != nil {
+			return DeviceEntry{}, nil, err
+		}
+		return entry, LoadDeviceRegistry(dataDir), nil
 	}
 	updated := false
 	for i := range list {

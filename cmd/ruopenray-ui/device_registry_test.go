@@ -42,10 +42,10 @@ func TestDeviceRegistryEditIPOnlyWithOriginalIDAndConflictProtection(t *testing.
 		t.Fatalf("create second failed: %d %s", rec2.Code, rec2.Body.String())
 	}
 
-	// Attempt to edit first device to conflicting IP of second -> must reject and preserve both entries intact
+	// Attempt to edit first device to conflicting IP of second -> must reject (409) and preserve both entries intact
 	recConflict := post(`{"originalId":"ip:192.168.50.41","ip":"192.168.50.42","customName":"Принтер","icon":"iot","note":"Кабинет"}`)
-	if recConflict.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 on IP conflict, got %d %s", recConflict.Code, recConflict.Body.String())
+	if recConflict.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on IP conflict, got %d %s", recConflict.Code, recConflict.Body.String())
 	}
 	var conflictResp map[string]any
 	_ = json.Unmarshal(recConflict.Body.Bytes(), &conflictResp)
@@ -62,5 +62,19 @@ func TestDeviceRegistryEditIPOnlyWithOriginalIDAndConflictProtection(t *testing.
 	}
 	if byID["ip:192.168.50.41"].CustomName != "Принтер" || byID["ip:192.168.50.42"].CustomName != "NAS" {
 		t.Fatalf("conflict damaged original entries: %+v", afterConflict)
+	}
+
+	// Regression #7 edge case: open A, delete A in another tab, then save stale card A with IP of B ->
+	// must return 409 conflict, keep B's name & note intact, and keep A deleted.
+	if _, err := lan.DeleteDeviceEntry(dir, "ip:192.168.50.41"); err != nil {
+		t.Fatal(err)
+	}
+	recDeletedOrig := post(`{"originalId":"ip:192.168.50.41","ip":"192.168.50.42","customName":"Перезаписанный Принтер","icon":"iot","note":"Не должно попасть в NAS"}`)
+	if recDeletedOrig.Code != http.StatusConflict {
+		t.Fatalf("expected 409 when originalId was already deleted, got %d %s", recDeletedOrig.Code, recDeletedOrig.Body.String())
+	}
+	afterStale := lan.LoadDeviceRegistry(dir)
+	if len(afterStale) != 1 || afterStale[0].ID != "ip:192.168.50.42" || afterStale[0].CustomName != "NAS" || afterStale[0].Note != "Хранилище" {
+		t.Fatalf("stale save after delete must preserve B intact and keep A deleted, got %+v", afterStale)
 	}
 }

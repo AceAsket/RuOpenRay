@@ -146,6 +146,16 @@ func TestWarpConfigValidationRejectsInvalidKeyAndReservedWithoutOverwriting(t *t
 		t.Fatalf("invalid reserved modified saved warp.json")
 	}
 
+	// Invalid endpoint hostname "bad host:2408" must return 400 and leave disk endpoint untouched
+	recBadEndpoint := postConfig(`{"endpoint":"bad host:2408"}`)
+	if recBadEndpoint.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid endpoint host, got %d: %s", recBadEndpoint.Code, recBadEndpoint.Body.String())
+	}
+	afterBadEndpoint, _ := os.ReadFile(s.warpStatePath())
+	if string(afterBadEndpoint) != string(origDiskBytes) {
+		t.Fatalf("invalid endpoint modified saved warp.json")
+	}
+
 	// Valid MTU change works and preserves keys & reserved
 	recMTU := postConfig(`{"mtu":1360}`)
 	if recMTU.Code != http.StatusOK {
