@@ -659,6 +659,10 @@ test('regression 0.7.5-r3 #10 & #11: >16 devices selectable in Intercept & Kill 
     firewallPendingReasons: () => [],
     firewallPolicyPreview: () => ({
       policyName: 'Список',
+      policy: 'только список',
+      ports: '80, 443',
+      warnings: [],
+      routeSets: {},
       summary: 'ok',
       traffic: 'выбранные',
       guard: { ips: [], domains: [], geoip: [], geosite: [], ext: [], invalid: [] },
