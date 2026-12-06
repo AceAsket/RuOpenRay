@@ -2454,12 +2454,12 @@ body[data-theme] .dns-servers-layout {
 
 body[data-theme] .dns-servers-layout > .dns-servers-panel {
   order: 1;
-  margin-bottom: 0;
+  margin: 0;
 }
 
 body[data-theme] .dns-servers-layout > .dns-add-panel {
   order: 2;
-  margin-bottom: 0;
+  margin: 0;
 }
 
 body[data-theme] .dns-quick-presets {
@@ -2561,11 +2561,23 @@ body[data-theme] .dns-policy-actions .btn {
   white-space: nowrap;
 }
 
+body[data-theme] .dns-bento-split {
+  margin-top: 14px;
+  align-items: start;
+}
+
 body[data-theme] .dns-bento-split .dns-policy-editor {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 10px;
   min-width: 0;
+  margin: 0;
+}
+
+body[data-theme] .dns-bento-split .dns-policy-list {
+  min-width: 0;
+  margin: 0;
 }
 
 body[data-theme] .dns-bento-split :is(input, select, textarea) {

@@ -31,10 +31,11 @@ export function firewallMapPanel(state, escapeHtml) {
     <p class="fm-explanation">Подсветка показывает схему выбранного сценария, а не трассу конкретного пакета. Условия правил, NAT, метки и policy routing могут изменить или завершить его путь.</p>
     ${snapshot.flowtables ? '<p class="fm-counter-note">В ruleset есть flowtable: ускоренный трафик может проходить мимо счётчиков показанных правил.</p>' : ''}
     ${all ? '' : `${firewallMapDiagram(state, chains, hook, scenario, e)}
+      ${firewallMapStageSpotlight(state, chains, hook, e)}
       ${firewallMapSimulator(state, chains, e)}
       ${firewallMapWalkthrough(state, chains, scenario, e)}
       <div class="fm-hook-buttons" role="group" aria-label="Этапы Netfilter">${firewallMapHooks.map(([key,label])=>`<button type="button" class="btn secondary compact ${key===hook?'fm-hook-selected':''}" data-firewall-map-hook="${key}" aria-pressed="${key===hook}">${label} <small>${firewallMapBases(chains,key).length}</small></button>`).join('')}</div>`}
-    <div class="fm-inspector-grid">
+    <div class="fm-inspector-grid" id="firewallMapInspector">
       <section class="fm-chain-browser" aria-label="Цепочки nftables">
         ${firewallMapChainBrowser(state, chains, bases, selected, hook, all, e)}
       </section>
@@ -293,6 +294,188 @@ function firewallMapDiagram(state, chains, hook, scenario, e) {
     <span class="fm-legend-state"><i class="fm-pill-sample is-live"></i>активно сейчас</span>
     <span class="fm-legend-state"><i class="fm-pill-sample is-planned"></i>точка подключения / выключено</span>
   </div></div>`;
+}
+
+function firewallMapHumanRuleDesc(rule, parsed) {
+  const comment = String(rule?.comment || '');
+  const actions = (parsed?.actions || []).join(' ');
+  if (/Handle forwarded flows/i.test(comment)) return 'Ускорение установленных транзитных соединений (flowtable)';
+  if (/Handle lan IPv4\/IPv6 forward/i.test(comment)) return 'Применение правил зоны LAN для транзитного трафика (forward_lan)';
+  if (/Handle wan IPv4\/IPv6 forward/i.test(comment)) return 'Применение правил зоны WAN для транзитного трафика (forward_wan)';
+  if (/Handle lan IPv4\/IPv6 input/i.test(comment)) return 'Разрешение и фильтрация обращений из LAN к самому роутеру (input_lan)';
+  if (/Handle wan IPv4\/IPv6 input/i.test(comment)) return 'Защита служб роутера от входящих подключений из WAN (input_wan)';
+  if (/Handle lan IPv4\/IPv6 output/i.test(comment)) return 'Исходящий трафик роутера в локальную сеть (output_lan)';
+  if (/Handle wan IPv4\/IPv6 output/i.test(comment)) return 'Исходящий трафик роутера в интернет / WAN (output_wan)';
+  if (/helper assignment/i.test(comment)) return 'Привязка сетевых хелперов (conntrack) для протоколов LAN';
+  if (/Allow loopback/i.test(comment)) return 'Разрешён внутренний локальный трафик самого роутера (lo)';
+  if (/Allow established|related/i.test(comment)) return 'Пропуск уже установленных и связанных соединений';
+  if (/Drop invalid/i.test(comment)) return 'Отбрасывание повреждённых пакетов (invalid)';
+  if (/masquerade/i.test(actions)) return 'NAT (Masquerade): подмена локальных адресов на внешний IP роутера';
+  if (/TPROXY|REDIRECT/i.test(actions)) return 'Прозрачный перехват трафика в Xray';
+  if (/QUEUE/i.test(actions)) return 'Передача пакета в очередь B4 NFQUEUE для обхода DPI';
+  if (/handle_reject/i.test(actions)) return 'Отклонение остального неразрешённого трафика (reject)';
+  return comment || (parsed?.conditions?.length ? parsed.conditions.join(' · ') : 'Любой подходящий пакет');
+}
+
+function firewallMapStageSpotlight(state, chains, hook, e) {
+  const label = firewallMapHooks.find(([name]) => name === hook)?.[1] || hook;
+  const bases = firewallMapBases(chains, hook);
+  const nonEmpty = bases.filter((c) => Array.isArray(c.rules) && c.rules.length > 0);
+  const totalRules = nonEmpty.reduce((sum, c) => sum + c.rules.length, 0);
+  const engines = firewallMapHookEngines(chains, hook);
+  const xrayActive = engines.some((eng) => eng.key === 'xray' && eng.active) || Boolean(hook === 'prerouting' && state?.firewallStatus?.active);
+  const b4Active = engines.some((eng) => eng.key === 'b4' && eng.active);
+  const awgActive = engines.some((eng) => eng.key === 'awg' && eng.active);
+  const hasFlowtables = Boolean(state?.firewallMap?.flowtables);
+  const agRedirect = Boolean(state?.adguardStatus?.clientRedirect?.enabled);
+  const xrayRunning = state?.status?.service?.running === true;
+  const b4Running = Boolean(state?.compatStatus?.b4?.running || state?.status?.b4?.running);
+  const fwAnyActive = Boolean(state?.firewallStatus?.active || firewallMapHookEngines(chains, 'prerouting').some((eng) => eng.key === 'xray' && eng.active));
+
+  const stageInfo = {
+    prerouting: {
+      summary: 'Первый этап сразу после прихода пакета из LAN или WAN — до того, как ядро решит, идёт пакет на сам роутер или дальше в интернет.',
+      facts: [
+        {
+          tone: xrayActive ? 'ok' : 'warn',
+          label: 'Перехват Xray',
+          value: xrayActive
+            ? `Активен (${String(state?.firewallStatus?.routerMode || 'TPROXY').toUpperCase()}): нужные пакеты LAN заворачиваются в Xray.`
+            : 'Выключен в firewall — пакеты LAN не попадают в Xray и идут дальше в FORWARD напрямую в WAN.'
+        },
+        {
+          tone: agRedirect ? 'ok' : 'muted',
+          label: 'DNS DNAT (:53)',
+          value: agRedirect
+            ? 'Активен: DNS-запросы устройств перенаправляются прямо в AdGuard Home.'
+            : 'Не используется: DNS идёт обычным путём через dnsmasq (этап INPUT).'
+        },
+        {
+          tone: awgActive ? 'ok' : 'muted',
+          label: 'AmneziaWG (fwmark)',
+          value: awgActive
+            ? 'Активен: трафик с нужными целями помечается для таблицы маршрутизации AWG.'
+            : 'Правил пометки для AmneziaWG сейчас нет.'
+        }
+      ]
+    },
+    input: {
+      summary: 'Сюда приходят пакеты, адресованные самому роутеру: веб-панель (:9090), SSH (:22), DNS (dnsmasq / AdGuard) и перехваченные TPROXY-соединения Xray.',
+      facts: [
+        {
+          tone: 'ok',
+          label: 'Службы роутера',
+          value: `Работают локально: ${[xrayRunning ? 'Xray' : null, state?.lanDnsStatus?.adguardLanActive ? 'AdGuard Home' : null, 'dnsmasq', 'RuOpenRay UI'].filter(Boolean).join(', ')}.`
+        },
+        {
+          tone: totalRules > 0 ? 'ok' : 'muted',
+          label: 'Фильтр OpenWrt (fw4)',
+          value: totalRules > 0
+            ? `Активно ${ruleCount(totalRules)} — разрешают доступ из LAN и защищают службы роутера со стороны WAN.`
+            : 'Специальных правил нет, действует policy по умолчанию.'
+        }
+      ]
+    },
+    forward: {
+      summary: 'Транзитный трафик, который проходит сквозь роутер из локальной сети (LAN) в интернет (WAN) или между интерфейсами без захода в программы на самом роутере.',
+      facts: [
+        {
+          tone: fwAnyActive ? 'ok' : 'warn',
+          label: 'Поток LAN → WAN',
+          value: fwAnyActive
+            ? 'Через FORWARD проходит только трафик, который не был перехвачен Xray (исключения, прямой выход, неперехватываемые порты).'
+            : 'Перехват Xray сейчас выключен — весь трафик домашних устройств проходит здесь напрямую в WAN.'
+        },
+        {
+          tone: hasFlowtables ? 'ok' : 'muted',
+          label: 'Ускорение (flowtable)',
+          value: hasFlowtables
+            ? 'Включено в OpenWrt: уже установленные соединения ускоряются в ядре и могут не отражаться в счётчиках правил.'
+            : 'Flowtable не обнаружен — каждый транзитный пакет проходит полную проверку правил.'
+        }
+      ]
+    },
+    output: {
+      summary: 'Исходящие подключения самих программ на роутере: зашифрованные туннели Xray до VPN-серверов, DoH-запросы AdGuard Home, проверки серверов и обновления.',
+      facts: [
+        {
+          tone: xrayRunning ? 'ok' : 'muted',
+          label: 'Трафик ядра Xray',
+          value: xrayRunning
+            ? 'Исходящие соединения Xray к VPN-серверам и прямые запросы идут отсюда напрямую в WAN без повторного перехвата.'
+            : 'Сервис Xray сейчас остановлен.'
+        },
+        {
+          tone: state?.lanDnsStatus?.adguardLanActive ? 'ok' : 'muted',
+          label: 'Запросы DNS роутера',
+          value: state?.lanDnsStatus?.adguardLanActive
+            ? 'AdGuard Home отправляет зашифрованные DoH-запросы от имени роутера.'
+            : 'Системные DNS-запросы уходят от dnsmasq / ОС роутера.'
+        }
+      ]
+    },
+    postrouting: {
+      summary: 'Последний этап прямо перед отправкой пакета в сеть (WAN или VPN-туннель). Здесь выполняется NAT (Masquerade) и подключаются B4 NFQUEUE / AmneziaWG.',
+      facts: [
+        {
+          tone: b4Active ? 'warn' : 'muted',
+          label: 'B4 DPI (NFQUEUE)',
+          value: b4Active
+            ? 'Очередь NFQUEUE активна: выбранный direct-b4 трафик проходит DPI-обход перед выходом в WAN.'
+            : (b4Running ? 'Сервис B4 запущен, но перехват NFQUEUE в этом хуке сейчас не активен.' : 'B4 не активен в этом хуке.')
+        },
+        {
+          tone: awgActive ? 'ok' : 'muted',
+          label: 'AmneziaWG NAT',
+          value: awgActive
+            ? 'Правила NAT / маскарадинга для туннеля AmneziaWG активны.'
+            : 'Правил AmneziaWG на этом этапе нет.'
+        },
+        {
+          tone: 'ok',
+          label: 'Выход в WAN (NAT)',
+          value: totalRules > 0
+            ? `Активно ${ruleCount(totalRules)} (подмена локальных адресов LAN на внешний IP роутера).`
+            : 'Базовые цепочки пусты или NAT выполняется в дочерней таблице — действует policy по умолчанию.'
+        }
+      ]
+    }
+  }[hook] || { summary: 'Этап обработки пакета в Netfilter.', facts: [] };
+
+  const ruleRows = nonEmpty.flatMap((chain) => chain.rules.slice(0, 4).map((rule) => {
+    const parsed = firewallMapRuleText(rule);
+    const human = firewallMapHumanRuleDesc(rule, parsed);
+    const act = parsed.actions.length ? parsed.actions.join(', ') : 'продолжить';
+    return `<li class="fm-spot-rule">
+      <button type="button" class="fm-walk-chain-link" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-scroll-inspector="1">${e(chain.table)}/${e(chain.name)}</button>
+      <span class="fm-spot-rule-text">${e(human)}</span>
+      <strong class="fm-walk-act">→ ${e(act)}</strong>
+    </li>`;
+  }));
+
+  return `<section class="fm-stage-spotlight" aria-label="Что происходит на этапе ${e(hook.toUpperCase())}">
+    <div class="fm-spot-head">
+      <div class="fm-spot-title">
+        <span class="fm-spot-badge">${e(hook.toUpperCase())}</span>
+        <div>
+          <h3>${e(label)} — что здесь происходит</h3>
+          <p>${e(stageInfo.summary)}</p>
+        </div>
+      </div>
+      <div class="split-actions">
+        <button type="button" class="btn secondary compact" data-firewall-map-scroll-inspector="1">Правила nftables (${totalRules}) ↓</button>
+      </div>
+    </div>
+    <div class="fm-spot-facts">
+      ${stageInfo.facts.map((fact) => `<article class="fm-spot-fact is-${fact.tone}">
+        <strong>${e(fact.label)}</strong>
+        <span>${e(fact.value)}</span>
+      </article>`).join('')}
+    </div>
+    ${ruleRows.length
+      ? `<div class="fm-spot-rules-box"><span class="fm-spot-rules-title">Что срабатывает сейчас на этом этапе (${ruleCount(totalRules)}):</span><ul class="fm-spot-rules">${ruleRows.join('')}</ul></div>`
+      : `<p class="fm-spot-empty">В этом хуке сейчас нет активных правил nftables (${chainCount(bases.length)} с policy по умолчанию).</p>`}
+  </section>`;
 }
 
 function firewallMapWalkthrough(state, chains, scenario, e) {
