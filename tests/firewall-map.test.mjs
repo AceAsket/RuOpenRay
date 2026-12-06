@@ -256,7 +256,7 @@ test('firewall map formats bitwise masks and nfproto cleanly and groups stage sp
   assert.match(parsedV6.conditions.join(' · '), /Семейство == IPv6/);
 
   const state = fixture();
-  state.firewallMap.chains[1].rules = [
+  state.firewallMap.chains[2].rules = [
     { handle: '10', comment: 'RuOpenRay DNAT reply bypass', expr: [{ return: null }], packets: '88', targets: [] },
   ];
   state.firewallMap.chains.push(
