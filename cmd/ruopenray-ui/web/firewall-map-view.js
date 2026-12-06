@@ -50,11 +50,60 @@ export function firewallMapPanel(state, escapeHtml) {
   </section>`;
 }
 
+function firewallMapHookEngines(allChains, hook) {
+  const byId = new Map(allChains.map((c) => [c.id, c]));
+  const bases = firewallMapBases(allChains, hook);
+  const visited = new Set();
+  const stack = [...bases];
+  const active = { xray: false, b4: false, awg: false };
+  while (stack.length) {
+    const chain = stack.pop();
+    if (!chain || visited.has(chain.id)) continue;
+    visited.add(chain.id);
+    const tbl = String(chain.table || '');
+    const name = String(chain.name || '');
+    if (/(?:^|_)b4(?:_|$)|b4_tp/i.test(tbl) || /(?:^|_)b4(?:_|$)/i.test(name)) active.b4 = true;
+    if (/awg|amnezia/i.test(tbl) || /awg|amnezia/i.test(name)) active.awg = true;
+    if (tbl === 'ruopenray') active.xray = true;
+    for (const rule of Array.isArray(chain.rules) ? chain.rules : []) {
+      const exprs = Array.isArray(rule.expr) ? rule.expr : [];
+      for (const expr of exprs) {
+        if (!expr || typeof expr !== 'object') continue;
+        if ('tproxy' in expr || 'redirect' in expr) active.xray = true;
+        if ('queue' in expr) active.b4 = true;
+      }
+      const raw = exprs.length ? JSON.stringify(exprs) : '';
+      if (raw.includes('1375731712') || /"awg|ruopenray-awg/i.test(raw)) active.awg = true;
+      for (const target of Array.isArray(rule.targets) ? rule.targets : []) {
+        if (target?.id && byId.has(target.id) && !visited.has(target.id)) stack.push(byId.get(target.id));
+      }
+    }
+  }
+  const planned = {
+    prerouting: ['xray', 'awg'],
+    postrouting: ['b4', 'awg'],
+    forward: [],
+    input: [],
+    output: []
+  }[hook] || [];
+  const meta = {
+    xray: { label: 'Xray', tip: 'Xray: перехват TPROXY / REDIRECT' },
+    b4: { label: 'B4', tip: 'B4: DPI-обход через NFQUEUE' },
+    awg: { label: 'AWG', tip: 'AmneziaWG: fwmark 0x52000000 / NAT' }
+  };
+  const order = ['xray', 'b4', 'awg'];
+  return order
+    .filter((key) => active[key] || planned.includes(key))
+    .map((key) => ({ key, ...meta[key], active: active[key] }));
+}
+
 function firewallMapDiagram(chains, hook, scenario, e) {
   const route = (d, active) => `<path class="fm-route ${active?'is-active':''}" d="${d}" marker-end="url(#fm-arrow-${active?'active':'muted'})"/>`;
-  const endpoint = (x, y, w, label, active) => `<g class="fm-endpoint ${active?'is-active':''}">
-    <rect x="${x}" y="${y-18}" width="${w}" height="36" rx="18"/>
-    <text x="${x+w/2}" y="${y+4.5}">${label}</text></g>`;
+  const endpoint = (x, y, w, label, sub, tip, active) => `<g class="fm-endpoint ${active?'is-active':''}">
+    <title>${e(tip)}</title>
+    <rect x="${x}" y="${y-23}" width="${w}" height="46" rx="14"/>
+    <text x="${x+w/2}" y="${y-3}" class="fm-endpoint-title">${label}</text>
+    <text x="${x+w/2}" y="${y+13}" class="fm-endpoint-sub">${sub}</text></g>`;
   const lan = scenario !== firewallMapScenarios.output;
   const isInput = scenario === firewallMapScenarios.input;
   const isForward = scenario === firewallMapScenarios.forward;
@@ -62,45 +111,65 @@ function firewallMapDiagram(chains, hook, scenario, e) {
   const stage = (key, x, y) => {
     const rows = firewallMapBases(chains, key);
     const rulesTotal = rows.reduce((sum, c) => sum + c.rules.length, 0);
-    const hasManaged = rows.some((c) => c.table === 'ruopenray');
+    const engines = firewallMapHookEngines(chains, key);
     const selected = hook === key;
     const active = scenario.hooks.includes(key);
     const label = firewallMapHooks.find(([name]) => name === key)?.[1] || key;
+    const chipW = 46;
+    const chipGap = 6;
+    const totalChipW = engines.length ? engines.length * chipW + (engines.length - 1) * chipGap : 0;
+    const chipStartX = x - totalChipW / 2;
+    const chips = engines.map((eng, idx) => {
+      const cx = chipStartX + idx * (chipW + chipGap);
+      return `<g class="fm-engine-chip is-${eng.key} ${eng.active ? 'is-live' : 'is-planned'}">
+        <title>${e(eng.tip)} (${eng.active ? 'активно в nftables' : 'точка подключения'})</title>
+        <rect x="${cx}" y="${y+20}" width="${chipW}" height="18" rx="9"/>
+        <text x="${cx + chipW / 2}" y="${y+32}">${eng.label}</text>
+      </g>`;
+    }).join('');
     return `<g class="fm-stage ${selected?'is-selected':''} ${active?'is-active':''}" role="button" tabindex="0" data-firewall-map-hook="${key}" aria-pressed="${selected}" aria-label="${label}: ${chainCount(rows.length)}">
       <title>${e(label)}: открыть действующие цепочки</title>
-      <rect class="fm-stage-box" x="${x-90}" y="${y-37}" width="180" height="74" rx="12"/>
-      ${selected || active ? `<rect class="fm-stage-bar" x="${x-74}" y="${y-37}" width="148" height="3" rx="1.5"/>` : ''}
-      ${hasManaged ? `<circle class="fm-stage-managed-dot" cx="${x+76}" cy="${y-22}" r="4"><title>Есть цепочка RuOpenRay</title></circle>` : ''}
-      <text x="${x}" y="${y-13}" class="fm-stage-code">${key.toUpperCase()}</text>
-      <text x="${x}" y="${y+5}" class="fm-stage-title">${label}</text>
-      <text x="${x}" y="${y+24}" class="fm-stage-count">${chainCount(rows.length)} · ${ruleCount(rulesTotal)}</text>
+      <rect class="fm-stage-box" x="${x-94}" y="${y-44}" width="188" height="88" rx="12"/>
+      ${selected || active ? `<rect class="fm-stage-bar" x="${x-78}" y="${y-44}" width="156" height="3" rx="1.5"/>` : ''}
+      <text x="${x}" y="${y-22}" class="fm-stage-code">${key.toUpperCase()}</text>
+      <text x="${x}" y="${y-4}" class="fm-stage-title">${label}</text>
+      <text x="${x}" y="${y+12}" class="fm-stage-count">${chainCount(rows.length)} · ${ruleCount(rulesTotal)}</text>
+      ${chips}
     </g>`;
   };
-  return `<div class="fm-diagram-scroll" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали"><svg class="fm-diagram" viewBox="0 0 1040 364" role="group" aria-label="Основные этапы обработки IP-пакета">
+  return `<div class="fm-diagram-scroll" tabindex="0" role="region" aria-label="Схема Netfilter, прокручивается по горизонтали"><svg class="fm-diagram" viewBox="0 0 1100 404" role="group" aria-label="Основные этапы обработки IP-пакета">
     <defs>${['active','muted'].map(kind=>`<marker id="fm-arrow-${kind}" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="6.2" refY="4" orient="auto"><path class="fm-arrow-${kind}" d="M0.8 1.2 L6.8 4 L0.8 6.8 L2.1 4 Z"/></marker>`).join('')}</defs>
-    ${route('M108 74 H147', lan)}
-    ${route('M332 74 H377', lan)}
-    ${route('M526 74 H577', isInput)}
-    ${route('M762 74 H913', isInput)}
-    ${route('M454 93 V152', isForward)}
-    ${route('M544 194 H663', isForward)}
-    ${route('M848 194 H913', !isInput)}
-    ${route('M116 304 H147', isOutput)}
-    ${route('M332 304 H746 Q758 304 758 292 V236', isOutput)}
+    ${route('M150 82 H187', lan)}
+    ${route('M380 82 H421', lan)}
+    ${route('M570 82 H617', isInput)}
+    ${route('M810 82 H929', isInput)}
+    ${route('M498 105 V165', isForward)}
+    ${route('M592 214 H687', isForward)}
+    ${route('M880 214 H929', !isInput)}
+    ${route('M150 336 H187', isOutput)}
+    ${route('M380 336 H774 Q786 336 786 324 V263', isOutput)}
     <g class="fm-routing-node ${lan?'is-active':''}">
-      <rect class="fm-routing-choice" x="382" y="55" width="144" height="38" rx="19"/>
-      <text x="454" y="78" class="fm-routing-label">Выбор маршрута</text>
+      <rect class="fm-routing-choice" x="426" y="59" width="144" height="46" rx="23"/>
+      <text x="498" y="78" class="fm-routing-label">Выбор маршрута</text>
+      <text x="498" y="94" class="fm-routing-sub">ip rule · Xray / AWG</text>
     </g>
-    ${endpoint(24, 74, 84, 'LAN', lan)}
-    ${endpoint(918, 74, 98, 'Роутер', isInput)}
-    ${endpoint(918, 194, 98, 'Сеть', !isInput)}
-    ${endpoint(24, 304, 92, 'Роутер', isOutput)}
-    ${stage('prerouting', 242, 74)}
-    ${stage('input', 672, 74)}
-    ${stage('forward', 454, 194)}
-    ${stage('postrouting', 758, 194)}
-    ${stage('output', 242, 304)}
-  </svg></div>`;
+    ${endpoint(18, 82, 132, 'LAN', 'устройства', 'Клиенты локальной сети (телефоны, ПК, ТВ)', lan)}
+    ${endpoint(934, 82, 148, 'Службы роутера', 'Xray · DNS · UI', 'Трафик в локальные процессы роутера: перехват Xray, AdGuard/dnsmasq, SSH, веб-панель', isInput)}
+    ${endpoint(934, 214, 148, 'WAN / Сеть', 'интернет · VPN', 'Выходной интерфейс роутера: провайдер или VPN-туннель', !isInput)}
+    ${endpoint(18, 336, 132, 'Процессы роутера', 'Xray · DNS · ОС', 'Исходящие соединения самого роутера: туннель Xray к серверу, запросы DNS, обновления', isOutput)}
+    ${stage('prerouting', 286, 82)}
+    ${stage('input', 716, 82)}
+    ${stage('forward', 498, 214)}
+    ${stage('postrouting', 786, 214)}
+    ${stage('output', 286, 336)}
+  </svg>
+  <div class="fm-diagram-legend" aria-label="Обозначения компонентов на схеме">
+    <span class="fm-legend-item"><i class="fm-dot is-xray"></i><strong>Xray</strong> TPROXY / REDIRECT</span>
+    <span class="fm-legend-item"><i class="fm-dot is-b4"></i><strong>B4</strong> NFQUEUE DPI</span>
+    <span class="fm-legend-item"><i class="fm-dot is-awg"></i><strong>AWG</strong> fwmark 0x52000000 / NAT</span>
+    <span class="fm-legend-state"><i class="fm-pill-sample is-live"></i>активно в nftables</span>
+    <span class="fm-legend-state"><i class="fm-pill-sample is-planned"></i>точка подключения</span>
+  </div></div>`;
 }
 
 function firewallMapChainDetail(state, chain, e) {

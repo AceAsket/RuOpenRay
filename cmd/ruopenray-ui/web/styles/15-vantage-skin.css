@@ -2611,23 +2611,59 @@ body[data-theme] .profile-config-card {
   overflow: visible;
 }
 
-/* Setup Wizard ("Быстрый запуск"): compact single-bar stepper header */
-body[data-theme] .setup-rail-bar {
-  display: flex;
-  flex-wrap: wrap;
+/* Setup Wizard ("Быстрый запуск"): wide 3-step stepper left + compact progress & tools right */
+body[data-theme] .setup-guide-rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(270px, 340px);
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
 }
 
-body[data-theme] .setup-rail-bar .setup-stepper {
-  flex: 1 1 560px;
+body[data-theme] .setup-guide-rail .setup-stepper {
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+body[data-theme] .setup-rail-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
+}
+
+body[data-theme] .setup-rail-side .setup-step-summary {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--s2);
+}
+
+body[data-theme] .setup-rail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body[data-theme] .setup-rail-actions .btn {
+  flex: 1 1 auto;
 }
 
 body[data-theme] .setup-stepper :is(strong, span, small) {
   overflow-wrap: normal;
   word-break: normal;
+}
+
+@media (max-width: 980px) {
+  body[data-theme] .setup-guide-rail {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 body[data-theme] .setup-connection-card strong,
