@@ -40,34 +40,31 @@ export function createDiagnosticsView(deps) {
     };
     const activeView = views[state.diagnosticsView] ? state.diagnosticsView : 'chain';
     return `
-      <section class="diagnostics-overview">
+      <section class="diagnostics-overview diagnostics-strip">
         <div class="diagnostics-overview-copy">
-          <span>Центр диагностики</span>
           <h2>Проверка работы RuOpenRay</h2>
-          <p>Начните с общей проверки подключения. DPI, трафик, домены и журнал нужны для точечного поиска проблемы.</p>
+          <p>Общая проверка цепочки подключения, DPI, TLS, трафика, доменов и логов.</p>
         </div>
         <div class="diagnostics-overview-actions">
           <div class="diagnostics-server-health ${checks.length && alive === checks.length ? 'ok' : checks.length ? 'warn' : ''}">
             <strong>${checks.length ? `${alive}/${checks.length}` : '—'}</strong>
             <span>${checks.length ? 'серверов доступны' : 'серверы не проверялись'}</span>
           </div>
-          <a class="btn secondary" href="/api/diagnostics/package" download>Скачать отчёт</a>
+          <a class="btn secondary compact" href="/api/diagnostics/package" download>Скачать отчёт</a>
         </div>
       </section>
 
-      <section class="panel diagnostic-switcher">
-        <div class="segmented diagnostics-tabs" aria-label="Режим диагностики">
-          ${[
-            ['chain', 'Проверка'],
-            ['dpi', 'DPI'],
-            ['tls', 'TLS'],
-            ['traffic', 'Трафик'],
-            ['domains', 'Домены'],
-            ['sni', 'SNI'],
-            ['live', 'Журнал Xray']
-          ].map(([value, label]) => `<button type="button" class="${activeView === value ? 'active' : ''}" data-diagnostics-view="${value}">${label}</button>`).join('')}
-        </div>
-      </section>
+      <div class="diagnostics-tabs" role="tablist" aria-label="Режим диагностики">
+        ${[
+          ['chain', 'Проверка'],
+          ['dpi', 'DPI'],
+          ['tls', 'TLS'],
+          ['traffic', 'Трафик'],
+          ['domains', 'Домены'],
+          ['sni', 'SNI'],
+          ['live', 'Журнал Xray']
+        ].map(([value, label]) => `<button type="button" role="tab" aria-selected="${activeView === value ? 'true' : 'false'}" class="${activeView === value ? 'active' : ''}" data-diagnostics-view="${value}">${label}</button>`).join('')}
+      </div>
 
       ${views[activeView]()}
     `;

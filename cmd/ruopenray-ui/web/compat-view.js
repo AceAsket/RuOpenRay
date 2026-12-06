@@ -122,14 +122,14 @@ export function createCompatView({ state, escapeHtml, pageUrl = globalThis.locat
     const sections = [['overview', 'Обзор'], ['b4', 'B4'], ['adguard', 'AdGuard Home'], ['amnezia', 'AmneziaWG']];
     const view = sections.some(([value]) => value === state.compatView) ? state.compatView : 'overview';
     const tabPage = (content) => `<div class="compat-page">
-      <div class="routing-subnav compat-tabs" role="tablist" aria-label="Разделы интеграций">
+      <div class="compat-tabs" role="tablist" aria-label="Разделы интеграций">
         ${sections.map(([value, label]) => `<button type="button" id="compat-tab-${value}" role="tab" aria-selected="${view === value}" aria-controls="compat-panel-${value}" class="${view === value ? 'active' : ''}" data-compat-view="${value}">${label}</button>`).join('')}
       </div>
       <div class="compat-tab-panel" id="compat-panel-${view}" role="tabpanel" aria-labelledby="compat-tab-${view}">${content}</div>
     </div>`;
     if (view === 'b4') return tabPage(`${b4Panel({ state, escapeHtml, pageUrl })}${b4Section(compat)}`);
     if (view === 'adguard') return tabPage(`${adguardSettings(state, escapeHtml, pageUrl)}${adguardSection(compat)}`);
-    if (view === 'amnezia') return tabPage(amneziaPanel());
+    if (view === 'amnezia') return tabPage(amneziaPanel({ embedded: true }));
     const adguard = compat.adguardHome || adguardFallback;
     const adguardStatus = state.adguardStatus || {};
     const adguardFound = Boolean(adguardStatus.configured || adguard.available || adguard.configPath);

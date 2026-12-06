@@ -318,9 +318,14 @@ export function createServerModeView({ state, escapeHtml }) {
             ${serverIssues.length ? `<div class="server-mode-awg-plan-issues compact">
               ${serverIssues.map((issue) => `<span class="${escapeHtml(issue.severity || 'warning')}">${escapeHtml(issue.title || 'AWG')}</span>`).join('')}
             </div>` : ''}
-            <label class="server-mode-export-field"><span>Config path</span><input class="input" readonly value="${escapeHtml(server.configPath || '')}"></label>
-            <label class="server-mode-export-field"><span>AWG config preview</span><textarea class="input" readonly rows="8">${escapeHtml(server.configRedacted || server.config || '')}</textarea></label>
-            <label class="server-mode-export-field"><span>Команды запуска</span><textarea class="input" readonly rows="7">${escapeHtml(commands)}</textarea></label>
+            <details class="settings-advanced-details server-mode-awg-plan-details">
+              <summary><span><strong>Конфигурация и команды запуска</strong><em>${escapeHtml(server.configPath || 'awg.conf')}</em></span><b>Открыть</b></summary>
+              <div class="settings-advanced-body">
+                <label class="server-mode-export-field"><span>Config path</span><input class="input" readonly value="${escapeHtml(server.configPath || '')}"></label>
+                <label class="server-mode-export-field"><span>AWG config preview</span><textarea class="input" readonly rows="8">${escapeHtml(server.configRedacted || server.config || '')}</textarea></label>
+                <label class="server-mode-export-field"><span>Команды запуска</span><textarea class="input" readonly rows="7">${escapeHtml(commands)}</textarea></label>
+              </div>
+            </details>
           </article>`;
         }).join('')}
       </div>
@@ -559,11 +564,12 @@ export function createServerModeView({ state, escapeHtml }) {
     const xray = array(model.xray);
     const awg = array(model.awg);
     const preview = state.serverModePreview;
+    const hasServers = Boolean(xray.length || awg.length);
     return `<section class="panel server-mode-panel">
       <div class="section-head">
         <div>
           <h2>Входящие подключения</h2>
-          <p>Настройте собственный Xray Reality или AmneziaWG-сервер и отдельно решите, что увидит каждый клиент.</p>
+          <p>Собственный Xray Reality или AmneziaWG-сервер с раздельным контролем доступа каждого клиента.</p>
         </div>
         <div class="actions">
           <button class="btn secondary" type="button" data-action="refreshServerMode">Обновить</button>
@@ -572,22 +578,27 @@ export function createServerModeView({ state, escapeHtml }) {
           <button class="btn" type="button" data-action="applyServerMode">Применить Xray</button>
         </div>
       </div>
-      <div class="server-mode-hero">
+      <div class="server-mode-hero ${hasServers ? 'is-compact' : ''}">
         <div class="server-mode-hero-settings">
           ${checkbox('enabled', model.enabled, 'Серверный режим включен')}
           ${checkbox('monitorClients', model.monitorClients !== false, 'Показывать трафик клиентов')}
-          <p>Без дополнительных разрешений клиент видит только интернет. LAN, роутер и его DNS закрыты.</p>
+          <p>По умолчанию клиент видит только интернет — LAN, роутер и его DNS закрыты.</p>
         </div>
-        <div class="server-mode-steps" aria-label="Порядок настройки">
+        ${hasServers ? '' : `<div class="server-mode-steps" aria-label="Порядок настройки">
           <article><span>1</span><div><strong>Добавьте сервер</strong><small>Xray Reality или AmneziaWG</small></div></article>
           <article><span>2</span><div><strong>Создайте клиентов</strong><small>Выберите интернет и доступ в LAN</small></div></article>
           <article><span>3</span><div><strong>Проверьте и запустите</strong><small>WAN-порты открываются отдельно</small></div></article>
-        </div>
+        </div>`}
       </div>
+      ${preview ? `<div class="notice ${preview.ok ? 'ok' : 'warn'}"><strong>${preview.ok ? 'Preview готов' : 'Preview требует внимания'}</strong><span>${escapeHtml(preview.error || preview.restart?.message || 'Xray config был проверен без перезапуска сервиса.')}</span></div>` : ''}
+      ${issueList(preflight, model)}
+      ${clientExportPanel()}
+      ${awgClientExportPanel()}
+      ${hasServers ? managedStats() : ''}
       <div class="server-mode-toolbar server-mode-onboarding">
         <div>
-          <strong>${xray.length || awg.length ? 'Входящие серверы' : 'Добавьте первый входящий сервер'}</strong>
-          <span>${xray.length || awg.length ? 'Настройте адрес, создайте клиентов и выберите их доступ.' : 'Xray Reality — универсальная ссылка подключения. AmneziaWG — отдельный быстрый UDP-туннель с client.conf.'}</span>
+          <strong>${hasServers ? 'Входящие серверы' : 'Добавьте первый входящий сервер'}</strong>
+          <span>${hasServers ? 'Настройте адрес, создайте клиентов и выберите их доступ.' : 'Xray Reality — универсальная ссылка подключения. AmneziaWG — быстрый UDP-туннель с client.conf.'}</span>
         </div>
         <div class="server-mode-row-actions">
           <button class="btn" type="button" data-action="addServerModeXrayInbound">Добавить Xray Reality</button>
@@ -598,15 +609,12 @@ export function createServerModeView({ state, escapeHtml }) {
         ${xray.length ? xray.map((inbound, index) => inboundCard(inbound, index)).join('') : ''}
         ${awg.length ? awg.map((server, index) => awgCard(server, index)).join('') : ''}
       </div>
-      ${managedStats()}
-      ${securityPanel(model)}
+      <div class="ui-bento-grid server-mode-ops-bento">
+        ${securityPanel(model)}
+        ${hasServers ? firewallPanel() : ''}
+      </div>
       ${clientTrafficPanel()}
-      ${clientExportPanel()}
-      ${awgClientExportPanel()}
-      ${issueList(preflight, model)}
       ${awgPlanPanel()}
-      ${xray.length || awg.length ? firewallPanel() : ''}
-      ${preview ? `<div class="notice ${preview.ok ? 'ok' : 'warn'}"><strong>${preview.ok ? 'Preview готов' : 'Preview требует внимания'}</strong><span>${escapeHtml(preview.error || preview.restart?.message || 'Xray config был проверен без перезапуска сервиса.')}</span></div>` : ''}
     </section>`;
   }
 

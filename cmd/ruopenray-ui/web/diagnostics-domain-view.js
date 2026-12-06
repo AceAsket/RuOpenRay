@@ -611,9 +611,8 @@ function diagnosticsDomainMonitorView() {
       </div>
       <div class="domain-monitor-state ${running ? 'running' : 'stopped'}">
         <strong>${running ? 'SNI-монитор запущен' : 'SNI-монитор остановлен'}</strong>
-        <span>${escapeHtml(monitor?.hint || 'Запуск включает сбор и чтение SNI/domain событий, остановка выключает мониторинг.')}</span>
+        <span>${escapeHtml(monitor?.hint || (running ? 'Читает access/DNS-логи для живых событий; для постоянной работы лучше выключить после проверки.' : 'Запуск включает сбор и чтение SNI/domain событий, остановка выключает мониторинг.'))}</span>
       </div>
-      ${running ? `<div class="settings-warning compact"><strong>Логи Xray</strong><span>Монитор читает access/DNS-логи для живых событий. Для постоянной работы выключите монитор и подробное логирование после проверки.</span></div>` : ''}
       ${domainMonitorStatusPanel()}
       <section class="stats route-stats domain-monitor-stats">
         ${stat('Источник', monitorSourceLabel(), `${monitor?.running ? 'монитор запущен' : 'лог-файл'}${sourcePath}`)}
@@ -633,9 +632,6 @@ function diagnosticsDomainMonitorView() {
         <input id="domainMonitorQuery" value="${escapeHtml(state.domainMonitorQuery)}" placeholder="Найти домен, устройство или протокол" />
         ${domainProbeTargetSelectHtml()}
         <button class="btn secondary compact" data-domain-clear-filter ${filterActive ? '' : 'disabled'}>Очистить фильтр</button>
-        ${state.domainMonitorMode === 'domains' || state.domainMonitorMode === 'devices'
-          ? `<button class="btn secondary compact ${state.busyAction === 'refreshDomainMonitor' ? 'is-busy' : ''}" data-action="refreshDomainMonitor" ${state.busyAction === 'refreshDomainMonitor' ? 'disabled' : ''}>${state.busyAction === 'refreshDomainMonitor' ? 'Обновляю...' : 'Обновить'}</button>`
-          : ''}
         <div class="segmented compact">
           ${[
             ['hits', 'По частоте'],

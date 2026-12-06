@@ -467,44 +467,46 @@ function dnsPoliciesSection(dns) {
         <article><span>Порядок</span><strong>сверху вниз</strong><small>как во вкладке «Серверы»</small></article>
       </div>
 
-      <div class="settings-warning compact">
+      <div class="settings-warning compact" data-help-fold="1">
         <strong>Как это работает</strong>
-        <span>Xray сначала ищет DNS-сервер, у которого в domains есть совпадение: domain:openai.com, geosite:youtube, geoip:ru или ext:"file.dat:list". Если совпадений нет, используется обычный порядок dns.servers.</span>
+        <span>Xray сначала ищет DNS-сервер с совпадением в domains (domain:, geosite:, geoip:, ext:), иначе берёт общий порядок dns.servers.</span>
       </div>
 
-      <div class="dns-policy-editor">
-        <div class="form-row">
-          <label>DNS-сервер</label>
-          <select id="dnsPolicyServer" ${servers.length ? '' : 'disabled'}>
-            ${servers.map((server, index) => {
-              const info = describeDnsServer(server);
-              return `<option value="${index}" ${index === safeIndex ? 'selected' : ''}>${index + 1}. ${escapeHtml(info.address)}</option>`;
-            }).join('')}
-          </select>
+      <div class="ui-bento-grid dns-bento-split">
+        <div class="dns-policy-editor">
+          <div class="form-row">
+            <label>DNS-сервер</label>
+            <select id="dnsPolicyServer" ${servers.length ? '' : 'disabled'}>
+              ${servers.map((server, index) => {
+                const info = describeDnsServer(server);
+                return `<option value="${index}" ${index === safeIndex ? 'selected' : ''}>${index + 1}. ${escapeHtml(info.address)}</option>`;
+              }).join('')}
+            </select>
+          </div>
+          <div class="form-row dns-policy-domains-row">
+            <label>Домены и категории для этого DNS</label>
+            <textarea id="dnsPolicyDomains" ${servers.length ? '' : 'disabled'} placeholder="domain:openai.com&#10;geosite:youtube&#10;geoip:ru&#10;ext:&quot;custom.dat:list&quot;">${escapeHtml(editorValue || '')}</textarea>
+          </div>
+          <div class="dns-policy-actions">
+            <button class="btn" data-action="saveDnsPolicy" ${servers.length ? '' : 'disabled'}>Сохранить политику</button>
+            <button class="btn secondary" data-action="clearDnsPolicy" ${servers.length ? '' : 'disabled'}>Очистить для DNS</button>
+          </div>
         </div>
-        <div class="form-row dns-policy-domains-row">
-          <label>Домены и категории для этого DNS</label>
-          <textarea id="dnsPolicyDomains" ${servers.length ? '' : 'disabled'} placeholder="domain:openai.com&#10;geosite:youtube&#10;geoip:ru&#10;ext:&quot;custom.dat:list&quot;">${escapeHtml(editorValue || '')}</textarea>
-        </div>
-        <div class="dns-policy-actions">
-          <button class="btn" data-action="saveDnsPolicy" ${servers.length ? '' : 'disabled'}>Сохранить политику</button>
-          <button class="btn secondary" data-action="clearDnsPolicy" ${servers.length ? '' : 'disabled'}>Очистить для DNS</button>
-        </div>
-      </div>
 
-      <div class="dns-policy-list">
-        ${policyServers.map(({ index, info }) => `<article class="dns-policy-row">
-          <div class="dns-policy-order">${index + 1}</div>
-          <div class="dns-policy-main">
-            <strong>${escapeHtml(info.address)}</strong>
-            <span>${escapeHtml(info.network || (info.address.startsWith('https://') ? 'https' : 'dns'))}</span>
-          </div>
-          <div class="dns-policy-chips">
-            ${(info.domains || []).slice(0, 8).map((domain) => `<span class="dns-policy-chip"><small>${escapeHtml(dnsPolicyKind(domain))}</small>${escapeHtml(dnsPolicyDisplay(domain))}</span>`).join('')}
-            ${(info.domains || []).length > 8 ? `<span class="dns-policy-chip more">+${info.domains.length - 8}</span>` : ''}
-          </div>
-          <button class="btn secondary" type="button" data-dns-policy-edit="${index}">Править</button>
-        </article>`).join('') || '<p class="muted">Пока нет DNS-политик. Все DNS-серверы работают как общий список fallback.</p>'}
+        <div class="dns-policy-list">
+          ${policyServers.map(({ index, info }) => `<article class="dns-policy-row">
+            <div class="dns-policy-order">${index + 1}</div>
+            <div class="dns-policy-main">
+              <strong>${escapeHtml(info.address)}</strong>
+              <span>${escapeHtml(info.network || (info.address.startsWith('https://') ? 'https' : 'dns'))}</span>
+            </div>
+            <div class="dns-policy-chips">
+              ${(info.domains || []).slice(0, 8).map((domain) => `<span class="dns-policy-chip"><small>${escapeHtml(dnsPolicyKind(domain))}</small>${escapeHtml(dnsPolicyDisplay(domain))}</span>`).join('')}
+              ${(info.domains || []).length > 8 ? `<span class="dns-policy-chip more">+${info.domains.length - 8}</span>` : ''}
+            </div>
+            <button class="btn secondary compact" type="button" data-dns-policy-edit="${index}">Править</button>
+          </article>`).join('') || '<p class="muted">Пока нет DNS-политик. Все DNS-серверы работают как общий список fallback.</p>'}
+        </div>
       </div>
     </section>
   `;
@@ -520,37 +522,41 @@ function dnsHostsSection(dns) {
           <button class="btn secondary ${state.configTesting ? 'is-busy' : ''}" data-action="test" ${state.configTesting || state.configApplying ? 'disabled' : ''}>${state.configTesting ? 'Проверяю...' : 'Проверить черновик'}</button>
         </div>
       </div>
-      <div class="dns-host-form">
-        <div class="form-row">
-          <label>Домен</label>
-          <input id="dnsHostName" value="${escapeHtml(state.dnsHostName)}" placeholder="example.lan" />
-        </div>
-        <div class="form-row">
-          <label>Значение</label>
-          <input id="dnsHostValue" value="${escapeHtml(state.dnsHostValue)}" placeholder="192.168.50.1 или domain:router.lan" />
-        </div>
-        <button class="btn secondary" data-action="saveDnsHost">${state.dnsHostName ? 'Сохранить host' : 'Добавить host'}</button>
-      </div>
-      <div class="dns-bootstrap-card">
-        <div>
-          <strong>Bootstrap для DoH</strong>
-          <span>Чтобы Xray не пытался резолвить встроенные DoH-пресеты через них же, добавьте фиксированные hosts-записи.</span>
-        </div>
-        <button class="btn secondary" data-action="applyDnsBootstrapHosts">Добавить bootstrap</button>
-      </div>
-      <div class="dns-hosts">
-        ${hosts
-          .map(([host, value]) => `<article class="dns-row dns-host-row">
-            <div class="dns-host-main">
-              <strong>${escapeHtml(host)}</strong>
-              <span>${escapeHtml(Array.isArray(value) ? value.join(', ') : value)}</span>
+      <div class="ui-bento-grid dns-bento-split">
+        <div class="dns-hosts-controls">
+          <div class="dns-host-form">
+            <div class="form-row">
+              <label>Домен</label>
+              <input id="dnsHostName" value="${escapeHtml(state.dnsHostName)}" placeholder="example.lan" />
             </div>
-            <span class="dns-host-actions">
-              <button class="btn secondary" data-dns-host-edit="${escapeHtml(host)}">Править</button>
-              <button class="btn secondary" data-dns-host-delete="${escapeHtml(host)}">Удалить</button>
-            </span>
-          </article>`)
-          .join('') || '<p class="muted">Локальных host-подмен нет.</p>'}
+            <div class="form-row">
+              <label>Значение</label>
+              <input id="dnsHostValue" value="${escapeHtml(state.dnsHostValue)}" placeholder="192.168.50.1 или domain:router.lan" />
+            </div>
+            <button class="btn secondary" data-action="saveDnsHost">${state.dnsHostName ? 'Сохранить host' : 'Добавить host'}</button>
+          </div>
+          <div class="dns-bootstrap-card">
+            <div>
+              <strong>Bootstrap для DoH</strong>
+              <span>Фиксированные hosts-записи, чтобы Xray не резолвил DoH-пресеты через них же.</span>
+            </div>
+            <button class="btn secondary compact" data-action="applyDnsBootstrapHosts">Добавить bootstrap</button>
+          </div>
+        </div>
+        <div class="dns-hosts">
+          ${hosts
+            .map(([host, value]) => `<article class="dns-row dns-host-row">
+              <div class="dns-host-main">
+                <strong>${escapeHtml(host)}</strong>
+                <span>${escapeHtml(Array.isArray(value) ? value.join(', ') : value)}</span>
+              </div>
+              <span class="dns-host-actions">
+                <button class="btn secondary compact" data-dns-host-edit="${escapeHtml(host)}">Править</button>
+                <button class="btn secondary compact" data-dns-host-delete="${escapeHtml(host)}">Удалить</button>
+              </span>
+            </article>`)
+            .join('') || '<p class="muted">Локальных host-подмен нет.</p>'}
+        </div>
       </div>
     </section>
   `;
@@ -586,20 +592,22 @@ function dnsAdvancedSection() {
   const target = state.lanDnsStatus?.xrayTarget || state.lanDnsStatus?.suggestedXrayTarget || `127.0.0.1#${state.dnsInboundPort || '10535'}`;
   const targetTcp = String(target).replace('#', ':');
   return `
-    ${dnsModeSection()}
-    <section class="panel dns-inbound-panel">
-      <div class="panel-title">
-        <div><h2>DNS inbound</h2><span>Xray принимает DNS на ${escapeHtml(targetTcp)}, а dnsmasq можно направить на этот порт.</span></div>
-        <div class="split-actions">
-          <button class="btn secondary ${state.busyAction === 'prepareDnsInbound' ? 'is-busy' : ''}" data-action="prepareDnsInbound" ${state.busyAction === 'prepareDnsInbound' ? 'disabled' : ''}>${state.busyAction === 'prepareDnsInbound' ? 'Готовлю...' : 'Подготовить inbound'}</button>
-          <button class="btn warning ${state.configTesting ? 'is-busy' : ''}" data-action="test" ${state.configTesting || state.configApplying ? 'disabled' : ''}>${state.configTesting ? 'Проверяю...' : 'Проверить черновик'}</button>
+    <div class="ui-bento-grid">
+      ${dnsModeSection()}
+      <section class="panel dns-inbound-panel">
+        <div class="panel-title">
+          <div><h2>DNS inbound</h2><span>Xray принимает DNS на ${escapeHtml(targetTcp)}, а dnsmasq можно направить на этот порт.</span></div>
+          <div class="split-actions">
+            <button class="btn secondary ${state.busyAction === 'prepareDnsInbound' ? 'is-busy' : ''}" data-action="prepareDnsInbound" ${state.busyAction === 'prepareDnsInbound' ? 'disabled' : ''}>${state.busyAction === 'prepareDnsInbound' ? 'Готовлю...' : 'Подготовить inbound'}</button>
+            <button class="btn warning ${state.configTesting ? 'is-busy' : ''}" data-action="test" ${state.configTesting || state.configApplying ? 'disabled' : ''}>${state.configTesting ? 'Проверяю...' : 'Проверить черновик'}</button>
+          </div>
         </div>
-      </div>
-      <div class="settings-warning">
-        <strong>dnsmasq</strong>
-        <span>После применения черновика выберите схему в блоке DNS для LAN: направить dnsmasq на Xray, внешний Pi-hole или вернуть стандартный OpenWrt resolver.</span>
-      </div>
-    </section>
+        <div class="settings-warning">
+          <strong>dnsmasq</strong>
+          <span>После применения черновика выберите схему в блоке DNS для LAN: направить dnsmasq на Xray, внешний Pi-hole или вернуть стандартный OpenWrt resolver.</span>
+        </div>
+      </section>
+    </div>
   `;
 }
 
@@ -767,7 +775,7 @@ function lanDnsSection() {
             <strong>Как избежать DNS-петли</strong>
             <span>Если AdGuard находится на роутере, укажите в нём upstream ${escapeHtml(adguardLocalTarget)}. Для отдельного устройства используйте ${escapeHtml(adguardLanTarget)}.</span>
           </div>`}
-          ${adguardFound ? `<div class="settings-warning ${adguardUsesXray ? 'ok' : ''}"><strong>${adguardUsesXray ? 'AdGuard Home уже совместим' : 'AdGuard Home найден'}</strong><span>${escapeHtml(adguard.hint || `В AdGuard Home upstream DNS укажите ${adguardLocalTarget}.`)}</span></div>` : ''}
+          ${adguardFound && !['doh-vpn', 'doh-direct'].includes(adguard.dnsPath) ? `<div class="settings-warning ${adguardUsesXray ? 'ok' : ''}"><strong>${adguardUsesXray ? 'AdGuard Home уже совместим' : 'AdGuard Home найден'}</strong><span>${escapeHtml(adguard.hint || `В AdGuard Home upstream DNS укажите ${adguardLocalTarget}.`)}</span></div>` : ''}
           ${['doh-vpn', 'doh-direct'].includes(adguard.dnsPath) ? '<p class="muted">Управление фильтрацией доступно на вкладке «Рекламорезка».</p>' : `<div class="advanced-grid three adguard-compat-modes">
             <article class="advanced-card ${adguardAfterActive ? 'active' : ''}">
               <strong>AdGuard после Xray</strong>

@@ -520,18 +520,12 @@ function serversPanel() {
   const requestedView = state.serversView === 'check' ? 'balancers' : state.serversView;
   const view = serverTabs.some(([value]) => value === requestedView) ? requestedView : 'list';
   return `
-    <section class="route-hero servers-hero">
-      <div>
-        <h2>Подключения</h2>
-        <p>Добавляйте отдельные серверы или подписки, проверяйте доступность и выбирайте основное подключение.</p>
-      </div>
-      <div class="servers-overview" aria-label="Сводка подключений">
-        <article><span>Подключения</span><strong>${proxyServers.length}</strong></article>
-        <article><span>Используются</span><strong>${stats.used}</strong></article>
-        <article class="${alive === proxyServers.length && proxyServers.length ? 'is-ok' : ''}"><span>Доступны</span><strong>${alive} из ${proxyServers.length}</strong></article>
-        <article class="servers-overview-active"><span>Основное</span><strong title="${escapeHtml(state.privacyMode ? activeName : proxyDisplayName(activeTag, state.serverMeta?.[activeTag]))}">${escapeHtml(activeName)}</strong></article>
-      </div>
-    </section>
+    <div class="servers-overview" aria-label="Сводка подключений">
+      <article><span>Подключения</span><strong>${proxyServers.length}</strong></article>
+      <article><span>Используются</span><strong>${stats.used}</strong></article>
+      <article class="${alive === proxyServers.length && proxyServers.length ? 'is-ok' : ''}"><span>Доступны</span><strong>${alive} из ${proxyServers.length}</strong></article>
+      <article class="servers-overview-active"><span>Основное</span><strong title="${escapeHtml(state.privacyMode ? activeName : proxyDisplayName(activeTag, state.serverMeta?.[activeTag]))}">${escapeHtml(activeName)}</strong></article>
+    </div>
 
     <section class="servers-nav-panel">
       <div class="routing-subnav" role="tablist" aria-label="Подменю серверов">

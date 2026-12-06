@@ -320,7 +320,6 @@ export function createAmneziaView({ state, escapeHtml }) {
                 : commandButton('checkAndStartAmnezia', 'Проверить и запустить', 'warning')}
             ${canManage && !managed ? '<button class="btn secondary" type="button" data-action="checkAmneziaPreflight">Только проверить</button>' : ''}
             ${canManage ? '<button class="btn secondary" type="button" data-action="loadAmneziaConfig">Настроить профиль</button>' : ''}
-            ${commandButton('refreshAmnezia', 'Обновить состояние')}
           </div>
           <div class="amnezia-dashboard-state">
             <span class="${checkPassed ? 'ok' : (checked ? 'warn' : '')}">${escapeHtml(preflightSummary(preflight))}</span>
@@ -574,13 +573,6 @@ AllowedIPs = 0.0.0.0/0">${escapeHtml(text)}</textarea>
     const configReady = Boolean(status.clientConfig?.exists);
     const tunnelReady = Boolean(runtimeStatus.interfaceRunning || status.running);
     return `<section class="amnezia-system-stack">
-      <div class="panel-title amnezia-system-title">
-        <div>
-          <h2>Диагностика AmneziaWG</h2>
-          <span>Подробности нужны только при проблемах с запуском или раздельной маршрутизацией.</span>
-        </div>
-      </div>
-
       <section class="panel amnezia-diagnostics-overview">
         <div class="amnezia-diagnostics-grid">
           <article class="${configReady ? 'ok' : 'warn'}"><span>Профиль</span><strong>${configReady ? 'добавлен' : 'не добавлен'}</strong><small>${escapeHtml(status.clientConfig?.name || 'нужен client.conf')}</small></article>
@@ -590,6 +582,7 @@ AllowedIPs = 0.0.0.0/0">${escapeHtml(text)}</textarea>
         </div>
       </section>
 
+      <div class="ui-bento-grid amnezia-tech-bento">
       <details class="amnezia-tech-section">
         <summary><div><strong>Способ запуска</strong><span>Модуль ядра, GL.iNet или userspace</span></div><span class="status-chip ${backendReady ? 'ok' : 'warn'}">${backendReady ? 'готов' : 'требует настройки'}</span></summary>
         <div class="amnezia-tech-section-body"><div class="amnezia-system-grid">${glinetBackendView(glinet)}${userspaceBackendView(userspace)}</div></div>
@@ -640,10 +633,12 @@ AllowedIPs = 0.0.0.0/0">${escapeHtml(text)}</textarea>
           <div class="settings-info"><strong>Основной маршрут роутера не меняется</strong><span>Через AmneziaWG пойдут только сайты, подсети или устройства, которые вы явно выбрали в сценариях.</span></div>
         </div>
       </details>
+      </div>
     </section>`;
   }
 
-  function amneziaPanel() {
+  function amneziaPanel(options = {}) {
+    const embedded = Boolean(options?.embedded);
     const status = state.amneziaStatus || state.status?.amnezia || {};
     const interfaces = array(status.interfaces);
     const routing = status.routing || {};
@@ -667,9 +662,9 @@ AllowedIPs = 0.0.0.0/0">${escapeHtml(text)}</textarea>
       : hasProfile
         ? 'Профиль сохранён. RuOpenRay проверит поддержку роутера и безопасно запустит отдельный туннель.'
         : 'Импортируйте client.conf, выберите способ использования и запустите туннель после автоматической проверки.';
-    return `<section class="amnezia-page">
+    return `<section class="amnezia-page ${embedded ? 'is-embedded' : ''}">
       ${amneziaImportDialog(clientConfig)}
-      <section class="route-hero amnezia-hero">
+      ${embedded ? '' : `<section class="route-hero amnezia-hero">
         <div>
           <span class="eyebrow">AmneziaWG</span>
           <h2>${escapeHtml(heroTitle)}</h2>
@@ -679,13 +674,13 @@ AllowedIPs = 0.0.0.0/0">${escapeHtml(text)}</textarea>
           ${commandButton('refreshAmnezia', 'Обновить статус')}
           <button class="btn secondary" type="button" data-tab-jump="routing">Открыть маршруты</button>
         </div>
-      </section>
+      </section>`}
 
       ${warningsView(status)}
 
-      <div class="segmented settings-log-levels amnezia-section-tabs" aria-label="Раздел AmneziaWG">
-        <button type="button" class="${view === 'profiles' ? 'active' : ''}" data-amnezia-view="profiles">Подключение</button>
-        <button type="button" class="${view === 'awg' ? 'active' : ''}" data-amnezia-view="awg">Диагностика</button>
+      <div class="amnezia-tabs" role="tablist" aria-label="Раздел AmneziaWG">
+        <button type="button" role="tab" aria-selected="${view === 'profiles' ? 'true' : 'false'}" class="${view === 'profiles' ? 'active' : ''}" data-amnezia-view="profiles">Подключение</button>
+        <button type="button" role="tab" aria-selected="${view === 'awg' ? 'true' : 'false'}" class="${view === 'awg' ? 'active' : ''}" data-amnezia-view="awg">Диагностика</button>
       </div>
 
       ${view === 'awg'
