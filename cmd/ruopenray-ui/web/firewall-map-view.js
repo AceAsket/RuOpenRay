@@ -63,7 +63,7 @@ function firewallMapHookEngines(allChains, hook) {
       const exprs = Array.isArray(rule.expr) ? rule.expr : [];
       for (const expr of exprs) {
         if (!expr || typeof expr !== 'object') continue;
-        if ('tproxy' in expr) active.xray = true;
+        if ('tproxy' in expr && tbl === 'ruopenray') active.xray = true;
         if ('redirect' in expr && tbl === 'ruopenray') {
           const port = Number(expr.redirect?.port);
           if (port !== 53 && port !== 10536) active.xray = true;
@@ -113,13 +113,15 @@ function firewallMapExitSummary(state, chains) {
   const awgNftLive = [...preEngines, ...postEngines].some((eng) => eng.key === 'awg' && eng.active);
 
   const xrayRunning = state?.status?.service?.running === true;
-  const fwActive = Boolean(xrayNftLive || state?.firewallStatus?.active);
+  const fwStatus = state?.firewallStatus || {};
+  const fwSelectedEmpty = String(fwStatus.deviceMode || 'all') === 'selected' && (!Array.isArray(fwStatus.devices) || fwStatus.devices.length === 0);
+  const fwActive = Boolean(xrayNftLive || fwStatus.active) && !fwSelectedEmpty;
   const activeCfg = firewallMapActiveConfig(state);
   const outbounds = Array.isArray(activeCfg?.outbounds) ? activeCfg.outbounds : [];
   const proxies = outbounds.filter((o) => o && !['freedom', 'blackhole', 'dns'].includes(String(o.protocol || '').toLowerCase()) && !/^(direct|block|dns|out-amnezia)/i.test(String(o.tag || '')));
   const balancers = Array.isArray(activeCfg?.routing?.balancers) ? activeCfg.routing.balancers : [];
   const rules = Array.isArray(activeCfg?.routing?.rules) ? activeCfg.routing.rules : [];
-  const activeTag = state?.activeServerTag || proxies[0]?.tag || '';
+  const activeTag = proxies.some((p) => p.tag === state?.activeServerTag) ? state.activeServerTag : (proxies[0]?.tag || '');
   const activeName = state?.privacyMode
     ? (proxies.length ? 'Сервер' : '')
     : (activeTag ? proxyDisplayName(activeTag, state?.serverMeta?.[activeTag]) : '');
@@ -130,7 +132,7 @@ function firewallMapExitSummary(state, chains) {
   const xraySub = xrayRunning && fwActive
     ? `${shortName || 'туннель'} · ${ruleCount(rules.length)}`
     : xrayRunning
-      ? `${shortName || 'ядро работает'} · перехват LAN выкл`
+      ? `${shortName || 'ядро работает'} · ${fwSelectedEmpty ? 'устройства не выбраны' : 'перехват LAN выкл'}`
       : (proxies.length ? `${shortName} · Xray остановлен` : 'прокси не добавлены');
   const xrayState = xrayRunning && fwActive ? 'live' : xrayRunning ? 'standby' : 'off';
 
@@ -172,7 +174,8 @@ function firewallMapDnsLane(state, e) {
   const agPort = Number(agHome.port || agStatus.clientRedirect?.port || 10536);
   const clientRedirect = Boolean(agStatus.clientRedirect?.enabled);
   const dnsPath = String(agHome.dnsPath || '');
-  const xrayDnsServers = Array.isArray(state?.config?.dns?.servers) ? state.config.dns.servers.length : 0;
+  const activeCfg = firewallMapActiveConfig(state);
+  const xrayDnsServers = Array.isArray(activeCfg?.dns?.servers) ? activeCfg.dns.servers.length : 0;
   const fwDnsIntercept = Boolean(state?.firewallStatus?.active && state?.firewallStatus?.dnsIntercept);
   const filteringOn = Boolean(agStatus.protectionEnabled && agStatus.filteringEnabled);
 
@@ -223,7 +226,7 @@ function computeFirewallMapSim(state, chains) {
   const res = state?.firewallMapSimResult;
   if (!res?.ok) return null;
   const leases = Array.isArray(state?.leases) ? state.leases.filter((item) => item?.ip) : [];
-  const selectedSource = String(state?.firewallMapSimSource || '');
+  const selectedSource = String(state?.firewallMapSimResultSource ?? state?.firewallMapSimSource ?? '');
   const preEngines = firewallMapHookEngines(chains, 'prerouting');
   const postEngines = firewallMapHookEngines(chains, 'postrouting');
   const xrayNftLive = preEngines.some((eng) => eng.key === 'xray' && eng.active);
@@ -234,9 +237,10 @@ function computeFirewallMapSim(state, chains) {
   const fwMode = String(fwStatus.routerMode || 'tproxy').toUpperCase();
   const deviceMode = String(fwStatus.deviceMode || 'all');
   const deviceList = Array.isArray(fwStatus.devices) ? fwStatus.devices : [];
+  const selectedModeEmpty = deviceMode === 'selected' && deviceList.length === 0;
   const sourceNotSelected = Boolean(selectedSource && deviceMode === 'selected' && deviceList.length > 0 && !deviceList.includes(selectedSource));
   const sourceInExclude = Boolean(selectedSource && deviceMode === 'exclude' && deviceList.includes(selectedSource));
-  const sourceExcluded = sourceNotSelected || sourceInExclude;
+  const sourceExcluded = selectedModeEmpty || sourceNotSelected || sourceInExclude;
   const sourceLease = leases.find((item) => item.ip === selectedSource);
   const sourceLabel = selectedSource
     ? (state?.privacyMode
@@ -261,10 +265,14 @@ function computeFirewallMapSim(state, chains) {
   const interceptOk = xrayInterceptActive && !sourceExcluded;
   const interceptTitle = !xrayInterceptActive
     ? 'Перехват LAN выключен'
-    : (sourceInExclude ? 'Устройство в исключениях' : sourceNotSelected ? 'Устройство не в списке перехвата' : `Перехват активен (${fwMode})`);
+    : (selectedModeEmpty
+      ? 'Список выбранных устройств пуст'
+      : sourceInExclude ? 'Устройство в исключениях' : sourceNotSelected ? 'Устройство не в списке перехвата' : `Перехват активен (${fwMode})`);
   const interceptSub = !xrayInterceptActive
     ? 'Пакет идёт напрямую в WAN мимо Xray'
-    : (sourceExcluded ? 'Пакет пойдёт в WAN мимо Xray' : 'PREROUTING передаёт трафик в Xray');
+    : (selectedModeEmpty
+      ? 'Ни одно устройство не выбрано — пакет пойдёт в WAN мимо Xray'
+      : sourceExcluded ? 'Пакет пойдёт в WAN мимо Xray' : 'PREROUTING передаёт трафик в Xray');
 
   const matched = res.matched;
   const rawMatchedBy = Array.isArray(matched?.matchedBy) ? matched.matchedBy : [];
@@ -581,14 +589,16 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
   const nonEmpty = bases.filter((c) => Array.isArray(c.rules) && c.rules.length > 0);
   const totalRules = nonEmpty.reduce((sum, c) => sum + c.rules.length, 0);
   const engines = firewallMapHookEngines(chains, hook);
-  const xrayActive = engines.some((eng) => eng.key === 'xray' && eng.active) || Boolean(hook === 'prerouting' && state?.firewallStatus?.active);
+  const fwStatus = state?.firewallStatus || {};
+  const fwSelectedEmpty = String(fwStatus.deviceMode || 'all') === 'selected' && (!Array.isArray(fwStatus.devices) || fwStatus.devices.length === 0);
+  const xrayActive = (engines.some((eng) => eng.key === 'xray' && eng.active) || Boolean(hook === 'prerouting' && fwStatus.active)) && !fwSelectedEmpty;
   const b4Active = engines.some((eng) => eng.key === 'b4' && eng.active);
   const awgActive = engines.some((eng) => eng.key === 'awg' && eng.active);
   const hasFlowtables = Boolean(state?.firewallMap?.flowtables);
   const agRedirect = Boolean(state?.adguardStatus?.clientRedirect?.enabled);
   const xrayRunning = state?.status?.service?.running === true;
   const b4Running = Boolean(state?.compatStatus?.b4?.running || state?.status?.b4?.running);
-  const fwAnyActive = Boolean(state?.firewallStatus?.active || firewallMapHookEngines(chains, 'prerouting').some((eng) => eng.key === 'xray' && eng.active));
+  const fwAnyActive = Boolean(fwStatus.active || firewallMapHookEngines(chains, 'prerouting').some((eng) => eng.key === 'xray' && eng.active)) && !fwSelectedEmpty;
 
   const stageInfo = {
     prerouting: {
@@ -598,8 +608,10 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
           tone: xrayActive ? 'ok' : 'warn',
           label: 'Перехват Xray',
           value: xrayActive
-            ? `Активен (${String(state?.firewallStatus?.routerMode || 'TPROXY').toUpperCase()}): нужные пакеты LAN заворачиваются в Xray.`
-            : 'Выключен в firewall — пакеты LAN не попадают в Xray и идут дальше в FORWARD напрямую в WAN.'
+            ? `Активен (${String(fwStatus.routerMode || 'TPROXY').toUpperCase()}): нужные пакеты LAN заворачиваются в Xray.`
+            : fwSelectedEmpty
+              ? 'Включён режим «только выбранные», но список устройств пуст — пакеты LAN идут мимо Xray.'
+              : 'Выключен в firewall — пакеты LAN не попадают в Xray и идут дальше в FORWARD напрямую в WAN.'
         },
         {
           tone: agRedirect ? 'ok' : 'muted',
@@ -745,8 +757,9 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
 }
 
 function firewallMapWalkthrough(state, chains, scenario, e) {
-  const xrayRuleCount = Array.isArray(state?.config?.routing?.rules)
-    ? state.config.routing.rules.length
+  const activeCfg = firewallMapActiveConfig(state);
+  const xrayRuleCount = Array.isArray(activeCfg?.routing?.rules)
+    ? activeCfg.routing.rules.length
     : Number(state?.status?.config?.routingRules || 0);
   const steps = scenario.hooks.map((hookKey, idx) => {
     const label = firewallMapHooks.find(([name]) => name === hookKey)?.[1] || hookKey;
