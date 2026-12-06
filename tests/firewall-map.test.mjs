@@ -296,3 +296,194 @@ test('firewall map simulator exposes searchable LAN client combobox for >60 devi
   assert.doesNotMatch(htmlPrivate, /HONOR-Magic8-Pro/);
   assert.doesNotMatch(htmlPrivate, /data-search="[^"]*192\.168\.50\.166/);
 });
+
+test('regression fm #1-#3: combobox click has no change race, unconfirmed text holds submit, arrows/Enter and Tab focusout work', async () => {
+  const prevDoc = globalThis.document;
+  const makeEl = (extra = {}) => ({
+    listeners: {},
+    attrs: {},
+    dataset: {},
+    hidden: false,
+    value: '',
+    classes: new Set(),
+    classList: { toggle(name, force) { if (force) this._s.add(name); else this._s.delete(name); } },
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    removeAttribute(k) { delete this.attrs[k]; },
+    scrollIntoView() {},
+    emit(ev, payload = {}) {
+      for (const fn of this.listeners[ev] || []) fn({ target: this, preventDefault() {}, stopPropagation() {}, ...payload });
+    },
+    ...extra,
+  });
+
+  const optAll = makeEl({ id: 'fmSourceOptAll', dataset: { firewallMapSourcePick: '', search: 'любое устройство lan all' } });
+  const opt4 = makeEl({ id: 'fmSourceOpt0', dataset: { firewallMapSourcePick: '192.168.50.4', search: '192.168.50.4 phone' } });
+  const opt42 = makeEl({ id: 'fmSourceOpt1', dataset: { firewallMapSourcePick: '192.168.50.42', search: '192.168.50.42 honor-one' } });
+  const opt43 = makeEl({ id: 'fmSourceOpt2', dataset: { firewallMapSourcePick: '192.168.50.43', search: '192.168.50.43 honor-two' } });
+  for (const el of [optAll, opt4, opt42, opt43]) el.classList._s = el.classes;
+  const options = [optAll, opt4, opt42, opt43];
+
+  const sourceList = makeEl({
+    hidden: true,
+    querySelectorAll: (sel) => (sel === '[data-firewall-map-source-pick]' ? options : []),
+  });
+  const sourceEmpty = makeEl({ hidden: true });
+  const sourceInput = makeEl({ id: 'firewallMapSimSource', dataset: { selectedIp: '' } });
+  const sourceWrap = makeEl({
+    contains: (node) => node === sourceInput || options.includes(node),
+  });
+  const form = makeEl();
+
+  globalThis.document = {
+    querySelector: (sel) => {
+      if (sel === '[data-firewall-map-source-wrap]') return sourceWrap;
+      if (sel === '#firewallMapSimSource') return sourceInput;
+      if (sel === '#firewallMapSimSourceList') return sourceList;
+      if (sel === '[data-firewall-map-source-empty]') return sourceEmpty;
+      if (sel === '#firewallMapSimForm') return form;
+      return null;
+    },
+    querySelectorAll: (sel) => (sel === '[data-firewall-map-source-pick]' ? options : []),
+  };
+
+  try {
+    const requests = [];
+    let renders = 0;
+    const state = { token: 't1', firewallMapSimTarget: 'youtube.com', firewallMapSimSource: '' };
+    const ctrl = createFirewallMapController({
+      state,
+      render() { renders += 1; },
+      async request(url, opts) {
+        requests.push({ url, body: opts?.body ? JSON.parse(opts.body) : null });
+        return { ok: true, target: 'youtube.com' };
+      },
+    });
+    ctrl.bind();
+
+    // #1: Typing 192.168.50.4 then picking 192.168.50.42 must NOT be clobbered by a change re-render
+    sourceInput.emit('focus');
+    sourceInput.value = '192.168.50.4';
+    sourceInput.emit('input');
+    const rendersBeforeClick = renders;
+    // Simulate Chrome firing change before click (there must be NO change handler re-rendering)
+    sourceInput.emit('change');
+    assert.equal(renders, rendersBeforeClick);
+    opt42.emit('mousedown');
+    opt42.emit('click');
+    assert.equal(state.firewallMapSimSource, '192.168.50.42');
+    sourceInput.value = 'HONOR (192.168.50.42)';
+    sourceInput.dataset.selectedIp = '192.168.50.42';
+    form.emit('submit');
+    await Promise.resolve();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].body.source, '192.168.50.42');
+
+    // #1 (manual IPv4 entry + first submit click): focusout before submit must not swallow click
+    sourceInput.value = '192.168.50.99';
+    sourceInput.emit('input');
+    sourceWrap.emit('focusout', { relatedTarget: {} });
+    form.emit('submit');
+    await Promise.resolve();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].body.source, '192.168.50.99');
+
+    // #2: Replacing confirmed IP with unmatched text must NOT send stale IP and must hold submit
+    sourceInput.value = 'no-such-device';
+    sourceInput.emit('input');
+    assert.equal(state.firewallMapSimSource, '');
+    assert.equal(state.firewallMapSimSourceQuery, 'no-such-device');
+    form.emit('submit');
+    assert.equal(requests.length, 2);
+    assert.match(state.firewallMapSimSourceHint, /Устройство не найдено/);
+
+    // #2 (multiple matches + Enter): must also hold submit instead of sending stale IP
+    sourceInput.value = 'honor';
+    sourceInput.emit('input');
+    sourceInput.emit('keydown', { key: 'Enter' });
+    assert.equal(requests.length, 2);
+    assert.match(state.firewallMapSimSourceHint, /Найдено 2/);
+
+    // #3: ArrowDown selects suggestion and Enter confirms it; Tab inside wrap keeps list open, outside closes it
+    sourceInput.emit('keydown', { key: 'ArrowDown' });
+    assert.equal(opt42.classes.has('is-active'), true);
+    assert.equal(sourceInput.attrs['aria-activedescendant'], 'fmSourceOpt1');
+    sourceWrap.emit('focusout', { relatedTarget: opt42 });
+    assert.equal(sourceList.hidden, false);
+    sourceWrap.emit('focusout', { relatedTarget: {} });
+    assert.equal(sourceList.hidden, true);
+    sourceInput.emit('keydown', { key: 'ArrowDown' });
+    sourceInput.emit('keydown', { key: 'ArrowDown' });
+    sourceInput.emit('keydown', { key: 'Enter' });
+    await Promise.resolve();
+    assert.equal(state.firewallMapSimSource, '192.168.50.43');
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].body.source, '192.168.50.43');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('regression fm #4-#7: AST rule badges, multi-target vmap protocols, ruopenray_b4_direct owner, and nested mask parentheses', () => {
+  // #7: Nested bitwise expressions preserve parentheses
+  const nestedExpr = {
+    expr: [
+      { match: { left: { '&': [{ '|': [{ meta: { key: 'mark' } }, 16] }, 32] }, op: '==', right: 32 } },
+      { accept: null },
+    ],
+  };
+  const nestedParsed = firewallMapRuleText(nestedExpr);
+  assert.match(nestedParsed.conditions.join(' '), /\(Метка пакета \| 0x10\) & 0x20 == 32/);
+
+  // #4, #5, #6: log "NFQUEUE audit"+accept != B4 DPI; jump redirect_check != Перехват;
+  // vmap shows BOTH TCP and UDP target links; ruopenray_b4_direct is managed (not foreign)
+  const state = fixture();
+  state.firewallMap.chains = [
+    chain('b4-pre', 'inet', 'ruopenray_b4_direct', 'prerouting', 'prerouting', -160, [
+      {
+        handle: '1',
+        expr: [{ log: { prefix: 'NFQUEUE audit ' } }, { accept: null }],
+        targets: [],
+      },
+      {
+        handle: '2',
+        expr: [{ jump: { target: 'redirect_check' } }],
+        targets: [{ id: 'c-redir', name: 'redirect_check', kind: 'jump', exists: true }],
+      },
+      {
+        handle: '3',
+        expr: [{
+          vmap: {
+            key: { meta: { key: 'l4proto' } },
+            data: {
+              set: [
+                ['tcp', { jump: { target: 'vmap_tcp' } }],
+                ['udp', { jump: { target: 'vmap_udp' } }],
+              ],
+            },
+          },
+        }],
+        targets: [
+          { id: 'c-tcp', name: 'vmap_tcp', kind: 'jump', exists: true },
+          { id: 'c-udp', name: 'vmap_udp', kind: 'jump', exists: true },
+        ],
+      },
+    ]),
+    chain('c-redir', 'inet', 'ruopenray_b4_direct', 'redirect_check'),
+    chain('c-tcp', 'inet', 'ruopenray_b4_direct', 'vmap_tcp'),
+    chain('c-udp', 'inet', 'ruopenray_b4_direct', 'vmap_udp'),
+  ];
+
+  const html = firewallMapPanel(state, escapeHtml);
+  // #6: ruopenray_b4_direct is managed, never "Сторонняя таблица"
+  assert.match(html, /fm-spot-owner is-managed[^>]*>RuOpenRay · B4/);
+  assert.doesNotMatch(html, /Сторонняя таблица/);
+  // #4: log("NFQUEUE audit") + accept -> Пропуск (NOT B4 DPI); jump("redirect_check") -> Переход (NOT Перехват)
+  assert.doesNotMatch(html, /fm-spot-verdict is-b4[^>]*>B4 DPI/);
+  assert.doesNotMatch(html, /fm-spot-verdict is-xray[^>]*>Перехват/);
+  assert.match(html, /fm-spot-verdict is-allow[^>]*>Пропуск/);
+  assert.match(html, /fm-spot-verdict is-jump[^>]*>Переход/);
+  // #5: vmap displays BOTH TCP and UDP target buttons with protocol labels
+  assert.match(html, /data-firewall-map-chain="c-tcp"[^>]*>TCP → vmap_tcp/);
+  assert.match(html, /data-firewall-map-chain="c-udp"[^>]*>UDP → vmap_udp/);
+});

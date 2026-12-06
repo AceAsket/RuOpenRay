@@ -95,20 +95,48 @@ export function createFirewallMapController({ state, request, render }) {
     document.querySelector('#firewallMapSimTarget')?.addEventListener('input', (event) => {
       state.firewallMapSimTarget = event.target.value;
     });
+    const sourceWrap = document.querySelector('[data-firewall-map-source-wrap]');
     const sourceInput = document.querySelector('#firewallMapSimSource');
     const sourceList = document.querySelector('#firewallMapSimSourceList');
     const sourceEmpty = document.querySelector('[data-firewall-map-source-empty]');
     const isIpv4 = (val) => /^(?:\d{1,3}\.){3}\d{1,3}$/.test(val) && val.split('.').every((n) => Number(n) >= 0 && Number(n) <= 255);
-    const extractIpFromText = (raw) => {
-      const clean = String(raw || '').trim();
-      if (!clean) return '';
-      if (isIpv4(clean)) return clean;
-      const m = clean.match(/\b((?:\d{1,3}\.){3}\d{1,3})\b/);
-      return m && isIpv4(m[1]) ? m[1] : '';
+    let activeOptionIndex = -1;
+
+    const visibleOptions = () => (sourceList
+      ? [...sourceList.querySelectorAll('[data-firewall-map-source-pick]')].filter((opt) => !opt.hidden)
+      : []);
+
+    const syncActiveHighlight = (opts) => {
+      opts.forEach((opt, idx) => {
+        opt.classList?.toggle?.('is-active', idx === activeOptionIndex);
+      });
+      if (sourceInput) {
+        const current = activeOptionIndex >= 0 ? opts[activeOptionIndex] : null;
+        if (current?.id) sourceInput.setAttribute('aria-activedescendant', current.id);
+        else sourceInput.removeAttribute?.('aria-activedescendant');
+        current?.scrollIntoView?.({ block: 'nearest' });
+      }
     };
+
+    const openList = () => {
+      if (!sourceList) return;
+      sourceList.hidden = false;
+      sourceInput?.setAttribute('aria-expanded', 'true');
+    };
+
+    const closeList = () => {
+      if (!sourceList) return;
+      sourceList.hidden = true;
+      activeOptionIndex = -1;
+      syncActiveHighlight(visibleOptions());
+      sourceInput?.setAttribute('aria-expanded', 'false');
+    };
+
     const applySourceIp = (ip) => {
       const cleanIp = String(ip || '').trim();
       state.firewallMapSimSource = cleanIp;
+      state.firewallMapSimSourceQuery = '';
+      state.firewallMapSimSourceHint = '';
       const hadActive = Boolean(state.firewallMapSimResult || activeSim);
       activeSim?.controller.abort();
       activeSim = null;
@@ -116,79 +144,145 @@ export function createFirewallMapController({ state, request, render }) {
       state.firewallMapSimLoading = false;
       state.firewallMapSimResult = null;
       state.firewallMapSimResultSource = '';
-      if (sourceList) sourceList.hidden = true;
-      if (sourceInput) sourceInput.setAttribute('aria-expanded', 'false');
+      closeList();
       if (hadActive && String(state.firewallMapSimTarget || '').trim()) {
         void runSimulation();
       } else {
         render();
       }
     };
+
     const filterSourceOptions = (query) => {
-      if (!sourceList) return;
+      if (!sourceList) return { deviceMatches: 0 };
       const q = String(query || '').trim().toLowerCase();
-      let visibleCount = 0;
+      let deviceMatches = 0;
       sourceList.querySelectorAll('[data-firewall-map-source-pick]').forEach((opt) => {
         const ip = String(opt.dataset.firewallMapSourcePick || '');
         const hay = String(opt.dataset.search || ip).toLowerCase();
         const show = !q || hay.includes(q);
         opt.hidden = !show;
-        if (show && ip) visibleCount += 1;
+        if (show && ip) deviceMatches += 1;
       });
-      if (sourceEmpty) sourceEmpty.hidden = !q || visibleCount > 0;
+      if (sourceEmpty) sourceEmpty.hidden = !q || deviceMatches > 0;
+      activeOptionIndex = -1;
+      syncActiveHighlight(visibleOptions());
+      return { deviceMatches };
     };
+
+    const resolveSourceBeforeSubmit = () => {
+      if (!sourceInput) return true;
+      const raw = String(sourceInput.value || '').trim();
+      const confirmedIp = String(state.firewallMapSimSource || '').trim();
+      const unconfirmedQuery = String(state.firewallMapSimSourceQuery || '').trim();
+      if (!raw) {
+        state.firewallMapSimSource = '';
+        state.firewallMapSimSourceQuery = '';
+        state.firewallMapSimSourceHint = '';
+        return true;
+      }
+      if (confirmedIp && !unconfirmedQuery) {
+        state.firewallMapSimSourceHint = '';
+        return true;
+      }
+      if (isIpv4(raw)) {
+        state.firewallMapSimSource = raw;
+        state.firewallMapSimSourceQuery = '';
+        state.firewallMapSimSourceHint = '';
+        return true;
+      }
+      // Unconfirmed non-IP search text: hold submission and prompt user to confirm a device
+      const { deviceMatches } = filterSourceOptions(raw);
+      openList();
+      state.firewallMapSimSource = '';
+      state.firewallMapSimSourceQuery = raw;
+      state.firewallMapSimSourceHint = deviceMatches > 1
+        ? `Найдено ${deviceMatches} устройств — выберите нужное из списка (↓/↑ и Enter) или введите полный IPv4.`
+        : deviceMatches === 1
+          ? 'Выберите найденное устройство из списка (↓ и Enter) или очистите поле.'
+          : 'Устройство не найдено — выберите вариант из списка, введите IPv4 или очистите поле.';
+      render();
+      return false;
+    };
+
     if (sourceInput) {
       sourceInput.addEventListener('focus', () => {
-        if (!sourceList) return;
-        sourceList.hidden = false;
-        sourceInput.setAttribute('aria-expanded', 'true');
+        openList();
         const currentSelectedIp = String(sourceInput.dataset.selectedIp || '');
-        filterSourceOptions(currentSelectedIp ? '' : sourceInput.value);
+        const hasPending = Boolean(String(state.firewallMapSimSourceQuery || '').trim());
+        filterSourceOptions(currentSelectedIp && !hasPending ? '' : sourceInput.value);
       });
       sourceInput.addEventListener('input', (event) => {
         const val = String(event.target.value || '');
-        if (sourceList) {
-          sourceList.hidden = false;
-          sourceInput.setAttribute('aria-expanded', 'true');
-        }
+        const trimmed = val.trim();
+        openList();
         filterSourceOptions(val);
-        if (!val.trim()) {
+        state.firewallMapSimSourceHint = '';
+        if (!trimmed) {
           state.firewallMapSimSource = '';
+          state.firewallMapSimSourceQuery = '';
           sourceInput.dataset.selectedIp = '';
         } else {
-          const directIp = extractIpFromText(val);
-          if (directIp) state.firewallMapSimSource = directIp;
+          // Separate unconfirmed search text from confirmed IP; clear stale previous IP immediately
+          state.firewallMapSimSource = '';
+          state.firewallMapSimSourceQuery = val;
+          sourceInput.dataset.selectedIp = '';
         }
       });
       sourceInput.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && sourceList && !sourceList.hidden) {
-          sourceList.hidden = true;
-          sourceInput.setAttribute('aria-expanded', 'false');
-          event.stopPropagation();
+        if (event.key === 'Escape') {
+          if (sourceList && !sourceList.hidden) {
+            closeList();
+            event.stopPropagation();
+          }
           return;
         }
-        if (event.key === 'Enter' && sourceList && !sourceList.hidden) {
-          const visible = [...sourceList.querySelectorAll('[data-firewall-map-source-pick]')].filter((opt) => !opt.hidden && opt.dataset.firewallMapSourcePick);
-          const directIp = extractIpFromText(sourceInput.value);
-          if (visible.length === 1) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (sourceList?.hidden) {
+            openList();
+            const currentSelectedIp = String(sourceInput.dataset.selectedIp || '');
+            const hasPending = Boolean(String(state.firewallMapSimSourceQuery || '').trim());
+            filterSourceOptions(currentSelectedIp && !hasPending ? '' : sourceInput.value);
+          }
+          const opts = visibleOptions();
+          if (!opts.length) return;
+          if (event.key === 'ArrowDown') {
+            activeOptionIndex = activeOptionIndex < opts.length - 1 ? activeOptionIndex + 1 : 0;
+          } else {
+            activeOptionIndex = activeOptionIndex > 0 ? activeOptionIndex - 1 : opts.length - 1;
+          }
+          syncActiveHighlight(opts);
+          return;
+        }
+        if (event.key === 'Enter') {
+          const opts = visibleOptions();
+          if (sourceList && !sourceList.hidden && activeOptionIndex >= 0 && activeOptionIndex < opts.length) {
             event.preventDefault();
-            applySourceIp(visible[0].dataset.firewallMapSourcePick || '');
-          } else if (directIp) {
-            event.preventDefault();
-            applySourceIp(directIp);
+            applySourceIp(opts[activeOptionIndex].dataset.firewallMapSourcePick || '');
+            return;
+          }
+          const raw = String(sourceInput.value || '').trim();
+          if (raw && !String(state.firewallMapSimSource || '').trim()) {
+            const deviceOpts = opts.filter((opt) => opt.dataset.firewallMapSourcePick);
+            if (isIpv4(raw)) {
+              event.preventDefault();
+              applySourceIp(raw);
+            } else if (deviceOpts.length === 1) {
+              event.preventDefault();
+              applySourceIp(deviceOpts[0].dataset.firewallMapSourcePick || '');
+            } else {
+              event.preventDefault();
+              resolveSourceBeforeSubmit();
+            }
           }
         }
       });
-      sourceInput.addEventListener('blur', () => {
-        setTimeout(() => {
-          if (sourceList) sourceList.hidden = true;
-          sourceInput.setAttribute('aria-expanded', 'false');
-        }, 120);
-      });
-      sourceInput.addEventListener('change', (event) => {
-        const directIp = extractIpFromText(event.target.value);
-        if (directIp || !String(event.target.value || '').trim()) {
-          applySourceIp(directIp);
+    }
+    if (sourceWrap) {
+      sourceWrap.addEventListener('focusout', (event) => {
+        const nextFocus = event?.relatedTarget;
+        if (!nextFocus || !sourceWrap.contains?.(nextFocus)) {
+          closeList();
         }
       });
     }
@@ -206,6 +300,7 @@ export function createFirewallMapController({ state, request, render }) {
     });
     document.querySelector('#firewallMapSimForm')?.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (!resolveSourceBeforeSubmit()) return;
       void runSimulation();
     });
     document.querySelectorAll('[data-firewall-map-sim-preset]').forEach((button) => button.addEventListener('click', () => {

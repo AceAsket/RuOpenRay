@@ -42,13 +42,22 @@ const payloadLabels = { saddr: 'Адрес источника', daddr: 'Адре
 const short = (text, max = 320) => text.length > max ? `${text.slice(0, max)}…` : text;
 
 const nfprotoLabels = { 2: 'IPv4', 10: 'IPv6', 7: 'Bridge', 3: 'ARP' };
-const l4protoLabels = { 1: 'ICMP', 6: 'TCP', 17: 'UDP', 58: 'ICMPv6' };
+const l4protoLabels = { 1: 'ICMP', 6: 'TCP', 17: 'UDP', 58: 'ICMPv6', tcp: 'TCP', udp: 'UDP', icmp: 'ICMP', icmpv6: 'ICMPv6' };
+const bitwiseOps = ['&', '|', '^', '<<', '>>'];
 
-function formatMaskOperand(val) {
+function isBitwiseExpr(node) {
+  return Boolean(
+    node && typeof node === 'object' && !Array.isArray(node) &&
+    bitwiseOps.some((op) => Array.isArray(node[op]) && node[op].length === 2)
+  );
+}
+
+function formatMaskOperand(val, depth) {
   if (typeof val === 'number' && Number.isInteger(val) && val >= 16) {
     return `0x${val.toString(16)}`;
   }
-  return firewallMapValue(val);
+  const text = firewallMapValue(val, depth);
+  return isBitwiseExpr(val) ? `(${text})` : text;
 }
 
 export function firewallMapValue(value, depth = 0) {
@@ -64,9 +73,13 @@ export function firewallMapValue(value, depth = 0) {
   if (Array.isArray(value.range)) return value.range.map(nested).join('–');
   if (value.set) return `{ ${nested(value.set)} }`;
   if (Array.isArray(value.concat)) return value.concat.map(nested).join(' · ');
-  for (const op of ['&', '|', '^', '<<', '>>']) {
+  for (const op of bitwiseOps) {
     if (Array.isArray(value[op]) && value[op].length === 2) {
-      return `${nested(value[op][0])} ${op} ${formatMaskOperand(value[op][1])}`;
+      const lhsRaw = value[op][0];
+      const rhsRaw = value[op][1];
+      const lhsText = isBitwiseExpr(lhsRaw) ? `(${nested(lhsRaw)})` : nested(lhsRaw);
+      const rhsText = formatMaskOperand(rhsRaw, depth + 1);
+      return `${lhsText} ${op} ${rhsText}`;
     }
   }
   return short(JSON.stringify(value));
@@ -74,13 +87,70 @@ export function firewallMapValue(value, depth = 0) {
 
 function formatMatchRight(left, right) {
   const metaKey = left && typeof left === 'object' ? left.meta?.key : '';
+  const payloadField = left && typeof left === 'object' ? left.payload?.field : '';
   if (metaKey === 'nfproto' && typeof right === 'number' && nfprotoLabels[right]) {
     return nfprotoLabels[right];
   }
-  if (metaKey === 'l4proto' && typeof right === 'number' && l4protoLabels[right]) {
-    return l4protoLabels[right];
+  if ((metaKey === 'l4proto' || payloadField === 'protocol') && (typeof right === 'number' || typeof right === 'string')) {
+    const key = typeof right === 'string' ? right.toLowerCase() : right;
+    if (l4protoLabels[key]) return l4protoLabels[key];
   }
   return firewallMapValue(right);
+}
+
+export function firewallMapRuleEffects(rule) {
+  const effects = {
+    hasTproxy: false,
+    hasRedirect: false,
+    hasQueue: false,
+    hasDrop: false,
+    hasReject: false,
+    hasNat: false,
+    hasMasquerade: false,
+    hasJump: false,
+    hasReturn: false,
+    hasAccept: false,
+    hasMangle: false,
+    hasLog: false,
+  };
+  for (const expr of Array.isArray(rule?.expr) ? rule.expr : []) {
+    if (!expr || typeof expr !== 'object') continue;
+    if (Object.hasOwn(expr, 'tproxy')) effects.hasTproxy = true;
+    if (Object.hasOwn(expr, 'redirect')) effects.hasRedirect = true;
+    if (Object.hasOwn(expr, 'queue')) effects.hasQueue = true;
+    if (Object.hasOwn(expr, 'drop')) effects.hasDrop = true;
+    if (Object.hasOwn(expr, 'reject')) effects.hasReject = true;
+    if (Object.hasOwn(expr, 'masquerade')) { effects.hasNat = true; effects.hasMasquerade = true; }
+    if (Object.hasOwn(expr, 'dnat') || Object.hasOwn(expr, 'snat')) effects.hasNat = true;
+    if (Object.hasOwn(expr, 'jump') || Object.hasOwn(expr, 'goto') || Object.hasOwn(expr, 'vmap')) effects.hasJump = true;
+    if (Object.hasOwn(expr, 'return')) effects.hasReturn = true;
+    if (Object.hasOwn(expr, 'accept')) effects.hasAccept = true;
+    if (Object.hasOwn(expr, 'mangle')) effects.hasMangle = true;
+    if (Object.hasOwn(expr, 'log')) effects.hasLog = true;
+  }
+  return effects;
+}
+
+export function firewallMapVmapTargetLabels(rule) {
+  const labels = new Map();
+  for (const expr of Array.isArray(rule?.expr) ? rule.expr : []) {
+    const vmap = expr && typeof expr === 'object' ? expr.vmap : null;
+    const entries = Array.isArray(vmap?.data?.set) ? vmap.data.set : [];
+    for (const pair of entries) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const [matchKey, verdict] = pair;
+      if (!verdict || typeof verdict !== 'object') continue;
+      const targetName = String(verdict.jump?.target || verdict.goto?.target || '').trim();
+      if (!targetName) continue;
+      const keyLabel = formatMatchRight(vmap.key, matchKey);
+      const prev = labels.get(targetName) || [];
+      if (keyLabel && !prev.includes(keyLabel)) {
+        prev.push(keyLabel);
+        labels.set(targetName, prev);
+      }
+    }
+  }
+  return labels;
 }
 
 export function firewallMapRuleText(rule) {

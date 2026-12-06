@@ -1,4 +1,4 @@
-import { firewallMapHooks, firewallMapScenarios, firewallMapSelection, firewallMapBases, firewallMapRuleText, firewallMapCounter } from './firewall-map-model.js';
+import { firewallMapHooks, firewallMapScenarios, firewallMapSelection, firewallMapBases, firewallMapRuleEffects, firewallMapRuleText, firewallMapCounter, firewallMapVmapTargetLabels } from './firewall-map-model.js';
 import { proxyDisplayName } from './proxy-label.js';
 
 const countLabel = (count, forms) => {
@@ -833,27 +833,32 @@ function firewallMapDiagram(state, chains, hook, scenario, e) {
 function firewallMapTableOwner(table) {
   const t = String(table || '').toLowerCase();
   if (t === 'ruopenray') return { tone: 'managed', label: 'RuOpenRay', hint: 'правила нашей панели' };
+  if (t === 'ruopenray_b4_direct' || t.startsWith('ruopenray_')) {
+    return { tone: 'managed', label: t === 'ruopenray_b4_direct' ? 'RuOpenRay · B4' : 'RuOpenRay', hint: 'управляемая интеграция RuOpenRay' };
+  }
   if (t === 'fw4') return { tone: 'system', label: 'OpenWrt fw4', hint: 'штатный фаервол' };
   return { tone: 'foreign', label: 'Сторонняя таблица', hint: 'внешняя подсистема' };
 }
 
-function firewallMapActionBadge(parsed) {
-  const actions = (parsed?.actions || []).join(' ');
-  if (/TPROXY|REDIRECT/i.test(actions)) return { tone: 'xray', label: 'Перехват' };
-  if (/QUEUE/i.test(actions)) return { tone: 'b4', label: 'B4 DPI' };
-  if (/Отбросить|Отклонить|reject/i.test(actions)) return { tone: 'drop', label: 'Сброс' };
-  if (/DNAT|SNAT|MASQUERADE/i.test(actions)) return { tone: 'nat', label: 'NAT' };
-  if (/^(jump|goto)\s*→/i.test(actions) || /\b(jump|goto)\s*→/i.test(actions)) return { tone: 'jump', label: 'Переход' };
-  if (/Вернуться/i.test(actions)) return { tone: 'bypass', label: 'Обход' };
-  if (/Разрешить/i.test(actions)) return { tone: 'allow', label: 'Пропуск' };
-  if (/←/.test(actions)) return { tone: 'mark', label: 'Метка' };
+function firewallMapActionBadge(rule) {
+  const fx = firewallMapRuleEffects(rule);
+  if (fx.hasTproxy || fx.hasRedirect) return { tone: 'xray', label: 'Перехват' };
+  if (fx.hasQueue) return { tone: 'b4', label: 'B4 DPI' };
+  if (fx.hasDrop || fx.hasReject) return { tone: 'drop', label: 'Сброс' };
+  if (fx.hasNat) return { tone: 'nat', label: 'NAT' };
+  if (fx.hasJump) return { tone: 'jump', label: 'Переход' };
+  if (fx.hasReturn) return { tone: 'bypass', label: 'Обход' };
+  if (fx.hasAccept) return { tone: 'allow', label: 'Пропуск' };
+  if (fx.hasMangle) return { tone: 'mark', label: 'Метка' };
+  if (fx.hasLog) return { tone: 'muted', label: 'Журнал' };
   return { tone: 'muted', label: 'Проверка' };
 }
 
 function firewallMapHumanRuleDesc(rule, parsed) {
   const comment = String(rule?.comment || '');
-  const actions = (parsed?.actions || []).join(' ');
+  const fx = firewallMapRuleEffects(rule);
   const conds = (parsed?.conditions || []).join(' · ');
+  const targets = Array.isArray(rule?.targets) ? rule.targets : [];
   if (/RuOpenRay DNAT reply bypass/i.test(comment)) return 'Пропуск ответных пакетов пробросов портов (DNAT) мимо перехвата';
   if (/DHCP no offload/i.test(comment)) return 'Отключение аппаратного ускорения для DHCP-пакетов';
   if (/Handle lan IPv4\/IPv6 dstnat/i.test(comment)) return 'Пробросы портов (DNAT) для устройств локальной сети LAN';
@@ -869,13 +874,13 @@ function firewallMapHumanRuleDesc(rule, parsed) {
   if (/Allow loopback/i.test(comment)) return 'Разрешён внутренний локальный трафик самого роутера (lo)';
   if (/Allow established|related/i.test(comment)) return 'Пропуск уже установленных и связанных соединений';
   if (/Drop invalid/i.test(comment)) return 'Отбрасывание повреждённых пакетов (invalid)';
-  if (/masquerade/i.test(actions)) return 'NAT (Masquerade): подмена локальных адресов на внешний IP роутера';
-  if (/TPROXY|REDIRECT/i.test(actions)) return 'Прозрачный перехват трафика в Xray';
-  if (/QUEUE/i.test(actions)) return 'Передача пакета в очередь B4 NFQUEUE для обхода DPI';
-  if (/handle_reject/i.test(actions)) return 'Отклонение остального неразрешённого трафика (reject)';
-  if (/Семейство == IPv6/i.test(conds) && /Отбросить/i.test(actions)) return 'Отбрасывание IPv6-пакетов в этой цепочке';
-  if (/Входящий интерфейс != br-lan/i.test(conds) && /Вернуться/i.test(actions)) return 'Пропуск пакетов не с интерфейса br-lan (мимо перехвата)';
-  if (/Порт назначения == 53\b/i.test(conds) && /jump|goto/i.test(actions)) return 'Передача DNS-запросов (порт 53) на обработку';
+  if (fx.hasMasquerade) return 'NAT (Masquerade): подмена локальных адресов на внешний IP роутера';
+  if (fx.hasTproxy || fx.hasRedirect) return 'Прозрачный перехват трафика в Xray';
+  if (fx.hasQueue) return 'Передача пакета в очередь B4 NFQUEUE для обхода DPI';
+  if (targets.some((t) => /^handle_reject$/i.test(String(t?.name || '')))) return 'Отклонение остального неразрешённого трафика (reject)';
+  if (/Семейство == IPv6/i.test(conds) && fx.hasDrop) return 'Отбрасывание IPv6-пакетов в этой цепочке';
+  if (/Входящий интерфейс != br-lan/i.test(conds) && fx.hasReturn) return 'Пропуск пакетов не с интерфейса br-lan (мимо перехвата)';
+  if (/Порт назначения == 53\b/i.test(conds) && fx.hasJump) return 'Передача DNS-запросов (порт 53) на обработку';
   if (comment) return comment.replace(/^!fw4:\s*/i, '');
   return conds || 'Любой подходящий пакет';
 }
@@ -1019,20 +1024,24 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
     const items = visibleRules.map((rule) => {
       const parsed = firewallMapRuleText(rule);
       const human = firewallMapHumanRuleDesc(rule, parsed);
-      const badge = firewallMapActionBadge(parsed);
-      const jumpTarget = (rule.targets || []).find((t) => (t.kind === 'jump' || t.kind === 'goto') && t.exists);
+      const badge = firewallMapActionBadge(rule);
+      const vmapLabels = firewallMapVmapTargetLabels(rule);
+      const jumpTargets = (rule.targets || []).filter((t) => t.kind === 'jump' || t.kind === 'goto');
       const actText = parsed.actions.length ? parsed.actions.join(', ') : 'продолжить';
       const pktNum = Number(rule.packets || 0);
       const pktBadge = Number.isFinite(pktNum) && pktNum > 0
         ? `<span class="fm-spot-pkts" title="Сработало пакетов">${e(firewallMapCounter(rule.packets))} пак.</span>`
         : '';
+      const targetButtons = jumpTargets.map((target) => {
+        const prefixes = vmapLabels.get(target.name) || [];
+        const prefixText = prefixes.length ? `${prefixes.join('/')} ` : '';
+        return `<button type="button" class="fm-spot-jump-btn" data-firewall-map-chain="${e(target.id)}" data-firewall-map-from="${e(chain.id)}" data-firewall-map-scroll-inspector="1" ${target.exists ? '' : 'disabled'} title="Открыть целевую цепочку">${e(prefixText)}→ ${e(target.name)}${target.exists ? '' : ' · нет в снимке'}</button>`;
+      }).join('');
       return `<li class="fm-spot-rule">
         <span class="fm-spot-verdict is-${badge.tone}">${e(badge.label)}</span>
         <span class="fm-spot-rule-text">${e(human)}</span>
         <span class="fm-spot-rule-meta">
-          ${jumpTarget
-            ? `<button type="button" class="fm-spot-jump-btn" data-firewall-map-chain="${e(jumpTarget.id)}" data-firewall-map-from="${e(chain.id)}" data-firewall-map-scroll-inspector="1" title="Открыть целевую цепочку">→ ${e(jumpTarget.name)}</button>`
-            : `<strong class="fm-walk-act">→ ${e(actText)}</strong>`}
+          ${targetButtons || `<strong class="fm-walk-act">→ ${e(actText)}</strong>`}
           ${pktBadge}
         </span>
       </li>`;
@@ -1182,8 +1191,9 @@ function firewallMapChainBrowser(state, chains, bases, selected, hook, all, e) {
       const search = `${chain.family} ${chain.table} ${chain.name}`.toLowerCase();
       const hidden = all && state.firewallMapQuery && !search.includes(state.firewallMapQuery.trim().toLowerCase());
       const empty = !Array.isArray(chain.rules) || chain.rules.length === 0;
-      return `<button type="button" class="fm-chain-choice ${chain.id === selected?.id ? 'is-selected' : ''} ${chain.table === 'ruopenray' ? 'is-managed' : ''} ${empty ? 'is-empty' : ''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-search-text="${e(search)}" aria-pressed="${chain.id === selected?.id}" ${hidden ? 'hidden' : ''}>
-        <span class="fm-chain-title"><strong>${e(chain.name)}</strong>${chain.table === 'ruopenray' ? '<small class="fm-managed-badge">RuOpenRay</small>' : ''}</span>
+      const owner = firewallMapTableOwner(chain.table);
+      return `<button type="button" class="fm-chain-choice ${chain.id === selected?.id ? 'is-selected' : ''} ${owner.tone === 'managed' ? 'is-managed' : ''} ${empty ? 'is-empty' : ''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-search-text="${e(search)}" aria-pressed="${chain.id === selected?.id}" ${hidden ? 'hidden' : ''}>
+        <span class="fm-chain-title"><strong>${e(chain.name)}</strong>${owner.tone === 'managed' ? `<small class="fm-managed-badge">${e(owner.label)}</small>` : ''}</span>
         <span>${e(chain.family)} · ${e(chain.table)}${chain.hook ? ` · ${e(chain.hook)}` : ''}</span>
         <small>${chain.priority === null || chain.priority === undefined ? '' : `Приоритет ${e(chain.priority)} · `}${ruleCount(chain.rules.length)}${chain.policy ? ` · policy ${e(chain.policy)}` : ''}</small></button>`;
     }).join('') || '<p class="muted">На этом этапе нет базовых цепочек выбранного семейства.</p>'}${toggleButton}</div>`;
@@ -1212,11 +1222,14 @@ function firewallMapSimulator(state, chains, e) {
     return rawName && rawName !== '*' && rawName !== item.ip ? `${rawName} (${item.ip})` : item.ip;
   };
   const selectedIndex = leases.findIndex((item) => item.ip === selectedSource);
-  const sourceDisplayValue = selectedSource
+  const confirmedDisplay = selectedSource
     ? (selectedIndex >= 0
       ? formatLeaseLabel(leases[selectedIndex], selectedIndex)
       : (state?.privacyMode ? 'Выбранное устройство LAN' : selectedSource))
     : '';
+  const hasUnconfirmedQuery = typeof state?.firewallMapSimSourceQuery === 'string' && state.firewallMapSimSourceQuery.length > 0 && !selectedSource;
+  const sourceDisplayValue = hasUnconfirmedQuery ? state.firewallMapSimSourceQuery : confirmedDisplay;
+  const sourceHint = String(state?.firewallMapSimSourceHint || '');
   const leaseOptions = leases.map((item, idx) => {
     const rawName = String(item.customName || item.name || item.hostname || '').trim();
     const label = formatLeaseLabel(item, idx);
@@ -1225,7 +1238,7 @@ function firewallMapSimulator(state, chains, e) {
     const searchTokens = state?.privacyMode
       ? `устройство lan #${idx + 1}`
       : [item.ip, rawName, mac, item.note].filter(Boolean).join(' ').toLowerCase();
-    return `<button type="button" class="fm-sim-source-opt ${selectedSource === item.ip ? 'is-selected' : ''}" data-firewall-map-source-pick="${e(item.ip)}" data-firewall-map-source-label="${e(label)}" data-search="${e(searchTokens)}" role="option" aria-selected="${selectedSource === item.ip ? 'true' : 'false'}"><strong>${e(state?.privacyMode ? label : (rawName && rawName !== '*' ? rawName : item.ip))}</strong><small>${e(sub)}</small></button>`;
+    return `<button type="button" id="fmSourceOpt${idx}" class="fm-sim-source-opt ${selectedSource === item.ip ? 'is-selected' : ''}" data-firewall-map-source-pick="${e(item.ip)}" data-firewall-map-source-label="${e(label)}" data-search="${e(searchTokens)}" role="option" aria-selected="${selectedSource === item.ip ? 'true' : 'false'}"><strong>${e(state?.privacyMode ? label : (rawName && rawName !== '*' ? rawName : item.ip))}</strong><small>${e(sub)}</small></button>`;
   }).join('');
   const loading = Boolean(state?.firewallMapSimLoading);
   const res = state?.firewallMapSimResult;
@@ -1307,14 +1320,15 @@ function firewallMapSimulator(state, chains, e) {
     </div>
     <form id="firewallMapSimForm" class="fm-sim-form">
       <input id="firewallMapSimTarget" type="text" autocomplete="off" spellcheck="false" placeholder="Например: youtube.com, gosuslugi.ru или 1.1.1.1" value="${e(state?.firewallMapSimTarget || '')}" aria-label="Домен или IP-адрес для проверки пути">
-      <div class="fm-sim-source-wrap">
-        <input id="firewallMapSimSource" type="text" autocomplete="off" spellcheck="false" placeholder="Любое устройство LAN (поиск по IP или имени)" value="${e(sourceDisplayValue)}" data-selected-ip="${e(selectedSource)}" aria-label="Устройство локальной сети (поиск по IP или имени)" role="combobox" aria-expanded="false" aria-controls="firewallMapSimSourceList">
-        ${selectedSource ? `<button type="button" class="fm-sim-source-clear" data-firewall-map-source-clear title="Сбросить устройство" aria-label="Сбросить устройство">×</button>` : ''}
+      <div class="fm-sim-source-wrap" data-firewall-map-source-wrap>
+        <input id="firewallMapSimSource" type="text" autocomplete="off" spellcheck="false" placeholder="Любое устройство LAN (поиск по IP или имени)" value="${e(sourceDisplayValue)}" data-selected-ip="${e(selectedSource)}" aria-label="Устройство локальной сети (поиск по IP или имени)" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="firewallMapSimSourceList">
+        ${(selectedSource || hasUnconfirmedQuery) ? `<button type="button" class="fm-sim-source-clear" data-firewall-map-source-clear title="Сбросить устройство" aria-label="Сбросить устройство">×</button>` : ''}
         <div id="firewallMapSimSourceList" class="fm-sim-source-list" role="listbox" hidden>
-          <button type="button" class="fm-sim-source-opt ${!selectedSource ? 'is-selected' : ''}" data-firewall-map-source-pick="" data-firewall-map-source-label="" data-search="любое устройство lan all" role="option" aria-selected="${!selectedSource ? 'true' : 'false'}"><strong>Любое устройство LAN</strong><small>Общие правила для всей сети</small></button>
+          <button type="button" id="fmSourceOptAll" class="fm-sim-source-opt ${!selectedSource ? 'is-selected' : ''}" data-firewall-map-source-pick="" data-firewall-map-source-label="" data-search="любое устройство lan all" role="option" aria-selected="${!selectedSource ? 'true' : 'false'}"><strong>Любое устройство LAN</strong><small>Общие правила для всей сети</small></button>
           ${leaseOptions}
-          <div class="fm-sim-source-empty" data-firewall-map-source-empty hidden>Устройство не найдено — введите IPv4 вручную и нажмите Enter</div>
+          <div class="fm-sim-source-empty" data-firewall-map-source-empty hidden>Устройство не найдено — введите IPv4 вручную или очистите поле</div>
         </div>
+        ${sourceHint ? `<div class="fm-sim-source-hint" role="status">${e(sourceHint)}</div>` : ''}
       </div>
       <button type="submit" class="btn primary compact ${loading ? 'is-busy' : ''}" ${loading ? 'disabled' : ''}>${loading ? 'Проверяю…' : 'Показать на карте'}</button>
     </form>

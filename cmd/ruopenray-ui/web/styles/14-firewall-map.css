@@ -395,11 +395,13 @@ body[data-theme="light"] .fm-spot-fact.is-warn strong { color: #b45309; }
 .fm-sim-source-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 40; max-height: 290px; overflow-y: auto; padding: 5px; border: 1px solid var(--line-2, var(--line)); border-radius: 10px; background: var(--panel); box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; gap: 2px; }
 .fm-sim-source-list[hidden] { display: none; }
 .fm-sim-source-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
-.fm-sim-source-opt:hover, .fm-sim-source-opt.is-selected { background: color-mix(in srgb, var(--accent) 14%, var(--s2, var(--panel-2))); }
+.fm-sim-source-opt:hover, .fm-sim-source-opt.is-selected, .fm-sim-source-opt.is-active, .fm-sim-source-opt:focus-visible { background: color-mix(in srgb, var(--accent) 16%, var(--s2, var(--panel-2))); outline: none; }
+.fm-sim-source-opt.is-active { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .fm-sim-source-opt[hidden] { display: none; }
 .fm-sim-source-opt strong { font-size: 12.5px; font-weight: 600; color: var(--text); }
 .fm-sim-source-opt small { font-size: 11px; font-family: var(--font-mono, monospace); color: var(--muted); }
 .fm-sim-source-empty { padding: 8px 10px; font-size: 11.5px; color: var(--muted); }
+.fm-sim-source-hint { margin-top: 4px; font-size: 11.5px; color: var(--warning, #f59e0b); }
 @media (max-width: 760px) { .fm-spot-rule { grid-template-columns: auto minmax(0, 1fr); } .fm-spot-rule-meta { grid-column: 1 / -1; justify-content: flex-start; } }
 .fm-simulator { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--accent-line, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 4%, var(--s2, var(--panel-2))); }
 .fm-sim-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 14px; margin-bottom: 10px; }
