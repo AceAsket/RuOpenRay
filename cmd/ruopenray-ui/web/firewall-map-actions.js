@@ -1,5 +1,6 @@
 export function createFirewallMapController({ state, request, render }) {
   let generation = 0, active = null, ownerToken = null;
+  let simGeneration = 0, activeSim = null;
 
   async function load({ force = false } = {}) {
     const token = state.token;
@@ -40,29 +41,43 @@ export function createFirewallMapController({ state, request, render }) {
 
   async function runSimulation(targetOverride) {
     const target = String(targetOverride ?? state.firewallMapSimTarget ?? '').trim();
+    activeSim?.controller.abort();
+    activeSim = null;
+    const simId = ++simGeneration;
+    const token = state.token;
     if (!target) {
+      state.firewallMapSimLoading = false;
       state.firewallMapSimResult = { ok: false, error: 'Введите домен или IP-адрес, например youtube.com или 1.1.1.1' };
       render();
       return;
     }
+    const controller = new AbortController();
+    activeSim = { token, controller };
     state.firewallMapSimTarget = target;
     state.firewallMapSimLoading = true;
     state.firewallMapSimResult = null;
     render();
+    const isCurrent = () => simId === simGeneration && state.token === token;
     try {
-      state.firewallMapSimResult = await request('/api/routing/explain', {
+      const result = await request('/api/routing/explain', {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify({
           target,
           source: String(state.firewallMapSimSource || '').trim(),
-          config: state.config || {},
         }),
       });
+      if (!isCurrent()) return;
+      state.firewallMapSimResult = result;
     } catch (error) {
+      if (!isCurrent()) return;
       state.firewallMapSimResult = { ok: false, error: error.message || 'Не удалось проследить путь пакета' };
     } finally {
-      state.firewallMapSimLoading = false;
-      render();
+      if (simId === simGeneration) {
+        activeSim = null;
+        state.firewallMapSimLoading = false;
+      }
+      if (isCurrent()) render();
     }
   }
 
@@ -86,6 +101,10 @@ export function createFirewallMapController({ state, request, render }) {
       void runSimulation(button.dataset.firewallMapSimPreset || '');
     }));
     document.querySelectorAll('[data-firewall-map-sim-clear]').forEach((button) => button.addEventListener('click', () => {
+      activeSim?.controller.abort();
+      activeSim = null;
+      simGeneration += 1;
+      state.firewallMapSimLoading = false;
       state.firewallMapSimResult = null;
       state.firewallMapSimTarget = '';
       render();
@@ -123,7 +142,9 @@ export function createFirewallMapController({ state, request, render }) {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); }
       });
     });
-    document.querySelectorAll('[data-firewall-map-chain]').forEach((button) => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-firewall-map-chain]').forEach((button) => button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (button.dataset.firewallMapStageHook) state.firewallMapHook = button.dataset.firewallMapStageHook;
       selectChain(button.dataset.firewallMapChain, button.dataset.firewallMapFrom);
       if (button.dataset.firewallMapScrollInspector === '1') {
         document.querySelector('#firewallMapInspector')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });

@@ -296,8 +296,27 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
     const index = next.outbounds.findIndex((item) => item?.tag === outbound.tag);
     const existed = index >= 0;
     if (silent && existed) return false;
-    if (index >= 0) next.outbounds[index] = { ...next.outbounds[index], ...outbound };
-    else next.outbounds.push(outbound);
+    if (index >= 0) {
+      const existing = next.outbounds[index] && typeof next.outbounds[index] === 'object' ? next.outbounds[index] : {};
+      const existingStream = existing.streamSettings && typeof existing.streamSettings === 'object' ? existing.streamSettings : {};
+      const existingSockopt = existingStream.sockopt && typeof existingStream.sockopt === 'object' ? existingStream.sockopt : {};
+      next.outbounds[index] = {
+        ...existing,
+        tag: outbound.tag,
+        protocol: existing.protocol || outbound.protocol,
+        settings: existing.settings && typeof existing.settings === 'object' ? existing.settings : outbound.settings,
+        streamSettings: {
+          ...existingStream,
+          sockopt: {
+            ...existingSockopt,
+            mark: 0x52000000,
+            domainStrategy: existingSockopt.domainStrategy || 'UseIP'
+          }
+        }
+      };
+    } else {
+      next.outbounds.push(outbound);
+    }
     syncConfig(next);
     if (silent) return true;
     state.message = existed
