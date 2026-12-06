@@ -85,6 +85,11 @@ export function createFirewallMapController({ state, request, render }) {
     document.querySelectorAll('[data-firewall-map-sim-preset]').forEach((button) => button.addEventListener('click', () => {
       void runSimulation(button.dataset.firewallMapSimPreset || '');
     }));
+    document.querySelectorAll('[data-firewall-map-sim-clear]').forEach((button) => button.addEventListener('click', () => {
+      state.firewallMapSimResult = null;
+      state.firewallMapSimTarget = '';
+      render();
+    }));
     document.querySelectorAll('[data-firewall-map-family]').forEach((button) => button.addEventListener('click', () => {
       const family = button.dataset.firewallMapFamily;
       if (!['ip', 'ip6', 'all'].includes(family)) return;
