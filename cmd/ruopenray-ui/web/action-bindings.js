@@ -101,19 +101,8 @@ const busyLabels = {
   importSubscriptionToCurrent: 'Добавляю подписку',
   importSubscriptionActive: 'Добавляю и выбираю подписку',
   importSubscription: 'Импортирую подписку',
-  applyRoutePresets: 'Добавляю подборки правил',
-  previewRouteDsl: 'Проверяю список правил',
-  appendRouteDsl: 'Добавляю список правил',
-  appendRouteDslFromDialog: 'Добавляю список правил',
-  replaceRouteDsl: 'Заменяю правила',
-  addRoute: 'Добавляю правило',
   testRouteRuleTarget: 'Проверяю правило',
-  saveRouteEdit: 'Сохраняю правило',
-  applyRouteTargetReplacement: 'Заменяю серверы в правилах',
-  saveRouteBalancer: 'Сохраняю балансировщик',
-  previewRoutePresetEdit: 'Проверяю подборку',
   saveRoutePresetEdit: 'Сохраняю подборку',
-  applyRoutePresetEdit: 'Добавляю подборку в правила',
   runSetupWizard: 'Включаю активный режим',
   rollbackSetupWizard: 'Откатываю изменения мастера',
   refreshInstallPlan: 'Проверяю установку',
@@ -170,6 +159,19 @@ const busyLabels = {
 };
 
 const passiveActionPattern = /^(open|close|toggle|copy|download|clearSetupSnapshot|selectAll|clearRoutePresets|filterRoutes|appVersionClick|logout|setupStepBack|setupStepNext)$/i;
+const instantDraftActions = new Set([
+  'addRoute',
+  'saveRouteEdit',
+  'applyRoutePresets',
+  'previewRouteDsl',
+  'appendRouteDsl',
+  'appendRouteDslFromDialog',
+  'replaceRouteDsl',
+  'applyRouteTargetReplacement',
+  'saveRouteBalancer',
+  'previewRoutePresetEdit',
+  'applyRoutePresetEdit'
+]);
 const activeActionPattern = /^(add|apply|append|backup|change|check|cleanup|disable|enable|finish|import|install|preview|refresh|replace|reset|restore|rollback|run|save|scan|setup|start|stop|test|update)/i;
 
 function buttonText(button) {
@@ -183,6 +185,7 @@ function busyLabelFor(button, action) {
 function shouldShowBusy(button, action) {
   if (!action || button.dataset.busy === '0' || button.classList.contains('modal-backdrop')) return false;
   if (button.dataset.busy === '1') return true;
+  if (instantDraftActions.has(action)) return false;
   if (busyLabels[action]) return true;
   if (passiveActionPattern.test(action)) return false;
   return activeActionPattern.test(action);

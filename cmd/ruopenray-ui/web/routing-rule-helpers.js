@@ -51,17 +51,58 @@ export function routeRuleConditionSignature(rule) {
   };
 }
 
+const ignoredConditionKeys = new Set(['type', 'ruleTag', 'outboundTag', 'balancerTag']);
+
+function compareCanonicalString(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function normalizeConditionValue(value) {
+  if (Array.isArray(value)) {
+    if (value.length <= 1) return value.length ? [normalizeConditionValue(value[0])] : [];
+    let allStrings = true;
+    for (let i = 0; i < value.length; i += 1) {
+      if (typeof value[i] !== 'string') {
+        allStrings = false;
+        break;
+      }
+    }
+    if (allStrings) return [...value].sort(compareCanonicalString);
+    return value
+      .map((item) => {
+        const norm = normalizeConditionValue(item);
+        return { norm, key: typeof norm === 'string' ? norm : JSON.stringify(norm) };
+      })
+      .sort((a, b) => compareCanonicalString(a.key, b.key))
+      .map((item) => item.norm);
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    const keys = Object.keys(value).sort(compareCanonicalString);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      out[key] = normalizeConditionValue(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
 export function routeRuleConditionKey(rule) {
-  const normalize = (value) => {
-    if (Array.isArray(value)) return value.map(normalize).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalize(value[key])]));
-    return value;
-  };
-  const ignored = new Set(['type', 'ruleTag', 'outboundTag', 'balancerTag']);
-  const conditions = Object.fromEntries(Object.entries(rule || {}).filter(([key, value]) => !ignored.has(key) && value !== '' && value != null && (!Array.isArray(value) || value.length)));
+  const conditions = {};
+  if (rule && typeof rule === 'object') {
+    const keys = Object.keys(rule).sort(compareCanonicalString);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      if (ignoredConditionKeys.has(key)) continue;
+      const value = rule[key];
+      if (value === '' || value == null || (Array.isArray(value) && value.length === 0)) continue;
+      conditions[key] = normalizeConditionValue(value);
+    }
+  }
   // The type affects matching too; absent and field are equivalent.
   conditions.type = rule?.type || 'field';
-  return JSON.stringify(normalize(conditions));
+  return JSON.stringify(conditions);
 }
 
 export function routePresetRuleMatches(rule, presetRule) {

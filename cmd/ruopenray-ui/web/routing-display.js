@@ -55,9 +55,11 @@ export function routeDisplayMatches(item, state, context = {}) {
   if (s.routeFilterKind && (s.routeFilterKind === 'default' || s.routeFilterKind === 'other'
     ? routeDisplayKind(rule) !== s.routeFilterKind : isDefaultRoute(rule) || !populated(rule[s.routeFilterKind]))) return false;
   if (s.routeFilterOrigin && (context.kind || 'single') !== s.routeFilterOrigin) return false;
+  const searchQuery = String(state.routeSearch || '').trim();
+  if (!searchQuery) return true;
   const text = [item.name, item.source, item.info?.kind, item.info?.value, item.info?.outbound, item.info?.detail,
     context.title, context.detail, ...(item.presets || []).map((p) => p.title), JSON.stringify(rule)].join(' ').toLocaleLowerCase();
-  return String(state.routeSearch || '').trim().toLocaleLowerCase().split(/\s+/).every((word) => text.includes(word));
+  return searchQuery.toLocaleLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
 // Keep original rule indices and full group boundaries. Filtering must never

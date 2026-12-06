@@ -104,10 +104,25 @@ function routingRulesPanel() {
   const rules = routeRules();
   const stats = routeStats();
   const options = routeTargetOptions();
-  const visibleRules = visibleRoutingRuleItems(state.routeVisibleLimit || 80);
-  const matchedCount = routeDisplayLeaves(visibleRoutingRuleItems(Infinity)).length;
-  const visibleCount = routeDisplayLeaves(visibleRules).length;
+  const limit = state.routeVisibleLimit || 80;
+  const allMatchedRules = visibleRoutingRuleItems(Infinity);
+  const matchedCount = routeDisplayLeaves(allMatchedRules).length;
   const filters = normalizeRouteDisplay(state);
+  let visibleRules = allMatchedRules;
+  if (matchedCount > limit) {
+    if (filters.routeGrouping === 'order') {
+      visibleRules = [];
+      let count = 0;
+      for (const item of allMatchedRules) {
+        if (count >= limit) break;
+        visibleRules.push(item);
+        count += item.items?.length || 1;
+      }
+    } else {
+      visibleRules = visibleRoutingRuleItems(limit);
+    }
+  }
+  const visibleCount = routeDisplayLeaves(visibleRules).length;
   const restricted = routeDisplayRestricted(state);
   const disabledItems = (state.disabledRouteRules || []).map((item) => {
     const info = describeRouteRule(item.rule), group = routeGroupId(item.rule, state.routeNames);
@@ -309,7 +324,7 @@ function routingScenariosPanel() {
         <div class="scenario-grid">
           ${customEntries.map(([key, preset]) => {
             const install = routePresetInstallSummary(key);
-            const label = routePresetInstallLabel(key);
+            const label = routePresetInstallLabel(key, install);
             return `<article class="scenario-card custom ${install.installed ? 'installed' : install.partial ? 'partial' : ''}" data-scenario-card data-scenario-kind="custom" data-scenario-installed="${install.installed ? '1' : '0'}" data-scenario-search="${escapeHtml(scenarioSearchText(key, preset))}">
             ${routePresetIconView(escapeHtml, key, preset)}
             <div>
@@ -331,7 +346,7 @@ function routingScenariosPanel() {
         <div class="scenario-grid">
         ${presetEntries.map(([key, preset]) => {
           const install = routePresetInstallSummary(key);
-          const label = routePresetInstallLabel(key);
+          const label = routePresetInstallLabel(key, install);
           return `<article class="scenario-card ${install.installed ? 'installed' : install.partial ? 'partial' : ''}" data-scenario-card data-scenario-kind="builtin" data-scenario-installed="${install.installed ? '1' : '0'}" data-scenario-search="${escapeHtml(scenarioSearchText(key, preset))}">
           ${routePresetIconView(escapeHtml, key, preset)}
           <div>

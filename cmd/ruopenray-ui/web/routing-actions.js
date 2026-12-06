@@ -15,10 +15,11 @@ import {
   normalizeRouteDomainValues
 } from './routing-values.js';
 import {
-  routePresetInstallSummaryFor,
-  routePresetByTitleFor,
-  routePresetSequenceAt as findRoutePresetSequenceAt,
-  routeRulePresetMatchesFor
+  createRoutePresetIndex,
+  routePresetByTitleIndexed,
+  routePresetInstallSummaryIndexed,
+  routePresetSequenceAtIndexed,
+  routeRulePresetMatchesIndexed
 } from './routing-groups.js';
 
 const amneziaDirectOutboundTag = 'ruopenray-amnezia-direct';
@@ -243,7 +244,20 @@ export function createRoutingActions({
   }
 
   async function addAmneziaPolicyFromRoute(rule, name = '', targetValue = '') {
-    await saveAmneziaPolicyRules([routeRuleToAmneziaPolicy(rule, name, targetValue), ...amneziaPolicyRules()]);
+    const startedBusy = !state.busyAction;
+    if (startedBusy) {
+      state.busyAction = 'addRoute';
+      state.busyLabel = 'Добавляю правило';
+      render();
+    }
+    try {
+      await saveAmneziaPolicyRules([routeRuleToAmneziaPolicy(rule, name, targetValue), ...amneziaPolicyRules()]);
+    } finally {
+      if (startedBusy && state.busyAction === 'addRoute') {
+        state.busyAction = '';
+        state.busyLabel = '';
+      }
+    }
   }
 
   async function addRoutingRule() {
@@ -599,31 +613,77 @@ export function createRoutingActions({
     ];
   }
 
-  function routeRulePresetMatches(rule) {
-    return routeRulePresetMatchesFor(rule, allRoutePresetEntries(), routePresetRules, normalizePresetRule, routePresetTitle);
+  let cachedPresetIndex = null;
+  let cachedPresetCustomRef = null;
+  let cachedPresetExternalRef = null;
+  let cachedPresetCustomCount = -1;
+  let cachedPresetExternalCount = -1;
+
+  function getRoutePresetIndex() {
+    const customRef = state.customRoutePresets || null;
+    const externalRef = state.externalRoutePresets || null;
+    const customCount = customRef ? Object.keys(customRef).length : 0;
+    const externalCount = externalRef ? Object.keys(externalRef).length : 0;
+    if (
+      cachedPresetIndex &&
+      cachedPresetCustomRef === customRef &&
+      cachedPresetExternalRef === externalRef &&
+      cachedPresetCustomCount === customCount &&
+      cachedPresetExternalCount === externalCount
+    ) {
+      return cachedPresetIndex;
+    }
+    cachedPresetIndex = createRoutePresetIndex(allRoutePresetEntries(), routePresetRules, routePresetTitle);
+    cachedPresetCustomRef = customRef;
+    cachedPresetExternalRef = externalRef;
+    cachedPresetCustomCount = customCount;
+    cachedPresetExternalCount = externalCount;
+    return cachedPresetIndex;
+  }
+
+  let cachedCurrentRulesRef = null;
+  let cachedCurrentRulesLength = -1;
+  let cachedCurrentRuleKeySet = null;
+
+  function currentRuleConditionKeySet(rules) {
+    if (cachedCurrentRuleKeySet && cachedCurrentRulesRef === rules && cachedCurrentRulesLength === rules.length) {
+      return cachedCurrentRuleKeySet;
+    }
+    cachedCurrentRulesRef = rules;
+    cachedCurrentRulesLength = rules.length;
+    cachedCurrentRuleKeySet = new Set(rules.map(routeRuleConditionKey));
+    return cachedCurrentRuleKeySet;
+  }
+
+  function routeRulePresetMatches(rule, condKey) {
+    const key = condKey ?? routeRuleConditionKey(rule);
+    return routeRulePresetMatchesIndexed(getRoutePresetIndex(), key);
   }
 
   function routePresetBySavedTitle(title) {
-    return routePresetByTitleFor(title, allRoutePresetEntries(), routePresetTitle);
+    return routePresetByTitleIndexed(getRoutePresetIndex(), title);
   }
 
-  function routePresetSequenceAt(rules, startIndex) {
-    const sequence = findRoutePresetSequenceAt(rules, startIndex, allRoutePresetEntries(), routePresetRules, normalizePresetRule, routePresetTitle);
+  function routePresetSequenceAt(rules, startIndex, ruleKeys) {
+    const keys = ruleKeys || rules.map(routeRuleConditionKey);
+    const sequence = routePresetSequenceAtIndexed(getRoutePresetIndex(), rules.length, keys, startIndex);
     if (sequence && rules.slice(startIndex, startIndex + sequence.rules.length).some((rule) => routeGroupId(rule, state.routeNames))) return null;
     return sequence;
   }
 
-  function legacyNamedPresetGroupAt(rules, start) {
+  function legacyNamedPresetGroupAt(rules, start, ruleKeys) {
     if (rules[start]?.ruleTag || isRuOpenRayManagedRoute(rules[start])) return null;
-    const candidates = allRoutePresetEntries().map(([key, preset]) => ({ key, preset, title: routePresetTitle(key),
-      keys: new Set(routePresetRules(key).map(routeRuleConditionKey)) })).filter((entry) => entry.keys.has(routeRuleConditionKey(rules[start])));
+    const startKey = ruleKeys ? ruleKeys[start] : routeRuleConditionKey(rules[start]);
+    const candidates = getRoutePresetIndex().sequenceCandidatesByKey.get(startKey);
+    if (!candidates?.length) return null;
     let best = null;
-    for (const candidate of candidates) {
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
       let end = start, anchored = false;
       while (end < rules.length && !rules[end].ruleTag && !isRuOpenRayManagedRoute(rules[end])) {
         const name = state.routeNames?.[routeRuleKey(rules[end])] || '';
         if (name && name !== candidate.title) break;
-        if (!name && !candidate.keys.has(routeRuleConditionKey(rules[end]))) break;
+        if (!name && !candidate.keySet.has(ruleKeys ? ruleKeys[end] : routeRuleConditionKey(rules[end]))) break;
         if (name === candidate.title) anchored = true;
         end++;
       }
@@ -635,9 +695,10 @@ export function createRoutingActions({
   }
 
   function migrateLegacyRouteGroups(rules) {
+    const ruleKeys = rules.map(routeRuleConditionKey);
     let changed = false;
     for (let start = 0; start < rules.length;) {
-      const legacy = legacyNamedPresetGroupAt(rules, start);
+      const legacy = legacyNamedPresetGroupAt(rules, start, ruleKeys);
       if (!legacy) { start++; continue; }
       const id = assignRouteGroup(rules.slice(start, legacy.end), state.routeNames, routeRuleKey, legacy.title);
       state.routeNames[`@group-source:${id}`] = legacy.key;
@@ -647,11 +708,11 @@ export function createRoutingActions({
     return migrateNamedRouteGroups(rules, state.routeNames, routeRuleKey, isRuOpenRayManagedRoute) || changed;
   }
 
-  function routeRuleSourceWithPresets(rule) {
+  function routeRuleSourceWithPresets(rule, precomputedMatches = null) {
     if (isRuOpenRayManagedRoute(rule)) return routeRuleSource(rule);
     const groupId = routeGroupId(rule, state.routeNames);
     if (groupId) return `Группа: ${state.routeNames?.[routeRuleKey(rule)] || 'Пользовательская группа'}`;
-    const matches = routeRulePresetMatches(rule);
+    const matches = precomputedMatches || routeRulePresetMatches(rule);
     if (matches.length) {
       const titles = matches.map((item) => item.title);
       return `Совпадает с подборкой: ${titles.slice(0, 2).join(', ')}${titles.length > 2 ? ` +${titles.length - 2}` : ''}`;
@@ -660,11 +721,12 @@ export function createRoutingActions({
   }
 
   function routePresetInstallSummary(key) {
-    return routePresetInstallSummaryFor(key, routeRules(), routePresetRules, normalizePresetRule);
+    const rules = routeRules();
+    return routePresetInstallSummaryIndexed(getRoutePresetIndex(), key, currentRuleConditionKeySet(rules));
   }
 
-  function routePresetInstallLabel(key) {
-    const summary = routePresetInstallSummary(key);
+  function routePresetInstallLabel(key, precomputedSummary = null) {
+    const summary = precomputedSummary || routePresetInstallSummary(key);
     if (!summary.total) return '';
     if (summary.installed) return 'установлено';
     if (summary.partial) return `добавлено ${summary.matched}/${summary.total}`;
@@ -1324,19 +1386,21 @@ export function createRoutingActions({
     render();
   }
 
-  function routeRuleListItem(rule, index) {
+  function routeRuleListItem(rule, index, condKey) {
     const info = describeRouteRule(rule);
-    return { kind: 'rule', rule, index, info, name: routeRuleName(rule, info), source: routeRuleSourceWithPresets(rule), presets: routeRulePresetMatches(rule), category: routeCategoryForRule?.(rule) };
+    const presets = routeRulePresetMatches(rule, condKey);
+    return { kind: 'rule', rule, index, info, name: routeRuleName(rule, info), source: routeRuleSourceWithPresets(rule, presets), presets, category: routeCategoryForRule?.(rule) };
   }
 
   function visibleRoutingRuleItems(limit = 80) {
     const rules = routeRules();
+    const ruleKeys = rules.map(routeRuleConditionKey);
     const items = [];
     for (let index = 0; index < rules.length;) {
-      const legacy = legacyNamedPresetGroupAt(rules, index);
+      const legacy = legacyNamedPresetGroupAt(rules, index, ruleKeys);
       if (legacy) {
         const group = { kind: 'customGroup', origin: 'presetGroup', key: `legacy:${legacy.key}:${index}`, preset: legacy.preset, title: legacy.title, index,
-          items: rules.slice(index, legacy.end).map((rule, offset) => routeRuleListItem(rule, index + offset)) };
+          items: rules.slice(index, legacy.end).map((rule, offset) => routeRuleListItem(rule, index + offset, ruleKeys[index + offset])) };
         items.push(group);
         index = legacy.end;
         continue;
@@ -1344,7 +1408,7 @@ export function createRoutingActions({
       const savedName = state.routeNames?.[routeRuleKey(rules[index])] || '';
       const hasNamedNeighbours = savedName && !rules[index].ruleTag && rules[index + 1] && !rules[index + 1].ruleTag &&
         state.routeNames?.[routeRuleKey(rules[index + 1])] === savedName;
-      const sequence = routeGroupId(rules[index], state.routeNames) || hasNamedNeighbours ? null : routePresetSequenceAt(rules, index);
+      const sequence = routeGroupId(rules[index], state.routeNames) || hasNamedNeighbours ? null : routePresetSequenceAt(rules, index, ruleKeys);
       if (sequence) {
         if (sequence.rules.every((rule) => isRuOpenRayManagedRoute(rule))) {
           index += sequence.rules.length;
@@ -1356,7 +1420,7 @@ export function createRoutingActions({
           preset: sequence.preset,
           title: sequence.title,
           index,
-          items: sequence.rules.map((_, offset) => routeRuleListItem(rules[index + offset], index + offset))
+          items: sequence.rules.map((_, offset) => routeRuleListItem(rules[index + offset], index + offset, ruleKeys[index + offset]))
         };
         items.push(group);
         index += sequence.rules.length;
@@ -1388,14 +1452,14 @@ export function createRoutingActions({
             preset: { ...sourcePreset, title: customName, detail: sourcePreset?.detail || 'Пользовательская группа правил' },
             title: customName,
             index,
-            items: rules.slice(index, end).map((rule, offset) => routeRuleListItem(rule, index + offset))
+            items: rules.slice(index, end).map((rule, offset) => routeRuleListItem(rule, index + offset, ruleKeys[index + offset]))
           };
           items.push(group);
           index = end;
           continue;
         }
       }
-      const item = routeRuleListItem(rules[index], index);
+      const item = routeRuleListItem(rules[index], index, ruleKeys[index]);
       items.push(item);
       index += 1;
     }

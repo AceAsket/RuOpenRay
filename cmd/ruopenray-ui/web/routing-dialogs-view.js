@@ -99,7 +99,7 @@ function routeRuleDialog() {
             <div class="preset-group-title">Мои подборки</div>
             ${customEntries.map(([key, preset]) => {
               const install = routePresetInstallSummary(key);
-              const label = routePresetInstallLabel(key);
+              const label = routePresetInstallLabel(key, install);
               return `
               <label class="preset-check custom ${selected.has(key) ? 'active' : ''} ${install.installed ? 'installed' : install.partial ? 'partial' : ''}">
                 <input type="checkbox" data-route-preset-check="${escapeHtml(key)}" ${selected.has(key) ? 'checked' : ''} ${install.installed ? 'disabled' : ''} />
@@ -121,7 +121,7 @@ function routeRuleDialog() {
           <div class="preset-group-title">Подборки</div>
           ${builtinRoutePresetEntries().map(([key, preset]) => {
             const install = routePresetInstallSummary(key);
-            const label = routePresetInstallLabel(key);
+            const label = routePresetInstallLabel(key, install);
             return `
             <label class="preset-check ${selected.has(key) ? 'active' : ''} ${install.installed ? 'installed' : install.partial ? 'partial' : ''}">
               <input type="checkbox" data-route-preset-check="${escapeHtml(key)}" ${selected.has(key) ? 'checked' : ''} ${install.installed ? 'disabled' : ''} />

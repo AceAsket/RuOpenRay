@@ -2298,9 +2298,13 @@ function captureRenderState() {
 function restoreRenderState(snapshot) {
   if (!snapshot || typeof document === 'undefined') return;
   const details = { ...(state.openDetails || {}), ...(snapshot.details || {}) };
+  const detailsByKey = new Map();
+  document.querySelectorAll('details[data-details-key]').forEach((item) => {
+    const key = item.getAttribute('data-details-key');
+    if (key && !detailsByKey.has(key)) detailsByKey.set(key, item);
+  });
   Object.entries(details).forEach(([key, open]) => {
-    const node = Array.from(document.querySelectorAll('details[data-details-key]'))
-      .find((item) => item.getAttribute('data-details-key') === key);
+    const node = detailsByKey.get(key);
     if (node) node.open = Boolean(open);
   });
   if (typeof window === 'undefined' || snapshot.tab !== state.tab) return;
