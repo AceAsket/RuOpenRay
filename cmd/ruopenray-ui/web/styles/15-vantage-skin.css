@@ -2447,9 +2447,9 @@ body[data-theme] .dns-hero {
 
 body[data-theme] .dns-servers-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 1.15fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
 body[data-theme] .dns-servers-layout > .dns-servers-panel {
@@ -2463,7 +2463,50 @@ body[data-theme] .dns-servers-layout > .dns-add-panel {
 }
 
 body[data-theme] .dns-quick-presets {
-  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+body[data-theme] .dns-provider-card {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+body[data-theme] .dns-provider-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body[data-theme] .dns-provider-copy small {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.3;
+}
+
+body[data-theme] .dns-empty-state {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+}
+
+body[data-theme] .dns-empty-state strong {
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+body[data-theme] .dns-empty-state span {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
 body[data-theme] .dns-server-row {
@@ -2875,4 +2918,76 @@ body[data-theme] .setup-readiness-pill span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Balancers, Observatory & Subscriptions polish */
+body[data-theme] .balancer-row > div > span {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+body[data-theme] .balancer-members .server-chip {
+  max-width: 100%;
+  white-space: normal;
+}
+
+body[data-theme] .observatory-header-actions {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+body[data-theme] .observatory-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+body[data-theme] .subscription-schedule {
+  align-items: center;
+}
+
+body[data-theme] .subscription-schedule-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+body[data-theme] .subscription-empty-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  text-align: left;
+}
+
+body[data-theme] .subscription-empty-state strong {
+  display: block;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+
+body[data-theme] .subscription-empty-state span {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+@media (max-width: 960px) {
+  body[data-theme] .observatory-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  body[data-theme] .observatory-header-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 680px) {
+  body[data-theme] .dns-quick-presets,
+  body[data-theme] .observatory-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
