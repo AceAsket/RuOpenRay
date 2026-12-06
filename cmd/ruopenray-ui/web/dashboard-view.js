@@ -76,39 +76,19 @@ function dashboard() {
       <button class="btn warning" data-tab-jump="settings" data-settings-view-jump="security">Сменить пароль</button>
     </section>
   ` : '';
-  const healthWarnings = dashboardWarningItems();
-  const statusIssues = [
-    ...(!coreReady ? ['Xray не установлен'] : !serviceRunning ? ['Xray остановлен'] : []),
-    ...(configDirty ? ['Есть неприменённые изменения'] : []),
-    ...healthWarnings,
-  ];
-  const bannerHealthy = statusIssues.length === 0 && Boolean(state.status);
-  const bannerTitle = !state.status
-    ? 'Загрузка состояния роутера…'
-    : bannerHealthy
-      ? 'Всё работает штатно'
-      : !serviceRunning
-        ? 'Xray остановлен'
-        : `${statusIssues.length} ${statusIssues.length === 1 ? 'пункт требует' : statusIssues.length < 5 ? 'пункта требуют' : 'пунктов требуют'} внимания`;
+  const dnsSummary = loadingConfig ? '…' : (dns.doh ? `${dns.servers} (${dns.doh} DoH)` : dns.servers ? `${dns.servers}` : 'системный');
+  const routeCountLabel = c.routingRules ?? (loadingConfig ? '…' : 0);
+  const routesDetail = loadingConfig ? `${routeCountLabel}` : `${routeCountLabel} (proxy ${routes.proxy} / direct ${routes.direct})`;
   const bannerMetaParts = [
     `Перехват: ${interceptLabel.toLowerCase()}`,
     `Устройств: ${lanDeviceCount}`,
-    `Правил: ${c.routingRules ?? (loadingConfig ? '…' : 0)}`,
+    `Правил: ${routesDetail}`,
     `Прокси: ${loadingConfig ? '…' : proxyServers.length}`,
+    `DNS: ${dnsSummary}`,
   ];
   return `
     ${defaultPasswordBanner}
-    <section class="dashboard-status-banner ${bannerHealthy ? 'is-ok' : 'is-warn'}" aria-label="Сводка состояния">
-      <div class="dashboard-status-orb" aria-hidden="true"><span></span></div>
-      <div class="dashboard-status-copy">
-        <strong>${escapeHtml(bannerTitle)}</strong>
-        <span>${escapeHtml(bannerMetaParts.join(' · '))}</span>
-      </div>
-      <div class="dashboard-status-links">
-        <button class="btn secondary compact" type="button" data-tab-jump="routing">Маршруты</button>
-        <button class="btn secondary compact" type="button" data-tab-jump="diagnostics">Диагностика</button>
-      </div>
-    </section>
+    ${dashboardHealthPanel({ serviceRunning, coreReady, configDirty, metaParts: bannerMetaParts })}
 
     <section class="dash-hero ${serviceRunning ? 'is-ok' : 'is-warn'}">
       <div class="dash-status">
@@ -120,33 +100,27 @@ function dashboard() {
       </div>` : ''}
     </section>
 
-    <section class="panel connection-overview" aria-label="Обзор подключения">
-      <div class="panel-title"><div><h2>Обзор подключения</h2><span>Локальная сеть и VPN</span></div><button class="btn secondary" data-tab-jump="diagnostics">Проверить соединение</button></div>
-      <div class="connection-topology">
-        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('devices')}</span><strong class="connection-node-label">Устройства</strong><span class="connection-node-status">${state.leases.length ? `${state.leases.length} в списке DHCP` : 'Нет данных DHCP'}</span></div>
-        <span class="connection-link ${interceptActive ? 'online' : ''}" aria-hidden="true"></span>
-        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('router')}</span><strong class="connection-node-label">RuOpenRay</strong><span class="connection-node-status ${serviceRunning ? 'online' : 'offline'}">${!state.status ? 'Загрузка статуса' : serviceRunning ? 'Xray запущен' : 'Xray остановлен'}</span></div>
-        <span class="connection-link ${serviceRunning && selectedTag ? 'is-linked' : ''}" aria-hidden="true"></span>
-        <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('servers')}</span><strong class="connection-node-label">VPN-сервер</strong><span class="connection-node-status">${escapeHtml(loadingConfig ? 'Загрузка конфигурации' : selectedTag ? dashboardServerDisplayName(selectedServer || { tag: selectedTag }) : 'Не выбран')}</span></div>
+    <div class="dashboard-workspace">
+      <section class="panel dashboard-connections-panel">
+        ${dashboardServerSwitch(proxyServers, { loading: loadingConfig })}
+      </section>
+
+      <div class="dashboard-workspace-side dashboard-primary-grid">
+        <section class="panel connection-overview" aria-label="Обзор подключения">
+          <div class="panel-title"><div><h2>Обзор подключения</h2><span>Локальная сеть и VPN</span></div><button class="btn secondary compact" data-tab-jump="diagnostics">Проверить</button></div>
+          <div class="connection-topology">
+            <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('devices')}</span><strong class="connection-node-label">Устройства</strong><span class="connection-node-status">${state.leases.length ? `${state.leases.length} в списке DHCP` : 'Нет данных DHCP'}</span></div>
+            <span class="connection-link ${interceptActive ? 'online' : ''}" aria-hidden="true"></span>
+            <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('router')}</span><strong class="connection-node-label">RuOpenRay</strong><span class="connection-node-status ${serviceRunning ? 'online' : 'offline'}">${!state.status ? 'Загрузка статуса' : serviceRunning ? 'Xray запущен' : 'Xray остановлен'}</span></div>
+            <span class="connection-link ${serviceRunning && selectedTag ? 'is-linked' : ''}" aria-hidden="true"></span>
+            <div class="connection-node"><span class="connection-node-icon">${interfaceIcon('servers')}</span><strong class="connection-node-label">VPN-сервер</strong><span class="connection-node-status">${escapeHtml(loadingConfig ? 'Загрузка конфигурации' : selectedTag ? dashboardServerDisplayName(selectedServer || { tag: selectedTag }) : 'Не выбран')}</span></div>
+          </div>
+          <div class="connection-summary"><span class="connection-detail">Перехват трафика <strong>${interceptLabel}</strong></span><span class="connection-detail">Сервер <strong data-sensitive>${escapeHtml(selectedServer ? outboundAddress(selectedServer) : '—')}</strong></span><button class="btn secondary compact" data-tab-jump="servers">Управление VPN</button></div>
+        </section>
+
+        ${dashboardTrafficPanel(s)}
       </div>
-      <div class="connection-summary"><span class="connection-detail">Перехват трафика <strong>${interceptLabel}</strong></span><span class="connection-detail">Сервер <strong data-sensitive>${escapeHtml(selectedServer ? outboundAddress(selectedServer) : '—')}</strong></span><button class="btn secondary" data-tab-jump="servers">Управление VPN</button></div>
-    </section>
-
-    <div class="dashboard-primary-grid">
-      ${dashboardTrafficPanel(s)}
-      ${dashboardHealthPanel({ serviceRunning, coreReady, configDirty })}
     </div>
-
-    <section class="flow-strip">
-      ${flowStep('Устройства', lanDeviceCount, loadingConfig ? 'загружаем LAN и правила' : (state.leases.length ? `${deviceRuleCount} правил LAN · ${devices.proxy} через proxy` : `${devices.proxy} через proxy`))}
-      ${flowStep('Маршруты', c.routingRules ?? (loadingConfig ? '…' : 0), loadingConfig ? 'загружаем правила' : `proxy ${routes.proxy} / direct ${routes.direct}`)}
-      ${flowStep('Proxy', loadingConfig ? '…' : proxyServers.length, loadingConfig ? 'загружаем серверы' : (proxyServers[0] ? outboundAddress(proxyServers[0]) : 'не добавлен'), Boolean(proxyServers[0]))}
-      ${flowStep('DNS', loadingConfig ? '…' : dns.servers, loadingConfig ? 'загружаем DNS' : (dns.doh ? `${dns.doh} DoH` : 'системный'))}
-    </section>
-
-    <section class="panel dashboard-connections-panel">
-      ${dashboardServerSwitch(proxyServers, { loading: loadingConfig })}
-    </section>
 
     <details class="dashboard-technical-panel">
       <summary>
@@ -212,7 +186,7 @@ function dashboardTrafficPanel(status = state.status || {}) {
       <div class="panel-title">
         <div>
           <h2>Трафик и маршрутизация</h2>
-          <span>${enabled ? `Счётчики ${xrayStatsPeriodLabel()}` : 'Счётчики направлений Xray выключены'}</span>
+          <span>${enabled ? `Счётчики ${xrayStatsPeriodLabel()}` : 'Счётчики направлений Xray выключены · включите учёт для скорости по Proxy, Direct и Block'}</span>
         </div>
         ${enabled
           ? '<button class="btn secondary compact" data-tab-jump="diagnostics">Подробнее</button>'
@@ -230,12 +204,12 @@ function dashboardTrafficPanel(status = state.status || {}) {
         <span>Всего сейчас</span>
         <strong>${byteRate(totals.downRate)} приём · ${byteRate(totals.upRate)} отдача</strong>
       </div>
-      ` : '<p class="muted dashboard-traffic-empty">Включите статистику Xray, чтобы видеть скорость и объём трафика по Proxy, Direct и Block в реальном времени.</p>'}
+      ` : ''}
     </section>
   `;
 }
 
-function dashboardHealthPanel({ serviceRunning, coreReady, configDirty }) {
+function dashboardHealthPanel({ serviceRunning, coreReady, configDirty, metaParts = [] }) {
   const items = [];
   if (!coreReady) items.push('Xray не установлен или ядро недоступно.');
   else if (!serviceRunning) items.push('Xray остановлен. Запустите сервис или откройте диагностику.');
@@ -295,21 +269,32 @@ function dashboardHealthPanel({ serviceRunning, coreReady, configDirty }) {
   })();
   const visible = items.slice(0, 4);
   const healthy = visible.length === 0;
+  const title = !state.status
+    ? 'Загрузка состояния роутера…'
+    : healthy
+      ? 'Всё работает штатно'
+      : !serviceRunning
+        ? 'Xray остановлен'
+        : `${items.length} ${items.length === 1 ? 'пункт требует' : items.length < 5 ? 'пункта требуют' : 'пунктов требуют'} внимания`;
+  const notes = [historySummary, rotation].filter(Boolean);
   return `
-    <section class="panel dashboard-health-panel ${healthy ? 'is-ok' : 'is-warn'}">
-      <div class="panel-title">
-        <div>
-          <h2>${healthy ? 'Система работает штатно' : 'Требует внимания'}</h2>
-          <span>${healthy ? 'Критичных проблем не обнаружено.' : `${items.length} ${items.length === 1 ? 'пункт' : items.length < 5 ? 'пункта' : 'пунктов'} для проверки`}</span>
+    <section class="dashboard-status-banner dashboard-health-panel ${healthy ? 'is-ok' : 'is-warn'}" aria-label="Сводка состояния">
+      <div class="dashboard-status-head">
+        <div class="dashboard-status-orb" aria-hidden="true"><span></span></div>
+        <div class="dashboard-status-copy">
+          <strong>${escapeHtml(title)}</strong>
+          <span>${escapeHtml(metaParts.join(' · '))}</span>
+          ${notes.length ? `<small class="dashboard-health-more">${escapeHtml(notes.join(' · '))}</small>` : ''}
         </div>
-        <button class="btn secondary" data-tab-jump="diagnostics">Диагностика</button>
+        <div class="dashboard-status-links">
+          <button class="btn secondary compact" type="button" data-tab-jump="routing">Маршруты</button>
+          <button class="btn secondary compact" type="button" data-tab-jump="diagnostics">Диагностика</button>
+        </div>
       </div>
-      ${healthy ? '<div class="dashboard-health-ok"><i></i><span>Xray и основные компоненты доступны</span></div>' : `
+      ${healthy ? '' : `
         <ul class="dashboard-health-list">${visible.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
         ${items.length > visible.length ? `<small class="dashboard-health-more">Ещё ${items.length - visible.length} в диагностике</small>` : ''}
       `}
-      ${historySummary ? `<small class="dashboard-health-more">${escapeHtml(historySummary)}</small>` : ''}
-      ${rotation ? `<small class="dashboard-health-more">${escapeHtml(rotation)}</small>` : ''}
     </section>
   `;
 }
