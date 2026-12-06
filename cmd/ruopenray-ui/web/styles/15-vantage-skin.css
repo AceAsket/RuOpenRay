@@ -2533,8 +2533,9 @@ body[data-theme] .dns-servers-panel .panel-title .split-actions {
   flex-shrink: 0;
 }
 
-body[data-theme] .dns-servers-panel .panel-title .split-actions .btn {
+body[data-theme] :is(.dns-servers-panel, .dns-policy-panel) .panel-title .btn {
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 body[data-theme] .dns-server-row {
