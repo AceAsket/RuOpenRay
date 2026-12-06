@@ -1,4 +1,5 @@
 import { adguardSection } from './adguard-view.js';
+import { dnsSpeedTestCardView } from './topbar-tools-view.js';
 
 export function createDnsView(deps) {
   const {
@@ -383,6 +384,7 @@ function dnsServersSection(dns) {
           ${(state.dnsCheckResult.warnings || []).length ? `<br />Предупреждение: ${escapeHtml(state.dnsCheckResult.warnings.join('; '))}` : ''}
         </div>` : ''}
       </div>
+      ${dnsSpeedTestCardView({ state, escapeHtml })}
     </section>
 
     <section class="panel dns-servers-panel">

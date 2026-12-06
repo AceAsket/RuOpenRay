@@ -24,7 +24,7 @@ func apiMutatesState(path string) bool {
 		"/subscriptions/check-candidate", "/subscriptions/export", "/subscriptions/fallback",
 		"/routing/preset-sources/check",
 		"/server-mode/preview", "/server-mode/client", "/server-mode/client/export", "/server-mode/reality-key", "/server-mode/awg/keypair", "/server-mode/security", "/server-mode/firewall/preview",
-		"/dns/check",
+		"/dns/check", "/dns/speedtest",
 		"/outbounds/check",
 		"/sni/scan",
 		"/backup/full/check", "/backup/portable/preview",

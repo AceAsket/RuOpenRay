@@ -6,6 +6,7 @@ import { fragmentOutboundDetail, isFragmentOutboundTag, serviceOutboundLabel } f
 import { proxyDisplayName } from './proxy-label.js';
 import { humanServerValidationReason, serverValidationIssue } from './server-validation-state.js';
 import { byteSize } from './formatters.js';
+import { warpPanelView } from './warp-view.js';
 
 export function createServersView(deps) {
   const {
@@ -515,6 +516,7 @@ function serversPanel() {
     ['list', 'Прокси'],
     ['balancers', 'Балансировка'],
     ['subscriptions', 'Подписки'],
+    ['warp', 'WARP'],
     ['system', 'Служебные']
   ];
   const requestedView = state.serversView === 'check' ? 'balancers' : state.serversView;
@@ -529,7 +531,7 @@ function serversPanel() {
 
     <section class="servers-nav-panel">
       <div class="routing-subnav" role="tablist" aria-label="Подменю серверов">
-        ${serverTabs.map(([value, label]) => `<button type="button" class="${view === value ? 'active' : ''}" data-servers-view="${value}">${label}</button>`).join('')}
+        ${serverTabs.map(([value, label]) => `<button type="button" class="${view === value ? 'active' : ''}" data-servers-view="${value}" ${value === 'system' ? 'data-advanced-only="1"' : ''}>${label}</button>`).join('')}
       </div>
     </section>
 
@@ -565,6 +567,8 @@ function serversPanel() {
         ${state.subscriptionPools.length ? state.subscriptionPools.map(subscriptionPoolCard).join('') : `<div class="empty-state compact subscription-empty-state"><div><strong>Подписок пока нет</strong><span>Добавьте ссылку на подписку — RuOpenRay сохранит стабильный тег для правил и сможет автоматически переключать резервные серверы.</span></div><button class="btn primary compact" type="button" data-import-dialog="subscription">Добавить подписку</button></div>`}
       </div>
     </section>` : ''}
+
+    ${view === 'warp' ? warpPanelView({ state, proxyOutbounds: proxyServers, escapeHtml }) : ''}
 
     ${view === 'system' ? `<section class="panel system-outbounds-panel">
       <div class="panel-title">

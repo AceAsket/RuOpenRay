@@ -7,6 +7,7 @@ import { proxyDisplayName } from './proxy-label.js';
 import { routeDisplayLeaves, routeDisplayMatches, routeDisplayRestricted, routeKindFilters, routeOriginFilters, normalizeRouteDisplay } from './routing-display.js';
 import { routeGroupId } from './routing-group-identity.js';
 import { hotRoutingPanel } from './routing-hot.js';
+import { deviceDisplayName, deviceIconGlyph } from './topbar-tools-view.js';
 
 export function createRoutingView(deps) {
   const {
@@ -730,11 +731,16 @@ function firewallPanel() {
           <small>По одной записи на строку: <code>IP/proto/порт</code> или <code>proto/порт</code>. Пробросы DNAT из OpenWrt добавляются автоматически.</small>
         </div>
       </div>
+      <div class="firewall-device-head">
+        <span>Устройства локальной сети</span>
+        <button type="button" class="btn secondary compact" data-action="openDeviceEditor">+ Подписать устройство</button>
+      </div>
       <div class="firewall-device-list">
         ${deviceChoices.length ? deviceChoices.slice(0, 16).map((device) => `<label class="firewall-device ${selectedDevices.has(device.ip) ? 'active' : ''}">
           <input type="checkbox" data-firewall-device="${escapeHtml(device.ip)}" ${selectedDevices.has(device.ip) ? 'checked' : ''} />
-          <span><strong>${escapeHtml(device.name || device.ip)}</strong><em>${escapeHtml([device.ip, device.mac].filter(Boolean).join(' · '))}</em></span>
-        </label>`).join('') : '<p class="muted">DHCP leases пока не найдены. Устройства можно добавить в разделе LAN-устройств, после этого они появятся здесь.</p>'}
+          <span><strong><i class="device-glyph" aria-hidden="true">${deviceIconGlyph(device.icon)}</i> ${escapeHtml(deviceDisplayName(device, state.privacyMode))}</strong><em>${escapeHtml(state.privacyMode ? 'скрыто' : [device.ip, device.mac, device.note].filter(Boolean).join(' · '))}</em></span>
+          <button type="button" class="icon-btn device-rename-btn" data-device-edit="${escapeHtml(device.ip)}" data-device-mac="${escapeHtml(device.mac || '')}" title="Подписать устройство" aria-label="Подписать устройство">✎</button>
+        </label>`).join('') : '<p class="muted">DHCP leases пока не найдены. Нажмите «+ Подписать устройство», чтобы добавить статический IP вручную.</p>'}
       </div>
     </section>
     </div>
@@ -743,7 +749,7 @@ function firewallPanel() {
 
     ${firewallApplyPanel()}
 
-    <details class="panel intercept-details" data-details-key="intercept-xray-prep">
+    <details class="panel intercept-details" data-details-key="intercept-xray-prep" data-advanced-only="1">
       <summary>
         <span>
           <strong>Техническая подготовка Xray</strong>

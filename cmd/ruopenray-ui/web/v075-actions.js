@@ -1,0 +1,416 @@
+import { saveUiMode } from './storage.js';
+
+export function createV075Actions({
+  state,
+  request,
+  render,
+  syncConfig,
+  refresh,
+  handleTabLoaded,
+  addDnsServerAddress,
+}) {
+  function toggleUiMode() {
+    state.uiMode = saveUiMode(state.uiMode === 'simple' ? 'advanced' : 'simple');
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.dataset.uiMode = state.uiMode;
+    }
+    state.message = state.uiMode === 'simple'
+      ? 'Включён обычный режим: технические разделы скрыты.'
+      : 'Включён расширенный режим: доступны все инженерные настройки.';
+    render();
+  }
+
+  function toggleQuickAddMenu() {
+    state.quickAddMenuOpen = !state.quickAddMenuOpen;
+    render();
+  }
+
+  function handleQuickAdd(choice) {
+    state.quickAddMenuOpen = false;
+    if (choice === 'server') {
+      state.tab = 'servers';
+      state.serversView = 'list';
+      state.importDialog = 'server';
+      render();
+      return;
+    }
+    if (choice === 'subscription') {
+      state.tab = 'servers';
+      state.serversView = 'subscriptions';
+      state.importDialog = 'subscription';
+      render();
+      return;
+    }
+    if (choice === 'warp') {
+      state.tab = 'servers';
+      state.serversView = 'warp';
+      render();
+      void refreshWarpStatus();
+      return;
+    }
+    if (choice === 'amnezia') {
+      state.tab = 'amnezia';
+      render();
+      if (typeof handleTabLoaded === 'function') handleTabLoaded('amnezia');
+      return;
+    }
+    if (choice === 'serverMode') {
+      state.tab = 'serverMode';
+      render();
+      if (typeof handleTabLoaded === 'function') handleTabLoaded('serverMode');
+      return;
+    }
+    if (choice === 'device') {
+      openDeviceEditor({});
+    }
+  }
+
+  async function refreshConfigHistory() {
+    state.configHistoryLoading = true;
+    state.configHistoryError = '';
+    render();
+    try {
+      const res = await request('/api/backup/history');
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось загрузить историю конфигураций');
+      state.configHistoryItems = Array.isArray(res.items) ? res.items : [];
+    } catch (error) {
+      state.configHistoryError = error.message || 'Не удалось загрузить историю конфигураций';
+    } finally {
+      state.configHistoryLoading = false;
+      render();
+    }
+  }
+
+  function openConfigHistory() {
+    state.quickAddMenuOpen = false;
+    state.configHistoryOpen = true;
+    render();
+    void refreshConfigHistory();
+  }
+
+  function closeConfigHistory() {
+    state.configHistoryOpen = false;
+    render();
+  }
+
+  async function restoreConfigHistory(path) {
+    if (!path || state.configHistoryRestoring) return;
+    state.configHistoryRestoring = path;
+    state.configHistoryError = '';
+    render();
+    try {
+      const res = await request('/api/backup/restore', {
+        method: 'POST',
+        body: JSON.stringify({ path }),
+      });
+      if (!res?.ok) throw new Error(res?.stderr || res?.error || 'Не удалось откатить конфигурацию');
+      state.configHistoryOpen = false;
+      state.message = 'Конфигурация откачена к выбранному снимку и проверена через xray -test.';
+      await refresh();
+    } catch (error) {
+      state.configHistoryError = error.message || 'Не удалось откатить конфигурацию';
+    } finally {
+      state.configHistoryRestoring = '';
+      render();
+    }
+  }
+
+  function openDeviceEditor(device = {}) {
+    state.quickAddMenuOpen = false;
+    state.deviceEditorOpen = true;
+    state.deviceEditOriginalId = String(device.registryId || device.id || '');
+    state.deviceEditIp = String(device.ip || '');
+    state.deviceEditMac = String(device.mac || '');
+    state.deviceEditName = String(device.customName || device.name || '');
+    state.deviceEditIcon = String(device.icon || 'device');
+    state.deviceEditNote = String(device.note || '');
+    render();
+  }
+
+  function closeDeviceEditor() {
+    state.deviceEditorOpen = false;
+    render();
+  }
+
+  async function saveDeviceRegistryEntry() {
+    if (state.deviceSaving) return;
+    state.deviceSaving = true;
+    render();
+    try {
+      const res = await request('/api/devices/registry', {
+        method: 'POST',
+        body: JSON.stringify({
+          mac: String(state.deviceEditMac || '').trim(),
+          ip: String(state.deviceEditIp || '').trim(),
+          customName: String(state.deviceEditName || '').trim(),
+          icon: String(state.deviceEditIcon || 'device').trim(),
+          note: String(state.deviceEditNote || '').trim(),
+        }),
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось сохранить устройство');
+      if (Array.isArray(res.devices)) state.deviceRegistry = res.devices;
+      if (Array.isArray(res.leases)) state.leases = res.leases;
+      state.deviceEditorOpen = false;
+      state.message = `Устройство «${res.device?.customName || state.deviceEditIp}» сохранено в реестре.`;
+    } catch (error) {
+      state.message = error.message || 'Не удалось сохранить устройство';
+    } finally {
+      state.deviceSaving = false;
+      render();
+    }
+  }
+
+  async function deleteDeviceRegistryEntry() {
+    const key = state.deviceEditOriginalId || state.deviceEditMac || state.deviceEditIp;
+    if (!key || state.deviceSaving) return;
+    state.deviceSaving = true;
+    render();
+    try {
+      const res = await request('/api/devices/registry', {
+        method: 'DELETE',
+        body: JSON.stringify({ id: key }),
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось удалить устройство');
+      if (Array.isArray(res.devices)) state.deviceRegistry = res.devices;
+      if (Array.isArray(res.leases)) state.leases = res.leases;
+      state.deviceEditorOpen = false;
+      state.message = 'Пользовательское имя устройства удалено.';
+    } catch (error) {
+      state.message = error.message || 'Не удалось удалить устройство';
+    } finally {
+      state.deviceSaving = false;
+      render();
+    }
+  }
+
+  async function runDnsSpeedTest() {
+    if (state.dnsSpeedTestRunning) return;
+    state.dnsSpeedTestRunning = true;
+    state.dnsSpeedTestError = '';
+    render();
+    try {
+      const res = await request('/api/dns/speedtest', {
+        method: 'POST',
+        body: JSON.stringify({ domain: String(state.dnsCheckHost || 'cloudflare.com').trim() || 'cloudflare.com' }),
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось выполнить замер скорости DNS');
+      state.dnsSpeedTestResult = res;
+    } catch (error) {
+      state.dnsSpeedTestError = error.message || 'Не удалось выполнить замер скорости DNS';
+    } finally {
+      state.dnsSpeedTestRunning = false;
+      render();
+    }
+  }
+
+  function applyDnsSpeedResult(address) {
+    const clean = String(address || '').trim();
+    if (!clean) return;
+    if (typeof addDnsServerAddress === 'function') {
+      addDnsServerAddress(clean);
+      return;
+    }
+    state.dnsAddress = clean;
+    state.message = `DNS ${clean} подставлен в форму — нажмите «Добавить в черновик».`;
+    render();
+  }
+
+  function syncWarpFormFromStatus(status) {
+    if (!status || typeof status !== 'object') return;
+    state.warpStatus = status;
+    if (status.dialerProxy !== undefined) state.warpDialerProxy = String(status.dialerProxy || '');
+    if (status.endpoint) state.warpEndpoint = String(status.endpoint);
+    if (status.mtu) state.warpMtu = String(status.mtu);
+  }
+
+  async function refreshWarpStatus() {
+    try {
+      const res = await request('/api/warp');
+      if (res?.ok) {
+        syncWarpFormFromStatus(res);
+        render();
+      }
+    } catch {}
+  }
+
+  function upsertWarpOutboundIntoDraft(outbound) {
+    if (!outbound || typeof syncConfig !== 'function') return false;
+    const next = JSON.parse(JSON.stringify(state.config || {}));
+    next.outbounds = Array.isArray(next.outbounds) ? next.outbounds : [];
+    const idx = next.outbounds.findIndex((item) => item?.tag === 'out-warp');
+    if (idx >= 0) next.outbounds[idx] = outbound;
+    else next.outbounds.push(outbound);
+    syncConfig(next);
+    return true;
+  }
+
+  async function registerWarp() {
+    if (state.warpLoading) return;
+    state.warpLoading = true;
+    state.warpError = '';
+    render();
+    try {
+      const res = await request('/api/warp/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          dialerProxy: String(state.warpDialerProxy || '').trim(),
+          endpoint: String(state.warpEndpoint || '').trim(),
+        }),
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось зарегистрировать профиль WARP');
+      syncWarpFormFromStatus(res);
+      if (res.outbound) upsertWarpOutboundIntoDraft(res.outbound);
+      state.message = 'Ключи Cloudflare WARP получены, выход out-warp добавлен в черновик Xray.';
+    } catch (error) {
+      state.warpError = error.message || 'Не удалось зарегистрировать профиль WARP';
+    } finally {
+      state.warpLoading = false;
+      render();
+    }
+  }
+
+  async function saveWarpConfig() {
+    if (state.warpLoading) return;
+    state.warpLoading = true;
+    state.warpError = '';
+    render();
+    try {
+      const res = await request('/api/warp/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          endpoint: String(state.warpEndpoint || '').trim(),
+          mtu: Number(state.warpMtu || 1280) || 1280,
+          dialerProxy: String(state.warpDialerProxy || '').trim(),
+          privateKey: String(state.warpPrivateKey || '').trim(),
+          peerPublicKey: String(state.warpPeerPublicKey || '').trim(),
+          addressV4: String(state.warpAddressV4 || '').trim(),
+          addressV6: String(state.warpAddressV6 || '').trim(),
+          reserved: String(state.warpReserved || '').trim(),
+        }),
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Не удалось сохранить параметры WARP');
+      syncWarpFormFromStatus(res);
+      state.warpPrivateKey = '';
+      if (res.outbound) upsertWarpOutboundIntoDraft(res.outbound);
+      state.message = 'Параметры Cloudflare WARP сохранены и обновлены в черновике Xray.';
+    } catch (error) {
+      state.warpError = error.message || 'Не удалось сохранить параметры WARP';
+    } finally {
+      state.warpLoading = false;
+      render();
+    }
+  }
+
+  async function applyWarpOutboundDraft() {
+    if (state.warpLoading) return;
+    state.warpLoading = true;
+    state.warpError = '';
+    render();
+    try {
+      const res = await request('/api/warp/outbound-draft', {
+        method: 'POST',
+        body: JSON.stringify({
+          dialerProxy: String(state.warpDialerProxy || '').trim(),
+        }),
+      });
+      if (!res?.ok || !res.outbound) throw new Error(res?.error || 'Не удалось подготовить выход out-warp');
+      if (res.status) syncWarpFormFromStatus(res.status);
+      upsertWarpOutboundIntoDraft(res.outbound);
+      state.message = state.warpDialerProxy
+        ? `Выход out-warp обновлён в черновике Xray (цепочка через ${state.warpDialerProxy}).`
+        : 'Выход out-warp обновлён в черновике Xray (прямой WARP).';
+    } catch (error) {
+      state.warpError = error.message || 'Не удалось подготовить выход out-warp';
+    } finally {
+      state.warpLoading = false;
+      render();
+    }
+  }
+
+  async function deleteWarp() {
+    if (state.warpLoading) return;
+    state.warpLoading = true;
+    state.warpError = '';
+    render();
+    try {
+      const res = await request('/api/warp', { method: 'DELETE' });
+      if (res?.ok) syncWarpFormFromStatus(res);
+      state.warpDialerProxy = '';
+      state.warpPrivateKey = '';
+      state.message = 'Профиль Cloudflare WARP удалён с роутера.';
+    } catch (error) {
+      state.warpError = error.message || 'Не удалось удалить профиль WARP';
+    } finally {
+      state.warpLoading = false;
+      render();
+    }
+  }
+
+  function bindControls() {
+    document.querySelectorAll('[data-quick-add]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        handleQuickAdd(btn.dataset.quickAdd || '');
+      });
+    });
+    document.querySelectorAll('[data-history-restore]').forEach((btn) => {
+      btn.addEventListener('click', () => void restoreConfigHistory(btn.dataset.historyRestore || ''));
+    });
+    document.querySelectorAll('[data-device-edit]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const ip = btn.dataset.deviceEdit || '';
+        const mac = btn.dataset.deviceMac || '';
+        const found = (state.leases || []).find((d) => (mac && d.mac === mac) || (ip && d.ip === ip)) || { ip, mac };
+        openDeviceEditor(found);
+      });
+    });
+    document.querySelectorAll('[data-device-icon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.deviceEditIcon = btn.dataset.deviceIcon || 'device';
+        render();
+      });
+    });
+    document.querySelector('#deviceEditName')?.addEventListener('input', (e) => { state.deviceEditName = e.target.value; });
+    document.querySelector('#deviceEditIp')?.addEventListener('input', (e) => { state.deviceEditIp = e.target.value; });
+    document.querySelector('#deviceEditMac')?.addEventListener('input', (e) => { state.deviceEditMac = e.target.value; });
+    document.querySelector('#deviceEditNote')?.addEventListener('input', (e) => { state.deviceEditNote = e.target.value; });
+    document.querySelectorAll('[data-dns-speed-apply]').forEach((btn) => {
+      btn.addEventListener('click', () => applyDnsSpeedResult(btn.dataset.dnsSpeedApply || ''));
+    });
+    document.querySelector('#warpDialerProxy')?.addEventListener('change', (e) => {
+      state.warpDialerProxy = e.target.value;
+      render();
+    });
+    document.querySelector('#warpEndpoint')?.addEventListener('input', (e) => { state.warpEndpoint = e.target.value; });
+    document.querySelector('#warpMtu')?.addEventListener('input', (e) => { state.warpMtu = e.target.value; });
+    document.querySelector('#warpPrivateKey')?.addEventListener('input', (e) => { state.warpPrivateKey = e.target.value; });
+    document.querySelector('#warpPeerPublicKey')?.addEventListener('input', (e) => { state.warpPeerPublicKey = e.target.value; });
+    document.querySelector('#warpAddressV4')?.addEventListener('input', (e) => { state.warpAddressV4 = e.target.value; });
+    document.querySelector('#warpAddressV6')?.addEventListener('input', (e) => { state.warpAddressV6 = e.target.value; });
+    document.querySelector('#warpReserved')?.addEventListener('input', (e) => { state.warpReserved = e.target.value; });
+  }
+
+  return {
+    toggleUiMode,
+    toggleQuickAddMenu,
+    handleQuickAdd,
+    openConfigHistory,
+    closeConfigHistory,
+    refreshConfigHistory,
+    restoreConfigHistory,
+    openDeviceEditor,
+    closeDeviceEditor,
+    saveDeviceRegistryEntry,
+    deleteDeviceRegistryEntry,
+    runDnsSpeedTest,
+    applyDnsSpeedResult,
+    refreshWarpStatus,
+    registerWarp,
+    saveWarpConfig,
+    applyWarpOutboundDraft,
+    deleteWarp,
+    bindControls,
+  };
+}

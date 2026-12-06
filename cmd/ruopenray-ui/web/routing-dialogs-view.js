@@ -4,6 +4,7 @@ import { isFailoverBalancer } from './balancer-policy.js';
 import { proxyDisplayName } from './proxy-label.js';
 import { countryFlagMarkup, serverLocation } from './server-location.js';
 import { modalNoticeView } from './notice-view.js';
+import { ruleLogicPreviewMarkup } from './topbar-tools-view.js';
 
 export function createRoutingDialogsView({
   state,
@@ -215,6 +216,7 @@ function routeRuleDialog() {
               <button class="btn secondary icon-btn route-target-test-btn ${state.busyAction === 'testRouteRuleTarget' ? 'is-busy' : ''}" type="button" data-action="testRouteRuleTarget" title="Проверить через выбранный сервер" aria-label="Проверить через выбранный сервер" ${state.busyAction === 'testRouteRuleTarget' ? 'disabled' : ''}>${state.busyAction === 'testRouteRuleTarget' ? '…' : '✓'}</button>
             </div>
           </div>
+          ${ruleLogicPreviewMarkup({ state, routeKinds, outboundTargetOptions, escapeHtml })}
           ${routeRuleTestResultView(state.routeRuleTestResult)}
         </div>
         `}

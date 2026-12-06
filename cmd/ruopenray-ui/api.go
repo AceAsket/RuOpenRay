@@ -672,8 +672,12 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.subscriptionFallbackProgress(r.URL.Query().Get("tag")))
 	case path == "/dhcp/leases" && r.Method == http.MethodGet:
 		writeJSON(w, 200, dhcpLeaseReport(s.cfg.DataDir))
+	case path == "/devices/registry" && (r.Method == http.MethodGet || r.Method == http.MethodPost || r.Method == http.MethodDelete):
+		s.handleDeviceRegistryAPI(w, r)
 	case path == "/dns/check" && r.Method == http.MethodPost:
 		s.checkDNS(w, r)
+	case path == "/dns/speedtest" && r.Method == http.MethodPost:
+		s.handleDNSSpeedTestAPI(w, r)
 	case path == "/dns/adguard" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.adGuardIntegrationStatus())
 	case path == "/dns/adguard" && r.Method == http.MethodPost:
@@ -808,11 +812,15 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/backup/latest" && r.Method == http.MethodGet:
 		backup, err := s.latestBackup()
 		respond(w, map[string]any{"ok": true, "backup": backup}, err)
+	case path == "/backup/history" && r.Method == http.MethodGet:
+		writeJSON(w, 200, map[string]any{"ok": true, "items": s.listConfigHistory(20)})
 	case path == "/backup/restore" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		res := s.restoreBackup(trimmedPayloadString(payload, "path"))
 		s.recordAudit(r, "backup-restore", res["ok"] == true, trimmedPayloadString(payload, "path"))
 		writeJSON(w, 200, res)
+	case path == "/warp" || strings.HasPrefix(path, "/warp/"):
+		s.handleWarpAPI(w, r, strings.TrimPrefix(path, "/warp"))
 	default:
 		writeJSON(w, 404, map[string]any{"ok": false, "error": "Неизвестный API-маршрут"})
 	}

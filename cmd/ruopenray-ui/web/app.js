@@ -71,6 +71,8 @@ import { createSetupNavigation } from './setup-navigation.js';
 import { createSniActions } from './sni-actions.js';
 import { createSniView } from './sni-view.js';
 import { createInitialState } from './state.js';
+import { createV075Actions } from './v075-actions.js';
+import { configHistoryDialogView, deviceRegistryDialogView, quickAddMenuView } from './topbar-tools-view.js';
 import { createXrayDraftActions } from './xray-draft-actions.js';
 import { createXrayConfigModel } from './xray-config-model.js';
 import {
@@ -94,6 +96,7 @@ const state = createInitialState();
 function applyUiTheme(theme = state.uiTheme) {
   state.uiTheme = normalizeUiTheme(theme);
   document.body.dataset.theme = state.uiTheme;
+  document.body.dataset.uiMode = state.uiMode === 'simple' ? 'simple' : 'advanced';
 }
 
 function setUiTheme(theme) {
@@ -167,6 +170,15 @@ if (typeof window !== 'undefined' && !window.__ruopenrayPrivacyHotkeyBound) {
       else openCommandPalette();
       return;
     }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'Escape') {
+      if (state.quickAddMenuOpen || state.configHistoryOpen || state.deviceEditorOpen) {
+        state.quickAddMenuOpen = false;
+        state.configHistoryOpen = false;
+        state.deviceEditorOpen = false;
+        render();
+        return;
+      }
+    }
     if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === '/' && !inField && state.token && !state.commandPaletteOpen) {
       event.preventDefault();
       openCommandPalette();
@@ -177,6 +189,12 @@ if (typeof window !== 'undefined' && !window.__ruopenrayPrivacyHotkeyBound) {
     if (inField) return;
     event.preventDefault();
     togglePrivacyMode();
+  });
+  window.addEventListener('click', (event) => {
+    if (state.quickAddMenuOpen && !event.target?.closest?.('.topbar-quick-add-wrap')) {
+      state.quickAddMenuOpen = false;
+      render();
+    }
   });
 }
 
@@ -204,6 +222,13 @@ function clearAuth() {
   state.loggingSettingsEdits = 0;
   state.serviceSettingsEdits = 0;
   state.serverCheckHistoryEdited = false;
+  state.quickAddMenuOpen = false;
+  state.configHistoryOpen = false;
+  state.configHistoryItems = [];
+  state.deviceEditorOpen = false;
+  state.deviceRegistry = [];
+  state.dnsSpeedTestResult = null;
+  state.warpStatus = null;
   clearAuthToken({ preserveRemember: true });
   state.message = 'Сессия устарела. Войдите заново.';
   configureLogTimer?.();
@@ -1436,6 +1461,20 @@ const {
 
 const adguardActions = createAdguardActions({ state, request, render, syncLanDnsStatus, refreshDomainMonitor });
 
+const v075Actions = createV075Actions({
+  state,
+  request,
+  render,
+  syncConfig,
+  refresh: () => refresh(),
+  handleTabLoaded: (tab) => handleTabLoaded(tab),
+  addDnsServerAddress: (addr) => {
+    state.dnsAddress = addr;
+    state.dnsDomains = '';
+    void addDnsServer();
+  },
+});
+
 const setupView = createSetupView({
   state,
   shellQuote,
@@ -2334,6 +2373,7 @@ function currentCommandPaletteItems() {
 
 function handleTabLoaded(tab) {
   if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
+  if (tab === 'servers' && state.serversView === 'warp') void v075Actions.refreshWarpStatus();
   if (tab === 'settings' && state.settingsView === 'security') {
     void refreshReadOnlyToken();
     void refreshTLSSettings();
@@ -2382,6 +2422,14 @@ function executeCommandPaletteItem(item) {
     const directMap = {
       togglePrivacyMode,
       toggleUiTheme,
+      toggleUiMode: v075Actions.toggleUiMode,
+      openConfigHistory: v075Actions.openConfigHistory,
+      runDnsSpeedTestJump: () => {
+        state.tab = 'dns';
+        state.dnsView = 'servers';
+        render();
+        return v075Actions.runDnsSpeedTest();
+      },
       toggleSidebar,
       refresh,
       test: testConfig,
@@ -2476,6 +2524,8 @@ function render() {
     ${routeTargetReplaceDialog()}
     ${importDialog(state.importDialog)}
     ${firewallPreflightDialog()}
+    ${configHistoryDialogView({ state, escapeHtml })}
+    ${deviceRegistryDialogView({ state, escapeHtml })}
     ${state.commandPaletteOpen ? renderCommandPalette({ state, items: paletteItems, escapeHtml }) : ''}
     <div class="shell">
       <aside class="sidebar ${state.mobileNavOpen ? 'nav-open' : ''}">
@@ -2517,6 +2567,7 @@ function render() {
             ${state.status ? '' : '<p>Загрузка статуса роутера</p>'}
           </div>
           <div class="top-actions">
+            ${quickAddMenuView({ state, escapeHtml })}
             <button class="topbar-search" type="button" data-action="openCommandPalette" data-busy="0" title="Быстрый переход (Ctrl+K или /)" aria-label="Поиск разделов и команд (Ctrl+K)">
               ${interfaceIcon('search', 'topbar-search-icon')}
               <span class="topbar-search-label">Поиск разделов…</span>
@@ -2530,6 +2581,8 @@ function render() {
             </div>
             ${serviceButtons ? `<div class="service-controls" aria-label="Управление сервисом Xray">${serviceButtons}</div>` : ''}
             <div class="topbar-utility-tools">
+              <button class="device-theme-toggle topbar-history-btn ${state.configHistoryOpen ? 'active' : ''}" type="button" data-action="openConfigHistory" data-busy="0" title="История конфигураций и откат в 1 клик" aria-label="История конфигураций"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></button>
+              <button class="device-theme-toggle topbar-mode-btn ${state.uiMode === 'simple' ? 'active' : ''}" type="button" data-action="toggleUiMode" data-busy="0" title="${state.uiMode === 'simple' ? 'Обычный режим (нажмите для расширенного)' : 'Расширенный режим (нажмите для обычного)'}" aria-label="Переключить обычный и расширенный режим" aria-pressed="${state.uiMode === 'simple' ? 'true' : 'false'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10"/><circle cx="17" cy="7" r="2.5"/><path d="M20 17H10"/><circle cx="7" cy="17" r="2.5"/></svg></button>
               <button class="device-theme-toggle device-privacy-toggle ${state.privacyMode ? 'active' : ''}" type="button" data-action="togglePrivacyMode" data-busy="0" title="Режим приватности (Alt+P) — скрыть серверы, IP и подписки" aria-label="Режим приватности (Alt+P)" aria-pressed="${state.privacyMode ? 'true' : 'false'}">${interfaceIcon(state.privacyMode ? 'eyeOff' : 'eye')}</button>
               <div class="device-theme-switch" role="group" aria-label="Цветовая тема">${[['light', 'sun', 'Светлая'], ['dark', 'moon', 'Тёмная']].map(([theme, icon, title]) => `<button class="device-theme-toggle ${state.uiTheme === theme ? 'active' : ''}" type="button" data-ui-theme="${theme}" title="${title} тема" aria-label="${title} тема" aria-pressed="${state.uiTheme === theme}">${interfaceIcon(icon)}</button>`).join('')}</div>
             </div>
@@ -3010,6 +3063,20 @@ function bind() {
       previewLanDnsUpstream,
       applyLanDnsUpstream,
       ...adguardActions,
+      toggleUiMode: v075Actions.toggleUiMode,
+      toggleQuickAddMenu: v075Actions.toggleQuickAddMenu,
+      openConfigHistory: v075Actions.openConfigHistory,
+      closeConfigHistory: v075Actions.closeConfigHistory,
+      refreshConfigHistory: v075Actions.refreshConfigHistory,
+      openDeviceEditor: () => v075Actions.openDeviceEditor({}),
+      closeDeviceEditor: v075Actions.closeDeviceEditor,
+      saveDeviceRegistryEntry: v075Actions.saveDeviceRegistryEntry,
+      deleteDeviceRegistryEntry: v075Actions.deleteDeviceRegistryEntry,
+      runDnsSpeedTest: v075Actions.runDnsSpeedTest,
+      registerWarp: v075Actions.registerWarp,
+      saveWarpConfig: v075Actions.saveWarpConfig,
+      applyWarpOutboundDraft: v075Actions.applyWarpOutboundDraft,
+      deleteWarp: v075Actions.deleteWarp,
       dnsWizardSecure: () => applyDnsGuardPreset('secure'),
       dnsWizardRu: () => applyDnsGuardPreset('ru'),
       dnsWizardStrict: () => applyDnsGuardPreset('strict'),
@@ -3252,6 +3319,7 @@ function bind() {
   bindB4Controls({ state });
   bindServerCheckControls({ state, render });
   firewallMapController.bind();
+  v075Actions.bindControls();
   document.querySelectorAll('[data-server-mode-field]').forEach((input) => {
     input.addEventListener('input', () => updateServerModeField(input));
     input.addEventListener('change', () => {

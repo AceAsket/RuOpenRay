@@ -411,7 +411,10 @@ function computeFirewallMapSim(state, chains) {
   const sourceLabel = selectedSource
     ? (state?.privacyMode
       ? 'Устройство LAN'
-      : (sourceLease ? (sourceLease.hostname && sourceLease.hostname !== '*' ? `${sourceLease.hostname} · ${sourceLease.ip}` : sourceLease.ip) : selectedSource))
+      : (sourceLease ? (() => {
+        const label = String(sourceLease.customName || sourceLease.name || sourceLease.hostname || '').trim();
+        return label && label !== '*' && label !== sourceLease.ip ? `${label} · ${sourceLease.ip}` : sourceLease.ip;
+      })() : selectedSource))
     : 'Любое устройство LAN';
 
   const lanDns = state?.lanDnsStatus || state?.status?.lanDns || {};
@@ -1127,9 +1130,10 @@ function firewallMapSimulator(state, chains, e) {
   const leases = Array.isArray(state?.leases) ? state.leases.filter((item) => item?.ip) : [];
   const selectedSource = String(state?.firewallMapSimSource || '');
   const leaseOptions = leases.slice(0, 60).map((item, idx) => {
+    const rawName = String(item.customName || item.name || item.hostname || '').trim();
     const label = state?.privacyMode
       ? `Устройство LAN #${idx + 1}`
-      : (item.hostname && item.hostname !== '*' ? `${item.hostname} (${item.ip})` : item.ip);
+      : (rawName && rawName !== '*' && rawName !== item.ip ? `${rawName} (${item.ip})` : item.ip);
     return `<option value="${e(item.ip)}" ${selectedSource === item.ip ? 'selected' : ''}>${e(label)}</option>`;
   }).join('');
   const loading = Boolean(state?.firewallMapSimLoading);

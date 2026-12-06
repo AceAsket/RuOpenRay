@@ -151,6 +151,7 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
       state.serversView = button.dataset.serversView;
       state.message = '';
       render();
+      onTabChange?.('servers');
     });
   });
   document.querySelectorAll('[data-setup-dns-mode]').forEach((button) => {

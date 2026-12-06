@@ -37,6 +37,7 @@ export const setupSnapshotStorageKey = 'ruopenray_setup_snapshot';
 export const domainMonitorFilterStorageKey = 'ruopenray_domain_monitor_filter';
 export const installPasswordStorageKey = 'ruopenray_install_password';
 export const uiThemeStorageKey = 'ruopenray_ui_theme';
+export const uiModeStorageKey = 'ruopenray_ui_mode';
 export const privacyModeStorageKey = 'ruopenray_privacy_mode';
 export const sidebarCollapsedStorageKey = 'ruopenray_sidebar_collapsed';
 
@@ -112,6 +113,26 @@ export function loadUiTheme() {
 export function saveUiTheme(theme) {
   const normalized = normalizeUiTheme(theme);
   globalThis.localStorage?.setItem(uiThemeStorageKey, normalized);
+  return normalized;
+}
+
+export function normalizeUiMode(value) {
+  return value === 'simple' ? 'simple' : 'advanced';
+}
+
+export function loadUiMode() {
+  try {
+    return normalizeUiMode(globalThis.localStorage?.getItem(uiModeStorageKey) || 'advanced');
+  } catch {
+    return 'advanced';
+  }
+}
+
+export function saveUiMode(mode) {
+  const normalized = normalizeUiMode(mode);
+  try {
+    globalThis.localStorage?.setItem(uiModeStorageKey, normalized);
+  } catch {}
   return normalized;
 }
 

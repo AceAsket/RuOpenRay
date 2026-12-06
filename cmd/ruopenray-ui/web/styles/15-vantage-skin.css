@@ -1844,6 +1844,439 @@ body[data-theme] .pending-changes {
   box-shadow: var(--shadow-pop);
 }
 
+/* Ordinary vs Advanced UI mode */
+body[data-ui-mode="simple"] [data-advanced-only="1"] {
+  display: none !important;
+}
+
+/* Topbar Quick Add (+ Добавить) popover */
+body[data-theme] .topbar-quick-add-wrap {
+  position: relative;
+}
+
+body[data-theme] .topbar-quick-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+body[data-theme] .topbar-quick-add-btn:hover,
+body[data-theme] .topbar-quick-add-btn.active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+}
+
+body[data-theme] .topbar-quick-add-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  fill: none;
+}
+
+body[data-theme] .topbar-quick-add-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 90;
+  width: 270px;
+  padding: 6px;
+  display: grid;
+  gap: 3px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--s1);
+  box-shadow: var(--shadow-pop);
+}
+
+body[data-theme] .topbar-quick-add-menu button {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+body[data-theme] .topbar-quick-add-menu button:hover {
+  background: var(--s2);
+}
+
+body[data-theme] .topbar-quick-add-menu button strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+body[data-theme] .topbar-quick-add-menu button span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Config History modal */
+body[data-theme] .config-history-dialog {
+  max-width: 660px;
+}
+
+body[data-theme] .config-history-list {
+  display: grid;
+  gap: 8px;
+  max-height: 390px;
+  overflow-y: auto;
+  margin: 12px 0;
+}
+
+body[data-theme] .config-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--s2);
+}
+
+body[data-theme] .config-history-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+body[data-theme] .config-history-meta strong {
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+body[data-theme] .config-history-meta span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+body[data-theme] .config-history-meta small {
+  font-size: 11px;
+  color: var(--dim);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* LAN Device Registry UI */
+body[data-theme] .firewall-device-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+body[data-theme] .firewall-device {
+  position: relative;
+}
+
+body[data-theme] .device-glyph {
+  font-style: normal;
+  margin-right: 4px;
+}
+
+body[data-theme] .device-rename-btn {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+body[data-theme] .device-icon-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+body[data-theme] .device-icon-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--s2);
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+body[data-theme] .device-icon-choice i {
+  font-style: normal;
+}
+
+body[data-theme] .device-icon-choice.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+/* Rule Logic Preview inside Rule Editor modal */
+body[data-theme] .route-logic-preview {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--accent-line);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--s2));
+  display: grid;
+  gap: 4px;
+}
+
+body[data-theme] .route-logic-preview-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+}
+
+body[data-theme] .route-logic-preview p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+/* Built-in DNS Speed Test */
+body[data-theme] .dns-speedtest-box {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--s2);
+  display: grid;
+  gap: 12px;
+}
+
+body[data-theme] .dns-speedtest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+body[data-theme] .dns-speedtest-head strong {
+  display: block;
+  font-size: 13.5px;
+}
+
+body[data-theme] .dns-speedtest-head span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+body[data-theme] .dns-speedtest-list {
+  display: grid;
+  gap: 6px;
+}
+
+body[data-theme] .dns-speedtest-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(140px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--s1);
+}
+
+body[data-theme] .dns-speedtest-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+body[data-theme] .dns-speedtest-name strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+body[data-theme] .dns-speedtest-name small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-theme] .dns-speedtest-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body[data-theme] .dns-speedtest-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--s3);
+  overflow: hidden;
+}
+
+body[data-theme] .dns-speedtest-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+body[data-theme] .dns-speedtest-row.is-fast .dns-speedtest-bar i { background: var(--ok); }
+body[data-theme] .dns-speedtest-row.is-mid .dns-speedtest-bar i { background: var(--warn); }
+body[data-theme] .dns-speedtest-row.is-slow .dns-speedtest-bar i { background: var(--danger); }
+
+body[data-theme] .dns-speedtest-ms {
+  min-width: 50px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--mono);
+}
+
+body[data-theme] .dns-speedtest-err {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* Cloudflare WARP Panel */
+body[data-theme] .warp-status-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+body[data-theme] .warp-kpi {
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--s2);
+  display: grid;
+  gap: 4px;
+}
+
+body[data-theme] .warp-kpi.is-ok {
+  border-color: var(--accent-line);
+}
+
+body[data-theme] .warp-kpi span {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+body[data-theme] .warp-kpi strong {
+  font-size: 14px;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+body[data-theme] .warp-kpi small {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+body[data-theme] .warp-chain-card {
+  padding: 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--s2);
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+body[data-theme] .warp-chain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body[data-theme] .warp-manual-box {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--s2);
+  padding: 12px 14px;
+}
+
+body[data-theme] .warp-manual-box > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+body[data-theme] .warp-manual-box > summary span {
+  display: grid;
+  gap: 2px;
+}
+
+body[data-theme] .warp-manual-box > summary em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+body[data-theme] .warp-manual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+
+@media (max-width: 900px) {
+  body[data-theme] .warp-status-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  body[data-theme] .warp-manual-grid {
+    grid-template-columns: 1fr;
+  }
+  body[data-theme] .dns-speedtest-row {
+    grid-template-columns: 1fr;
+  }
+  body[data-theme] .device-icon-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  body[data-theme] .topbar-quick-add-btn span {
+    display: none;
+  }
+}
+
 /* Folded 1-line verbose help hints (click to expand) */
 body[data-theme] [data-help-fold="1"]:not([data-help-expanded="1"]) {
   display: -webkit-box;

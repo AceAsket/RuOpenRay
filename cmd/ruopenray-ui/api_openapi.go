@@ -269,6 +269,16 @@ func apiEndpoints() []apiEndpoint {
 		{"get", "/settings/notifications", "System", "Get notification settings", "Returns notification channel settings with secret tokens redacted (hasTelegramToken / hasWebhookToken).", "", "Object"},
 		{"post", "/settings/notifications", "System", "Save notification settings", "Configures Telegram, ntfy, or generic webhook alerts; secrets are encrypted at rest with AES-256-GCM.", "GenericObject", "Object"},
 		{"post", "/settings/notifications/test", "System", "Send test notification", "Sends a test alert through the configured notification provider.", "", "Object"},
+		{"get", "/backup/history", "Backups", "List config revision history", "Returns up to 20 recent Xray JSON config backups sorted newest-first with rule and outbound counts.", "", "Object"},
+		{"get", "/devices/registry", "Routing", "List named LAN devices", "Returns custom names, icons, and notes persisted for LAN devices.", "", "Object"},
+		{"post", "/devices/registry", "Routing", "Upsert named LAN device", "Saves or updates a LAN device alias, icon, and note keyed by MAC or IPv4.", "GenericObject", "Object"},
+		{"delete", "/devices/registry", "Routing", "Delete named LAN device", "Removes a custom LAN device alias from the registry.", "GenericObject", "Object"},
+		{"post", "/dns/speedtest", "DNS", "Run DNS speed test", "Concurrently benchmarks DoH, DoT, and UDP DNS resolvers from the router and returns results sorted by latency.", "GenericObject", "Object"},
+		{"get", "/warp", "Servers", "Get Cloudflare WARP status", "Returns sanitized Cloudflare WARP profile metadata and out-warp presence without exposing private keys.", "", "Object"},
+		{"post", "/warp/register", "Servers", "Register Cloudflare WARP keys", "Generates an X25519 keypair, registers a Cloudflare WARP profile, and returns the out-warp draft.", "GenericObject", "Object"},
+		{"post", "/warp/config", "Servers", "Save Cloudflare WARP settings", "Updates or imports Cloudflare WARP endpoint, MTU, dialerProxy chaining, or WireGuard keys.", "GenericObject", "Object"},
+		{"post", "/warp/outbound-draft", "Servers", "Build out-warp Xray outbound draft", "Builds an Xray wireguard outbound (with optional dialerProxy chaining) for the saved WARP profile.", "GenericObject", "Object"},
+		{"delete", "/warp", "Servers", "Remove Cloudflare WARP profile", "Deletes the saved Cloudflare WARP profile from router storage.", "", "Object"},
 	}
 }
 
