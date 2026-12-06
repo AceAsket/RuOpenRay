@@ -654,6 +654,8 @@ test('regression 0.7.5-r3 #10 & #11: >16 devices selectable in Intercept & Kill 
     escapeHtml,
     operationProgressView: () => '',
     stat: () => '',
+    currentSnifferSettings: () => ({ mode: 'off', routeOnly: true, targets: '', excluded: '' }),
+    tcpFastOpenDraftEnabled: () => false,
     firewallInfo: fwModel.firewallInfo,
     firewallReadyStatus: () => true,
     firewallPendingReasons: () => [],
