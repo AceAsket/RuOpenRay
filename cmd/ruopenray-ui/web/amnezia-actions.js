@@ -309,8 +309,7 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
           ...existingStream,
           sockopt: {
             ...existingSockopt,
-            mark: 0x52000000,
-            domainStrategy: existingSockopt.domainStrategy || 'UseIP'
+            mark: 0x52000000
           }
         }
       };

@@ -105,3 +105,37 @@ test('unavailable snapshot shows its error without an invented diagram', () => {
   const html=firewallMapPanel({firewallMapError:'nft unavailable'},escapeHtml);
   assert.match(html,/nft unavailable/);assert.doesNotMatch(html,/<svg/);
 });
+
+test('selected mode with empty device list and foreign TPROXY never report active Xray interception', () => {
+  const foreignTproxy = fixture();
+  foreignTproxy.firewallMap.chains.push(
+    chain('foreign-tp', 'inet', 'singbox', 'prerouting', 'prerouting', -160, [
+      { handle: '99', expr: [{ tproxy: { port: 7893 } }], targets: [] }
+    ])
+  );
+  foreignTproxy.firewallStatus = { active: false, deviceMode: 'all', devices: [] };
+  foreignTproxy.firewallMapSimTarget = 'youtube.com';
+  foreignTproxy.firewallMapSimResult = { ok: true, target: 'youtube.com', domain: 'youtube.com', matched: { target: 'proxy-de' } };
+  foreignTproxy.appliedConfigText = JSON.stringify({
+    outbounds: [{ tag: 'proxy-de', protocol: 'vless' }, { tag: 'direct', protocol: 'freedom' }],
+    routing: { rules: [{ outboundTag: 'proxy-de' }] }
+  });
+  foreignTproxy.config = {
+    outbounds: [{ tag: 'proxy-de', protocol: 'vless' }, { tag: 'direct', protocol: 'freedom' }],
+    routing: { rules: [{ outboundTag: 'proxy-de' }, { outboundTag: 'direct' }, { outboundTag: 'direct' }] }
+  };
+  const htmlForeign = firewallMapPanel(foreignTproxy, escapeHtml);
+  assert.match(htmlForeign, /Перехват LAN выключен/);
+  assert.match(htmlForeign, /1 правило в конфиге Xray/);
+  assert.doesNotMatch(htmlForeign, /3 правила в конфиге Xray/);
+
+  const emptySelected = fixture();
+  emptySelected.firewallStatus = { active: true, deviceMode: 'selected', devices: [] };
+  emptySelected.firewallMapSimTarget = 'youtube.com';
+  emptySelected.firewallMapSimSource = '192.168.50.10';
+  emptySelected.firewallMapSimResult = { ok: true, target: 'youtube.com', domain: 'youtube.com', matched: { target: 'proxy-de' } };
+  emptySelected.appliedConfigText = foreignTproxy.appliedConfigText;
+  const htmlEmpty = firewallMapPanel(emptySelected, escapeHtml);
+  assert.match(htmlEmpty, /Список выбранных устройств пуст/);
+  assert.match(htmlEmpty, /Мимо Xray/);
+});

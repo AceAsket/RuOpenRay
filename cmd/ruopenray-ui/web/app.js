@@ -2332,6 +2332,28 @@ function currentCommandPaletteItems() {
   });
 }
 
+function handleTabLoaded(tab) {
+  if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
+  if (tab === 'settings' && state.settingsView === 'security') {
+    void refreshReadOnlyToken();
+    void refreshTLSSettings();
+    void refreshActiveSessions();
+    void refreshAuditLog();
+  }
+  if (tab === 'settings' && state.settingsView === 'service') {
+    void refreshFailoverSettings();
+    void refreshNotifySettings();
+  }
+  const pending = tab === 'compat' ? Promise.all([
+    refreshCompatibility({ silent: true }),
+    ...(state.compatView === 'amnezia' ? [refreshAmnezia({ silent: true })] : [])
+  ])
+    : tab === 'serverMode' ? ensureServerModeLoaded()
+    : tab === 'setup' ? openSetupWizard()
+    : tab === 'dns' && state.dnsView === 'adguard' ? adguardActions.adguardRefresh() : null;
+  pending?.catch((error) => { state.message = error.message; render(); });
+}
+
 function executeCommandPaletteItem(item) {
   if (!item) return;
   state.commandPaletteOpen = false;
@@ -2346,14 +2368,7 @@ function executeCommandPaletteItem(item) {
     if (item.settingsView) state.settingsView = item.settingsView;
     state.mobileNavOpen = false;
     render();
-    if (state.tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
-    if (state.tab === 'dns' && state.dnsView === 'adguard') void adguardActions.adguardRefresh().catch(() => {});
-    if (state.tab === 'settings' && state.settingsView === 'security') {
-      void refreshReadOnlyToken();
-      void refreshTLSSettings();
-      void refreshActiveSessions();
-      void refreshAuditLog();
-    }
+    handleTabLoaded(state.tab);
     configureLogTimer();
     return;
   }
@@ -2703,18 +2718,8 @@ function bind() {
       if (view === 'service') { void refreshFailoverSettings(); void refreshNotifySettings(); }
     },
     onTabChange: (tab) => {
-    if (tab === 'routing' && state.routingView === 'map') void firewallMapController.load();
-    if (tab === 'settings' && state.settingsView === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); void refreshActiveSessions(); void refreshAuditLog(); }
-    if (tab === 'settings' && state.settingsView === 'service') { void refreshFailoverSettings(); void refreshNotifySettings(); }
-    const pending = tab === 'compat' ? Promise.all([
-      refreshCompatibility({ silent: true }),
-      ...(state.compatView === 'amnezia' ? [refreshAmnezia({ silent: true })] : [])
-    ])
-      : tab === 'serverMode' ? ensureServerModeLoaded()
-      : tab === 'setup' ? openSetupWizard()
-      : tab === 'dns' && state.dnsView === 'adguard' ? adguardActions.adguardRefresh() : null;
-    pending?.catch((error) => { state.message = error.message; render(); });
-  } });
+      handleTabLoaded(tab);
+    } });
   bindModalControls();
   bindActionControls({
     state,

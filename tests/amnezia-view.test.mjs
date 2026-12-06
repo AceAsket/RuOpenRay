@@ -171,3 +171,24 @@ test('check-and-start launches only after readiness check passes', async () => {
   assert.deepEqual(calls, ['/api/amnezia/preflight', '/api/amnezia/start']);
   assert.equal(state.message, 'Запущен');
 });
+
+test('migrating existing out-amnezia mark preserves custom settings without injecting sockopt.domainStrategy', async () => {
+  const profile = { id: 'home', active: true, selected: true };
+  const customAwg = {
+    tag: 'out-amnezia',
+    protocol: 'freedom',
+    settings: { redirect: '10.0.0.1:443' },
+    streamSettings: { sockopt: { mark: 20992, tcpFastOpen: true } }
+  };
+  const state = {
+    config: { outbounds: [customAwg] },
+    amneziaStatus: { clientConfig: { profiles: { items: [profile] } } }
+  };
+  const helpers = createConfigStateHelpers(state);
+  const actions = createAmneziaActions({ state, render() {}, syncConfig: helpers.syncConfig });
+  await actions.prepareAmneziaXrayOutboundDraft();
+  const migrated = state.config.outbounds[0];
+  assert.deepEqual(migrated.settings, { redirect: '10.0.0.1:443' });
+  assert.deepEqual(migrated.streamSettings.sockopt, { mark: 0x52000000, tcpFastOpen: true });
+  assert.equal('domainStrategy' in migrated.streamSettings.sockopt, false);
+});
