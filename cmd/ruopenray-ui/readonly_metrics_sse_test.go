@@ -94,11 +94,13 @@ func TestPrometheusMetricsAndHealthHistory(t *testing.T) {
 	s := reliabilityState(t)
 	s.started = time.Now().Add(-10 * time.Second)
 	s.addSession("admin-tok")
+	firstAt := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
+	secondAt := time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
 	_ = s.saveOutboundCheckResults([]map[string]any{
-		{"tag": "eu-1", "ok": false, "latencyMs": 0, "error": "timeout", "checkedAt": "2026-11-30T10:00:00Z"},
+		{"tag": "eu-1", "ok": false, "latencyMs": 0, "error": "timeout", "checkedAt": firstAt},
 	})
 	_ = s.saveOutboundCheckResults([]map[string]any{
-		{"tag": "eu-1", "ok": true, "latencyMs": 85, "checkedAt": "2026-11-30T10:05:00Z"},
+		{"tag": "eu-1", "ok": true, "latencyMs": 85, "checkedAt": secondAt},
 	})
 
 	metricsReq := httptest.NewRequest(http.MethodGet, "/api/metrics", nil)
