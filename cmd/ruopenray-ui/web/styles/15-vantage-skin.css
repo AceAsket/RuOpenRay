@@ -1524,7 +1524,7 @@ body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-o
 }
 
 body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
-  grid-template-columns: 78px minmax(0, 1fr) auto minmax(0, auto);
+  grid-template-columns: 78px minmax(0, 1fr) 196px minmax(0, auto);
 }
 
 body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-side {
@@ -3070,7 +3070,13 @@ body[data-theme] .servers-overview > article strong {
 }
 
 body[data-theme] .server-card {
-  grid-template-columns: minmax(0, 1.6fr) minmax(170px, auto) auto;
+  grid-template-columns: minmax(0, 1fr) 232px auto;
+}
+
+@media (max-width: 760px) {
+  body[data-theme] .server-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }
 
 body[data-theme] .subscription-pool-row {
