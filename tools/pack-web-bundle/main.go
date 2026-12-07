@@ -15,39 +15,69 @@ import (
 	"time"
 )
 
-var bundleCSSImportPattern = regexp.MustCompile(`^@import\s+url\(['"]\.\/([^'"]+\.css)['"]\);\s*$`)
+var bundleCSSImportPattern = regexp.MustCompile(`^@import\s+(?:url\(\s*(?:['"]([^'"]+)['"]|([^)'"\s]+))\s*\)|['"]([^'"]+)['"])\s*;\s*$`)
 
-func inlineBundleStylesCSS(srcRoot string, raw []byte) ([]byte, map[string]bool, error) {
+func inlineBundleStylesCSS(srcRoot string, entryRel string, raw []byte) ([]byte, map[string]bool, error) {
 	inlined := map[string]bool{}
+	stack := map[string]bool{entryRel: true}
+	expanded, err := inlineBundleCSSFile(srcRoot, entryRel, raw, inlined, stack)
+	if err != nil {
+		return nil, nil, err
+	}
+	return minifyCSSLines(expanded), inlined, nil
+}
+
+func inlineBundleCSSFile(srcRoot string, currentRel string, raw []byte, inlined map[string]bool, stack map[string]bool) ([]byte, error) {
+	cleaned := stripCSSComments(raw)
 	var out bytes.Buffer
-	for _, line := range strings.Split(string(raw), "\n") {
+	for _, line := range strings.Split(string(cleaned), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if match := bundleCSSImportPattern.FindStringSubmatch(trimmed); len(match) == 2 {
-			rel := filepath.ToSlash(filepath.Clean(match[1]))
-			if rel == "." || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, "/") {
-				return nil, nil, fmt.Errorf("invalid css import path %q", match[1])
+		if match := bundleCSSImportPattern.FindStringSubmatch(trimmed); len(match) == 4 {
+			target := strings.TrimSpace(match[1])
+			if target == "" {
+				target = strings.TrimSpace(match[2])
+			}
+			if target == "" {
+				target = strings.TrimSpace(match[3])
+			}
+			lowerTarget := strings.ToLower(target)
+			if target == "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.HasPrefix(lowerTarget, "http:") || strings.HasPrefix(lowerTarget, "https:") || strings.HasPrefix(lowerTarget, "data:") {
+				return nil, fmt.Errorf("invalid css import %q in %s", target, currentRel)
+			}
+			rel := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(currentRel), filepath.FromSlash(target))))
+			if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, "/") {
+				return nil, fmt.Errorf("invalid css import path %q in %s", target, currentRel)
+			}
+			if stack[rel] {
+				return nil, fmt.Errorf("cyclic css import %s -> %s", currentRel, rel)
 			}
 			part, err := os.ReadFile(filepath.Join(srcRoot, filepath.FromSlash(rel)))
 			if err != nil {
-				return nil, nil, fmt.Errorf("read imported css %s: %w", rel, err)
+				return nil, fmt.Errorf("read imported css %s (from %s): %w", rel, currentRel, err)
 			}
 			inlined[rel] = true
-			out.Write(part)
-			if len(part) == 0 || part[len(part)-1] != '\n' {
+			stack[rel] = true
+			nested, err := inlineBundleCSSFile(srcRoot, rel, part, inlined, stack)
+			delete(stack, rel)
+			if err != nil {
+				return nil, err
+			}
+			out.Write(nested)
+			if len(nested) == 0 || nested[len(nested)-1] != '\n' {
 				out.WriteByte('\n')
 			}
 			continue
 		}
 		if strings.HasPrefix(strings.ToLower(trimmed), "@import") {
-			return nil, nil, fmt.Errorf("unsupported css @import directive: %s", trimmed)
+			return nil, fmt.Errorf("unsupported css @import directive in %s: %s", currentRel, trimmed)
 		}
 		out.WriteString(line)
 		out.WriteByte('\n')
 	}
-	return minifyCSS(out.Bytes()), inlined, nil
+	return out.Bytes(), nil
 }
 
-func minifyCSS(raw []byte) []byte {
+func stripCSSComments(raw []byte) []byte {
 	var stripped bytes.Buffer
 	stripped.Grow(len(raw))
 	inSingle := false
@@ -94,9 +124,13 @@ func minifyCSS(raw []byte) []byte {
 		}
 		stripped.WriteByte(c)
 	}
+	return stripped.Bytes()
+}
+
+func minifyCSSLines(stripped []byte) []byte {
 	var out bytes.Buffer
-	out.Grow(stripped.Len())
-	for _, line := range strings.Split(stripped.String(), "\n") {
+	out.Grow(len(stripped))
+	for _, line := range strings.Split(string(stripped), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
@@ -105,6 +139,10 @@ func minifyCSS(raw []byte) []byte {
 		out.WriteByte('\n')
 	}
 	return out.Bytes()
+}
+
+func minifyCSS(raw []byte) []byte {
+	return minifyCSSLines(stripCSSComments(raw))
 }
 
 func packWebBundle(srcRoot string, outPath string) (int, int64, int64, error) {
@@ -128,17 +166,13 @@ func packWebBundle(srcRoot string, outPath string) (int, int64, int64, error) {
 	}
 	sort.Strings(files)
 
-	var inlinedCSS map[string]bool
-	var bundledCSS []byte
-	rawCSS, cssErr := os.ReadFile(filepath.Join(srcRoot, "styles.css"))
-	if cssErr == nil {
-		var inlineErr error
-		bundledCSS, inlinedCSS, inlineErr = inlineBundleStylesCSS(srcRoot, rawCSS)
-		if inlineErr != nil {
-			return 0, 0, 0, inlineErr
-		}
-	} else if !os.IsNotExist(cssErr) {
-		return 0, 0, 0, fmt.Errorf("read styles.css: %w", cssErr)
+	rawCSS, err := os.ReadFile(filepath.Join(srcRoot, "styles.css"))
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("read styles.css: %w", err)
+	}
+	bundledCSS, inlinedCSS, err := inlineBundleStylesCSS(srcRoot, "styles.css", rawCSS)
+	if err != nil {
+		return 0, 0, 0, err
 	}
 
 	tmpPath := outPath + ".tmp"
@@ -158,7 +192,7 @@ func packWebBundle(srcRoot string, outPath string) (int, int64, int64, error) {
 			continue
 		}
 		var data []byte
-		if rel == "styles.css" && len(bundledCSS) > 0 {
+		if rel == "styles.css" {
 			data = bundledCSS
 		} else {
 			full := filepath.Join(srcRoot, filepath.FromSlash(rel))

@@ -138,3 +138,45 @@ func TestFetchAppLatestReleaseStableReturnsEmptyOn404(t *testing.T) {
 		t.Fatalf("got %#v, want empty release result", rel)
 	}
 }
+
+func TestFetchAppLatestReleaseTestScansAllPagesForHigherVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/releases" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Query().Get("page") {
+		case "1":
+			items := make([]map[string]any, 0, appReleasePageSize)
+			for i := appReleasePageSize; i >= 1; i-- {
+				items = append(items, map[string]any{
+					"tag_name":   fmt.Sprintf("v0.7.%d", i),
+					"name":       fmt.Sprintf("v0.7.%d", i),
+					"prerelease": false,
+					"draft":      false,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(items)
+		case "2":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name":   "v0.8.0-rc.1",
+					"name":       "v0.8.0-rc.1",
+					"prerelease": true,
+					"draft":      false,
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		}
+	}))
+	defer srv.Close()
+
+	rel, err := fetchAppLatestRelease(srv.Client(), srv.URL, "test")
+	if err != nil {
+		t.Fatalf("fetchAppLatestRelease test failed: %v", err)
+	}
+	if rel["tag"] != "v0.8.0-rc.1" || rel["channel"] != "test" {
+		t.Fatalf("got %#v, want tag=v0.8.0-rc.1 channel=test", rel)
+	}
+}

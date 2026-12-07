@@ -73,3 +73,108 @@ func TestPackWebBundleInlinesImportedCSS(t *testing.T) {
 		t.Fatal("web/styles.css missing from bundle")
 	}
 }
+
+func TestPackWebBundleFailsWhenStylesCSSMissing(t *testing.T) {
+	srcDir := t.TempDir()
+	outZip := filepath.Join(t.TempDir(), "web_bundle.zip")
+	if err := os.WriteFile(filepath.Join(srcDir, "index.html"), []byte(`<link rel="stylesheet" href="/styles.css">`), 0o644); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	if _, _, _, err := packWebBundle(srcDir, outZip); err == nil {
+		t.Fatal("packWebBundle succeeded despite missing styles.css")
+	}
+	if _, err := os.Stat(outZip); !os.IsNotExist(err) {
+		t.Fatalf("expected no output zip when styles.css is missing, stat err = %v", err)
+	}
+}
+
+func TestPackWebBundleFailsOnMissingNestedImportedCSS(t *testing.T) {
+	srcDir := t.TempDir()
+	outZip := filepath.Join(t.TempDir(), "web_bundle.zip")
+	stylesDir := filepath.Join(srcDir, "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatalf("mkdir styles: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "styles.css"), []byte("@import url('./styles/a.css');\n"), 0o644); err != nil {
+		t.Fatalf("write styles.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "a.css"), []byte("@import url('./missing-nested.css');\n.a { color: blue; }\n"), 0o644); err != nil {
+		t.Fatalf("write a.css: %v", err)
+	}
+	if _, _, _, err := packWebBundle(srcDir, outZip); err == nil {
+		t.Fatal("packWebBundle succeeded despite missing nested imported CSS file")
+	}
+	if _, err := os.Stat(outZip); !os.IsNotExist(err) {
+		t.Fatalf("expected no output zip on missing nested CSS, stat err = %v", err)
+	}
+}
+
+func TestPackWebBundleInlinesNestedImportedCSS(t *testing.T) {
+	srcDir := t.TempDir()
+	outZip := filepath.Join(t.TempDir(), "web_bundle.zip")
+	stylesDir := filepath.Join(srcDir, "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatalf("mkdir styles: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "styles.css"), []byte("@import url('./styles/a.css');\n"), 0o644); err != nil {
+		t.Fatalf("write styles.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "a.css"), []byte("@import url('./b.css');\n.a { color: blue; }\n"), 0o644); err != nil {
+		t.Fatalf("write a.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "b.css"), []byte(".b { color: green; }\n"), 0o644); err != nil {
+		t.Fatalf("write b.css: %v", err)
+	}
+	if _, _, _, err := packWebBundle(srcDir, outZip); err != nil {
+		t.Fatalf("packWebBundle failed: %v", err)
+	}
+	zr, err := zip.OpenReader(outZip)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name == "web/styles/a.css" || f.Name == "web/styles/b.css" {
+			t.Fatalf("nested inlined CSS %s should not be duplicated in bundle", f.Name)
+		}
+		if f.Name == "web/styles.css" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatalf("open web/styles.css: %v", err)
+			}
+			body, err := io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil {
+				t.Fatalf("read web/styles.css: %v", err)
+			}
+			text := string(body)
+			if strings.Contains(text, "@import") {
+				t.Fatalf("bundled styles.css still contains @import: %s", text)
+			}
+			if !strings.Contains(text, "color: green;") || !strings.Contains(text, "color: blue;") {
+				t.Fatalf("bundled styles.css missing nested rules: %s", text)
+			}
+		}
+	}
+}
+
+func TestPackWebBundleFailsOnCyclicCSSImport(t *testing.T) {
+	srcDir := t.TempDir()
+	outZip := filepath.Join(t.TempDir(), "web_bundle.zip")
+	stylesDir := filepath.Join(srcDir, "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatalf("mkdir styles: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "styles.css"), []byte("@import url('./styles/a.css');\n"), 0o644); err != nil {
+		t.Fatalf("write styles.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "a.css"), []byte("@import url('./b.css');\n"), 0o644); err != nil {
+		t.Fatalf("write a.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "b.css"), []byte("@import url('./a.css');\n"), 0o644); err != nil {
+		t.Fatalf("write b.css: %v", err)
+	}
+	if _, _, _, err := packWebBundle(srcDir, outZip); err == nil {
+		t.Fatal("packWebBundle succeeded despite cyclic CSS import")
+	}
+}

@@ -98,6 +98,7 @@ func fetchAppLatestRelease(client *http.Client, apiBase string, channel string) 
 		}
 	}
 
+	var best map[string]any
 	for page := 1; page <= appReleaseMaxPages; page++ {
 		endpoint := fmt.Sprintf("%s/releases?per_page=%d&page=%d", base, appReleasePageSize, page)
 		var raw []map[string]any
@@ -117,16 +118,21 @@ func fetchAppLatestRelease(client *http.Client, apiBase string, channel string) 
 		if len(raw) == 0 {
 			break
 		}
-		if selected := selectAppRelease(raw, channel); selected != nil {
-			result := parseAppRelease(selected)
-			result["channel"] = channel
-			return result, nil
+		candidates := raw
+		if best != nil {
+			candidates = append([]map[string]any{best}, raw...)
 		}
+		best = selectAppRelease(candidates, channel)
 		if len(raw) < appReleasePageSize {
 			break
 		}
 	}
-	return emptyAppReleaseResult(), nil
+	if best == nil {
+		return emptyAppReleaseResult(), nil
+	}
+	result := parseAppRelease(best)
+	result["channel"] = channel
+	return result, nil
 }
 
 func ruOpenRayAssetName() string {
