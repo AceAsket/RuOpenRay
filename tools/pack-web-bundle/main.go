@@ -9,10 +9,34 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 )
+
+var bundleCSSImportPattern = regexp.MustCompile(`^@import\s+url\(['"]\.\/(styles\/[A-Za-z0-9._-]+\.css)['"]\);\s*$`)
+
+func inlineBundleStylesCSS(srcRoot string, raw []byte) ([]byte, map[string]bool) {
+	inlined := map[string]bool{}
+	var out bytes.Buffer
+	for _, line := range strings.Split(string(raw), "\n") {
+		if match := bundleCSSImportPattern.FindStringSubmatch(strings.TrimSpace(line)); len(match) == 2 {
+			rel := match[1]
+			if part, err := os.ReadFile(filepath.Join(srcRoot, filepath.FromSlash(rel))); err == nil {
+				inlined[rel] = true
+				out.Write(part)
+				if len(part) == 0 || part[len(part)-1] != '\n' {
+					out.WriteByte('\n')
+				}
+				continue
+			}
+		}
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	return minifyCSS(out.Bytes()), inlined
+}
 
 func minifyCSS(raw []byte) []byte {
 	var stripped bytes.Buffer
@@ -110,19 +134,34 @@ func main() {
 		return flate.NewWriter(out, flate.BestCompression)
 	})
 
+	var inlinedCSS map[string]bool
+	var bundledCSS []byte
+	if rawCSS, err := os.ReadFile(filepath.Join(srcRoot, "styles.css")); err == nil {
+		bundledCSS, inlinedCSS = inlineBundleStylesCSS(srcRoot, rawCSS)
+	}
+
 	var rawTotal int64
 	for _, rel := range files {
-		full := filepath.Join(srcRoot, filepath.FromSlash(rel))
-		data, err := os.ReadFile(full)
-		if err != nil {
-			_ = zw.Close()
-			_ = f.Close()
-			_ = os.Remove(tmpPath)
-			fmt.Fprintf(os.Stderr, "read %s: %v\n", full, err)
-			os.Exit(1)
+		if inlinedCSS[rel] {
+			continue
 		}
-		if strings.HasSuffix(rel, ".css") {
-			data = minifyCSS(data)
+		var data []byte
+		if rel == "styles.css" && len(bundledCSS) > 0 {
+			data = bundledCSS
+		} else {
+			full := filepath.Join(srcRoot, filepath.FromSlash(rel))
+			var err error
+			data, err = os.ReadFile(full)
+			if err != nil {
+				_ = zw.Close()
+				_ = f.Close()
+				_ = os.Remove(tmpPath)
+				fmt.Fprintf(os.Stderr, "read %s: %v\n", full, err)
+				os.Exit(1)
+			}
+			if strings.HasSuffix(rel, ".css") {
+				data = minifyCSS(data)
+			}
 		}
 		rawTotal += int64(len(data))
 		method := zip.Deflate
