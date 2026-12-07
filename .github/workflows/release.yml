@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Match the compact control-panel build exercised by CI.
+  PANEL_GCFLAGS: github.com/AceAsket/RuOpenRay/cmd/ruopenray-ui=-l
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -44,7 +48,7 @@ jobs:
       - name: Verify embed_zip web bundle
         run: |
           go run ./tools/pack-web-bundle
-          go test -tags embed_zip ./cmd/ruopenray-ui -run 'TestPanelSelfCheck|TestStatic|TestAppWatchdog' -count=1
+          go test -tags embed_zip -gcflags="$PANEL_GCFLAGS" ./cmd/ruopenray-ui -run 'TestPanelSelfCheck|TestStatic|TestHandleStatic|TestAppWatchdog' -count=1
           rm -f cmd/ruopenray-ui/web_bundle.zip
       - name: Race detector
         run: go test -race ./... -count=1 -timeout=180s
@@ -100,7 +104,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           mkdir -p dist
-          go build -tags embed_zip -trimpath -ldflags="-s -w -buildid= -X main.appVersion=${RELEASE_TAG}" -o "dist/${ASSET_NAME}" ./cmd/ruopenray-ui
+          go build -tags embed_zip -trimpath -gcflags="$PANEL_GCFLAGS" -ldflags="-s -w -buildid= -X main.appVersion=${RELEASE_TAG}" -o "dist/${ASSET_NAME}" ./cmd/ruopenray-ui
           size="$(stat -c%s "dist/${ASSET_NAME}")"
           echo "Built dist/${ASSET_NAME}: ${size} bytes ($((size / 1024)) KiB)"
           max_bytes=14680064
