@@ -60,23 +60,6 @@ type serverState struct {
 	ipv6CacheAt          time.Time
 	b4StatusCache        integrationStatusCache
 	amneziaStatusCache   integrationStatusCache
-	firewallStatusCache  integrationStatusCache
-	lanDnsStatusCache    integrationStatusCache
-	storageReportCache     integrationStatusCache
-	geoStatusCache         integrationStatusCache
-	domainMonitorCache1000 integrationStatusCache
-	domainMonitorCache1200 integrationStatusCache
-	logMaintMu             sync.Mutex
-	dnsmasqLogQueriesMu    sync.Mutex
-	dnsmasqLogQueriesAt    time.Time
-	dnsmasqLogQueriesVal   bool
-	dnsmasqLogQueriesSet   bool
-	serviceSettingsMu      sync.Mutex
-	serviceSettingsGen     uint64
-	serviceSettingsCache   map[string]any
-	serviceSettingsAt      time.Time
-	appReleaseMu         sync.Mutex
-	appReleaseCache      map[string]cachedAppRelease
 	logCacheKey          string
 	logCacheText         string
 	logCacheAt           time.Time
@@ -97,6 +80,24 @@ type serverState struct {
 	firewallMapMu        sync.Mutex
 	firewallMapCache     *firewallMapSnapshot
 	firewallMapAt        time.Time
+
+	firewallStatusCache    integrationStatusCache
+	lanDnsStatusCache      integrationStatusCache
+	storageReportCache     integrationStatusCache
+	geoStatusCache         integrationStatusCache
+	domainMonitorCache1000 integrationStatusCache
+	domainMonitorCache1200 integrationStatusCache
+	logMaintMu             sync.Mutex
+	dnsmasqLogQueriesMu    sync.Mutex
+	dnsmasqLogQueriesAt    time.Time
+	dnsmasqLogQueriesVal   bool
+	dnsmasqLogQueriesSet   bool
+	serviceSettingsMu      sync.Mutex
+	serviceSettingsGen     uint64
+	serviceSettingsCache   map[string]any
+	serviceSettingsAt      time.Time
+	appReleaseMu           sync.Mutex
+	appReleaseCache        map[string]cachedAppRelease
 
 	subscriptionChecksMu     sync.Mutex
 	outboundChecksMu         sync.Mutex
