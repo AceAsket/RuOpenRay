@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"compress/flate"
 	"fmt"
 	"io"
@@ -9,8 +10,69 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
+
+func minifyCSS(raw []byte) []byte {
+	var stripped bytes.Buffer
+	stripped.Grow(len(raw))
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if inSingle {
+			stripped.WriteByte(c)
+			if c == '\\' && i+1 < len(raw) {
+				i++
+				stripped.WriteByte(raw[i])
+			} else if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			stripped.WriteByte(c)
+			if c == '\\' && i+1 < len(raw) {
+				i++
+				stripped.WriteByte(raw[i])
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+			stripped.WriteByte(c)
+			continue
+		}
+		if c == '"' {
+			inDouble = true
+			stripped.WriteByte(c)
+			continue
+		}
+		if c == '/' && i+1 < len(raw) && raw[i+1] == '*' {
+			i += 2
+			for i+1 < len(raw) && !(raw[i] == '*' && raw[i+1] == '/') {
+				i++
+			}
+			i++
+			continue
+		}
+		stripped.WriteByte(c)
+	}
+	var out bytes.Buffer
+	out.Grow(stripped.Len())
+	for _, line := range strings.Split(stripped.String(), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		out.WriteString(trimmed)
+		out.WriteByte('\n')
+	}
+	return out.Bytes()
+}
 
 func main() {
 	srcRoot := filepath.Join("cmd", "ruopenray-ui", "web")
@@ -59,10 +121,17 @@ func main() {
 			fmt.Fprintf(os.Stderr, "read %s: %v\n", full, err)
 			os.Exit(1)
 		}
+		if strings.HasSuffix(rel, ".css") {
+			data = minifyCSS(data)
+		}
 		rawTotal += int64(len(data))
+		method := zip.Deflate
+		if strings.HasSuffix(rel, ".png") {
+			method = zip.Store
+		}
 		hdr := &zip.FileHeader{
 			Name:     "web/" + rel,
-			Method:   zip.Deflate,
+			Method:   method,
 			Modified: time.Unix(0, 0).UTC(),
 		}
 		hdr.SetMode(0o644)
