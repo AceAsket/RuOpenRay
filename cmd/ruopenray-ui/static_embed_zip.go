@@ -14,6 +14,10 @@ var webBundleZip []byte
 
 var embeddedFiles fs.FS = mustOpenWebBundle()
 
+func readStylesCSS(files fs.FS) ([]byte, error) {
+	return fs.ReadFile(files, "web/styles.css")
+}
+
 func mustOpenWebBundle() fs.FS {
 	reader, err := zip.NewReader(bytes.NewReader(webBundleZip), int64(len(webBundleZip)))
 	if err != nil {

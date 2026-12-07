@@ -3,11 +3,76 @@ package main
 import (
 	"archive/zip"
 	"io"
+	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestPackWebBundleResolvesImportedResourceURLs(t *testing.T) {
+	root := t.TempDir()
+	const unchanged = `.absolute{background:url(/logo.svg),url(//cdn.example/logo.svg),url(https://cdn.example/logo.svg)}
+.inline{mask:url(#icon);background:url('data:image/svg+xml,a(b)')}
+.literal::after{content:"url(./example.svg)"}`
+	files := map[string]string{
+		"styles.css":   "@import './styles/a.css';",
+		"styles/a.css": "@import './sub/b.css';\n.parent{background:url('./dot.svg')}",
+		"styles/sub/b.css": `.child{background:URL( "./dot.svg?v=2#icon" )}
+.font{src:url(../fonts/menu.woff2)}
+` + unchanged,
+		"styles/dot.svg":          "parent image",
+		"styles/sub/dot.svg":      "child image",
+		"styles/fonts/menu.woff2": "font",
+	}
+	for name, content := range files {
+		dest := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dest, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "web.zip")
+	if _, _, _, err := packWebBundle(root, archive); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	b, err := fs.ReadFile(zr, "web/styles.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	base := &url.URL{Path: "/panel/styles.css"}
+	for _, tt := range []struct{ prefix, suffix, content, query, fragment string }{
+		{".parent{background:url('", "')", "parent image", "", ""},
+		{`.child{background:URL( "`, `" )`, "child image", "v=2", "icon"},
+		{".font{src:url(", ")", "font", "", ""},
+	} {
+		_, rest, found := strings.Cut(css, tt.prefix)
+		href, _, closed := strings.Cut(rest, tt.suffix)
+		if !found || !closed {
+			t.Fatalf("missing URL for %s in %s", tt.prefix, css)
+		}
+		resolved, err := base.Parse(href)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := fs.ReadFile(zr, "web/"+strings.TrimPrefix(resolved.Path, "/panel/"))
+		if err != nil || string(got) != tt.content || resolved.RawQuery != tt.query || resolved.Fragment != tt.fragment {
+			t.Errorf("%s resolves to %s: got %q, err=%v; want %q, query %q, fragment %q", tt.prefix, resolved, got, err, tt.content, tt.query, tt.fragment)
+		}
+	}
+	if !strings.Contains(css, unchanged) {
+		t.Errorf("absolute URLs, fragments or string literals changed in %s", css)
+	}
+}
 
 func TestPackWebBundleFailsOnMissingImportedCSS(t *testing.T) {
 	srcDir := t.TempDir()

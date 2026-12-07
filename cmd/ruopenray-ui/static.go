@@ -10,7 +10,6 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 )
@@ -19,7 +18,6 @@ var (
 	stylesBundleOnce  sync.Once
 	stylesBundleBytes []byte
 	stylesBundleGzip  []byte
-	cssImportPattern  = regexp.MustCompile(`(?m)^@import\s+url\(['"]\.\/(styles\/[A-Za-z0-9._-]+\.css)['"]\);\s*$`)
 	staticETagCache   sync.Map
 
 	staticGzipPool = sync.Pool{
@@ -32,25 +30,11 @@ var (
 
 func bundledStylesCSS() ([]byte, []byte) {
 	stylesBundleOnce.Do(func() {
-		raw, err := fs.ReadFile(embeddedFiles, "web/styles.css")
+		raw, err := readStylesCSS(embeddedFiles)
 		if err != nil {
 			return
 		}
-		var out bytes.Buffer
-		for _, line := range strings.Split(string(raw), "\n") {
-			if match := cssImportPattern.FindStringSubmatch(strings.TrimSpace(line)); len(match) == 2 {
-				if part, err := fs.ReadFile(embeddedFiles, "web/"+match[1]); err == nil {
-					out.Write(part)
-					if len(part) == 0 || part[len(part)-1] != '\n' {
-						out.WriteByte('\n')
-					}
-					continue
-				}
-			}
-			out.WriteString(line)
-			out.WriteByte('\n')
-		}
-		stylesBundleBytes = out.Bytes()
+		stylesBundleBytes = raw
 		var gzBuf bytes.Buffer
 		if gz, gzErr := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed); gzErr == nil {
 			_, _ = gz.Write(stylesBundleBytes)
