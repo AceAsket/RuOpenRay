@@ -15,27 +15,36 @@ import (
 	"time"
 )
 
-var bundleCSSImportPattern = regexp.MustCompile(`^@import\s+url\(['"]\.\/(styles\/[A-Za-z0-9._-]+\.css)['"]\);\s*$`)
+var bundleCSSImportPattern = regexp.MustCompile(`^@import\s+url\(['"]\.\/([^'"]+\.css)['"]\);\s*$`)
 
-func inlineBundleStylesCSS(srcRoot string, raw []byte) ([]byte, map[string]bool) {
+func inlineBundleStylesCSS(srcRoot string, raw []byte) ([]byte, map[string]bool, error) {
 	inlined := map[string]bool{}
 	var out bytes.Buffer
 	for _, line := range strings.Split(string(raw), "\n") {
-		if match := bundleCSSImportPattern.FindStringSubmatch(strings.TrimSpace(line)); len(match) == 2 {
-			rel := match[1]
-			if part, err := os.ReadFile(filepath.Join(srcRoot, filepath.FromSlash(rel))); err == nil {
-				inlined[rel] = true
-				out.Write(part)
-				if len(part) == 0 || part[len(part)-1] != '\n' {
-					out.WriteByte('\n')
-				}
-				continue
+		trimmed := strings.TrimSpace(line)
+		if match := bundleCSSImportPattern.FindStringSubmatch(trimmed); len(match) == 2 {
+			rel := filepath.ToSlash(filepath.Clean(match[1]))
+			if rel == "." || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, "/") {
+				return nil, nil, fmt.Errorf("invalid css import path %q", match[1])
 			}
+			part, err := os.ReadFile(filepath.Join(srcRoot, filepath.FromSlash(rel)))
+			if err != nil {
+				return nil, nil, fmt.Errorf("read imported css %s: %w", rel, err)
+			}
+			inlined[rel] = true
+			out.Write(part)
+			if len(part) == 0 || part[len(part)-1] != '\n' {
+				out.WriteByte('\n')
+			}
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(trimmed), "@import") {
+			return nil, nil, fmt.Errorf("unsupported css @import directive: %s", trimmed)
 		}
 		out.WriteString(line)
 		out.WriteByte('\n')
 	}
-	return minifyCSS(out.Bytes()), inlined
+	return minifyCSS(out.Bytes()), inlined, nil
 }
 
 func minifyCSS(raw []byte) []byte {
@@ -98,10 +107,7 @@ func minifyCSS(raw []byte) []byte {
 	return out.Bytes()
 }
 
-func main() {
-	srcRoot := filepath.Join("cmd", "ruopenray-ui", "web")
-	outPath := filepath.Join("cmd", "ruopenray-ui", "web_bundle.zip")
-
+func packWebBundle(srcRoot string, outPath string) (int, int64, int64, error) {
 	var files []string
 	err := filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -118,29 +124,35 @@ func main() {
 		return nil
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "walk %s: %v\n", srcRoot, err)
-		os.Exit(1)
+		return 0, 0, 0, fmt.Errorf("walk %s: %w", srcRoot, err)
 	}
 	sort.Strings(files)
+
+	var inlinedCSS map[string]bool
+	var bundledCSS []byte
+	rawCSS, cssErr := os.ReadFile(filepath.Join(srcRoot, "styles.css"))
+	if cssErr == nil {
+		var inlineErr error
+		bundledCSS, inlinedCSS, inlineErr = inlineBundleStylesCSS(srcRoot, rawCSS)
+		if inlineErr != nil {
+			return 0, 0, 0, inlineErr
+		}
+	} else if !os.IsNotExist(cssErr) {
+		return 0, 0, 0, fmt.Errorf("read styles.css: %w", cssErr)
+	}
 
 	tmpPath := outPath + ".tmp"
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "create %s: %v\n", tmpPath, err)
-		os.Exit(1)
+		return 0, 0, 0, fmt.Errorf("create %s: %w", tmpPath, err)
 	}
 	zw := zip.NewWriter(f)
 	zw.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
 		return flate.NewWriter(out, flate.BestCompression)
 	})
 
-	var inlinedCSS map[string]bool
-	var bundledCSS []byte
-	if rawCSS, err := os.ReadFile(filepath.Join(srcRoot, "styles.css")); err == nil {
-		bundledCSS, inlinedCSS = inlineBundleStylesCSS(srcRoot, rawCSS)
-	}
-
 	var rawTotal int64
+	packedCount := 0
 	for _, rel := range files {
 		if inlinedCSS[rel] {
 			continue
@@ -150,14 +162,12 @@ func main() {
 			data = bundledCSS
 		} else {
 			full := filepath.Join(srcRoot, filepath.FromSlash(rel))
-			var err error
 			data, err = os.ReadFile(full)
 			if err != nil {
 				_ = zw.Close()
 				_ = f.Close()
 				_ = os.Remove(tmpPath)
-				fmt.Fprintf(os.Stderr, "read %s: %v\n", full, err)
-				os.Exit(1)
+				return 0, 0, 0, fmt.Errorf("read %s: %w", full, err)
 			}
 			if strings.HasSuffix(rel, ".css") {
 				data = minifyCSS(data)
@@ -179,33 +189,43 @@ func main() {
 			_ = zw.Close()
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
-			fmt.Fprintf(os.Stderr, "zip header %s: %v\n", rel, err)
-			os.Exit(1)
+			return 0, 0, 0, fmt.Errorf("zip header %s: %w", rel, err)
 		}
 		if _, err := w.Write(data); err != nil {
 			_ = zw.Close()
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
-			fmt.Fprintf(os.Stderr, "zip write %s: %v\n", rel, err)
-			os.Exit(1)
+			return 0, 0, 0, fmt.Errorf("zip write %s: %w", rel, err)
 		}
+		packedCount++
 	}
 	if err := zw.Close(); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
-		fmt.Fprintf(os.Stderr, "close zip: %v\n", err)
-		os.Exit(1)
+		return 0, 0, 0, fmt.Errorf("close zip: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		fmt.Fprintf(os.Stderr, "close file: %v\n", err)
-		os.Exit(1)
+		return 0, 0, 0, fmt.Errorf("close file: %w", err)
 	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
 		_ = os.Remove(tmpPath)
-		fmt.Fprintf(os.Stderr, "rename %s: %v\n", outPath, err)
+		return 0, 0, 0, fmt.Errorf("rename %s: %w", outPath, err)
+	}
+	info, err := os.Stat(outPath)
+	if err != nil {
+		return packedCount, rawTotal, 0, err
+	}
+	return packedCount, rawTotal, info.Size(), nil
+}
+
+func main() {
+	srcRoot := filepath.Join("cmd", "ruopenray-ui", "web")
+	outPath := filepath.Join("cmd", "ruopenray-ui", "web_bundle.zip")
+	count, rawTotal, packedSize, err := packWebBundle(srcRoot, outPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
-	info, _ := os.Stat(outPath)
-	fmt.Printf("Packed %d web assets: %d bytes -> %d bytes (saved %d bytes)\n", len(files), rawTotal, info.Size(), rawTotal-info.Size())
+	fmt.Printf("Packed %d web assets: %d bytes -> %d bytes (saved %d bytes)\n", count, rawTotal, packedSize, rawTotal-packedSize)
 }

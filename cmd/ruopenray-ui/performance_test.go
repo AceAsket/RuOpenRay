@@ -267,3 +267,53 @@ func TestMaintainLogFilesSerializesWithLogMaintMu(t *testing.T) {
 		t.Fatal("maintainLogFiles did not complete after logMaintMu was released")
 	}
 }
+
+func TestClearLogFilesSerializesWithLogMaintMu(t *testing.T) {
+	dataDir := t.TempDir()
+	state := &serverState{
+		cfg: appConfig{
+			DataDir:      dataDir,
+			ActiveConfig: filepath.Join(dataDir, "config.json"),
+		},
+	}
+	state.logMaintMu.Lock()
+	done := make(chan map[string]any, 1)
+	go func() {
+		done <- state.clearLogFiles()
+	}()
+	select {
+	case <-done:
+		state.logMaintMu.Unlock()
+		t.Fatal("clearLogFiles proceeded while logMaintMu was held by rotation")
+	case <-time.After(60 * time.Millisecond):
+		state.logMaintMu.Unlock()
+	}
+	select {
+	case res := <-done:
+		if res["ok"] != true {
+			t.Fatalf("clearLogFiles returned ok=%v, want true (%#v)", res["ok"], res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("clearLogFiles did not complete after logMaintMu was released")
+	}
+
+	// Verify maintainLogFiles(true) with clearOnRestart=true does not self-deadlock on logMaintMu.
+	if err := os.WriteFile(state.cfg.ActiveConfig, []byte(`{"log":{"access":"`+filepath.ToSlash(filepath.Join(dataDir, "logs", "access.log"))+`"}}`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	if err := os.WriteFile(state.loggingSettingsPath(), []byte(`{"clearOnRestart":true}`), 0o644); err != nil {
+		t.Fatalf("write logging settings: %v", err)
+	}
+	restartDone := make(chan map[string]any, 1)
+	go func() {
+		restartDone <- state.maintainLogFiles(true)
+	}()
+	select {
+	case res := <-restartDone:
+		if res["action"] != "clear" {
+			t.Fatalf("maintainLogFiles(true) action = %v, want clear (%#v)", res["action"], res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("maintainLogFiles(true) deadlocked when clearOnRestart=true")
+	}
+}

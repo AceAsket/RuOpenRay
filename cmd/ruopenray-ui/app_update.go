@@ -31,7 +31,103 @@ var appLatestReleaseCache = struct {
 	items: map[string]cachedAppRelease{},
 }
 
-const minRuOpenRayAssetSize = 1024 * 1024
+const (
+	minRuOpenRayAssetSize = 1024 * 1024
+	appReleasePageSize    = 100
+	appReleaseMaxPages    = 10
+)
+
+func appGitHubAPIBase() string {
+	return "https://api.github.com/repos/" + appRepoFullName
+}
+
+func emptyAppReleaseResult() map[string]any {
+	return map[string]any{
+		"tag":       "",
+		"name":      "релизов пока нет",
+		"asset":     ruOpenRayAssetName(),
+		"assetUrl":  "",
+		"assetSize": 0,
+		"current":   appVersion,
+		"update":    false,
+	}
+}
+
+func fetchGitHubReleaseJSON(client *http.Client, endpoint string, dst any) (int, error) {
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("accept", "application/vnd.github+json")
+	req.Header.Set("user-agent", "RuOpenRay UI")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resp.StatusCode, nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(dst); err != nil {
+		return resp.StatusCode, err
+	}
+	return resp.StatusCode, nil
+}
+
+func fetchAppLatestRelease(client *http.Client, apiBase string, channel string) (map[string]any, error) {
+	if client == nil {
+		client = &http.Client{Timeout: 12 * time.Second}
+	}
+	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
+	if channel == "stable" {
+		var latest map[string]any
+		status, err := fetchGitHubReleaseJSON(client, base+"/releases/latest", &latest)
+		if err != nil {
+			return nil, err
+		}
+		if status == http.StatusNotFound {
+			return emptyAppReleaseResult(), nil
+		}
+		if status < 200 || status >= 300 {
+			return nil, fmt.Errorf("GitHub releases HTTP %d", status)
+		}
+		if selected := selectAppRelease([]map[string]any{latest}, channel); selected != nil {
+			result := parseAppRelease(selected)
+			result["channel"] = channel
+			return result, nil
+		}
+	}
+
+	for page := 1; page <= appReleaseMaxPages; page++ {
+		endpoint := fmt.Sprintf("%s/releases?per_page=%d&page=%d", base, appReleasePageSize, page)
+		var raw []map[string]any
+		status, err := fetchGitHubReleaseJSON(client, endpoint, &raw)
+		if err != nil {
+			return nil, err
+		}
+		if status == http.StatusNotFound {
+			if page == 1 {
+				return emptyAppReleaseResult(), nil
+			}
+			break
+		}
+		if status < 200 || status >= 300 {
+			return nil, fmt.Errorf("GitHub releases HTTP %d", status)
+		}
+		if len(raw) == 0 {
+			break
+		}
+		if selected := selectAppRelease(raw, channel); selected != nil {
+			result := parseAppRelease(selected)
+			result["channel"] = channel
+			return result, nil
+		}
+		if len(raw) < appReleasePageSize {
+			break
+		}
+	}
+	return emptyAppReleaseResult(), nil
+}
 
 func ruOpenRayAssetName() string {
 	switch runtime.GOARCH {
@@ -72,47 +168,13 @@ func appLatestRelease(channels ...string) (map[string]any, error) {
 	}
 	appLatestReleaseCache.Unlock()
 
-	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+appRepoFullName+"/releases?per_page=100", nil)
-	req.Header.Set("accept", "application/vnd.github+json")
-	req.Header.Set("user-agent", "RuOpenRay UI")
-	resp, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+	result, err := fetchAppLatestRelease(&http.Client{Timeout: 12 * time.Second}, appGitHubAPIBase(), channel)
 	if err != nil {
 		appLatestReleaseCache.Lock()
 		appLatestReleaseCache.items[channel] = cachedAppRelease{err: err, storedAt: time.Now()}
 		appLatestReleaseCache.Unlock()
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		assetName := ruOpenRayAssetName()
-		res := map[string]any{"tag": "", "name": "релизов пока нет", "asset": assetName, "assetUrl": "", "assetSize": 0, "current": appVersion, "update": false}
-		appLatestReleaseCache.Lock()
-		appLatestReleaseCache.items[channel] = cachedAppRelease{release: res, storedAt: time.Now()}
-		appLatestReleaseCache.Unlock()
-		return res, nil
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		httpErr := fmt.Errorf("GitHub releases HTTP %d", resp.StatusCode)
-		appLatestReleaseCache.Lock()
-		appLatestReleaseCache.items[channel] = cachedAppRelease{err: httpErr, storedAt: time.Now()}
-		appLatestReleaseCache.Unlock()
-		return nil, httpErr
-	}
-	var raw []map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, err
-	}
-	selected := selectAppRelease(raw, channel)
-	if selected == nil {
-		assetName := ruOpenRayAssetName()
-		res := map[string]any{"tag": "", "name": "релизов пока нет", "asset": assetName, "assetUrl": "", "assetSize": 0, "current": appVersion, "update": false}
-		appLatestReleaseCache.Lock()
-		appLatestReleaseCache.items[channel] = cachedAppRelease{release: res, storedAt: time.Now()}
-		appLatestReleaseCache.Unlock()
-		return res, nil
-	}
-	result := parseAppRelease(selected)
-	result["channel"] = channel
 	appLatestReleaseCache.Lock()
 	appLatestReleaseCache.items[channel] = cachedAppRelease{release: result, storedAt: time.Now()}
 	appLatestReleaseCache.Unlock()

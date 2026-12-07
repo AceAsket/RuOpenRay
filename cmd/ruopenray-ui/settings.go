@@ -726,6 +726,12 @@ func (s *serverState) configuredLogPaths() []string {
 }
 
 func (s *serverState) clearLogFiles() map[string]any {
+	s.logMaintMu.Lock()
+	defer s.logMaintMu.Unlock()
+	return s.clearLogFilesLocked()
+}
+
+func (s *serverState) clearLogFilesLocked() map[string]any {
 	cleared := []map[string]any{}
 	errors := []string{}
 	for _, path := range s.configuredLogPaths() {
@@ -823,7 +829,7 @@ func (s *serverState) maintainLogFilesLocked(restart bool) map[string]any {
 		return map[string]any{"ok": false, "stderr": fmt.Sprint(settings["error"])}
 	}
 	if restart && boolPayload(settings, "clearOnRestart", false) {
-		result := s.clearLogFiles()
+		result := s.clearLogFilesLocked()
 		result["action"] = "clear"
 		return result
 	}
