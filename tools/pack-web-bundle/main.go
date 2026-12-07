@@ -15,7 +15,57 @@ import (
 	"time"
 )
 
-var bundleCSSImportPattern = regexp.MustCompile(`^@import\s+(?:url\(\s*(?:['"]([^'"]+)['"]|([^)'"\s]+))\s*\)|['"]([^'"]+)['"])\s*;\s*$`)
+var bundleCSSImportPattern = regexp.MustCompile(`(?i)^@import(?:\s+url\(\s*(?:['"]([^'"]+)['"]|([^)'"\s]+))\s*\)|\s*['"]([^'"]+)['"])\s*;\s*$`)
+
+func isCSSIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+func findCSSStatementEnd(data []byte, start int) int {
+	inSingle := false
+	inDouble := false
+	parenDepth := 0
+	for i := start; i < len(data); i++ {
+		c := data[i]
+		if inSingle {
+			if c == '\\' && i+1 < len(data) {
+				i++
+			} else if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(data) {
+				i++
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case ';':
+			if parenDepth == 0 {
+				return i
+			}
+		case '{':
+			if parenDepth == 0 {
+				return -1
+			}
+		}
+	}
+	return -1
+}
 
 func inlineBundleStylesCSS(srcRoot string, entryRel string, raw []byte) ([]byte, map[string]bool, error) {
 	inlined := map[string]bool{}
@@ -30,9 +80,51 @@ func inlineBundleStylesCSS(srcRoot string, entryRel string, raw []byte) ([]byte,
 func inlineBundleCSSFile(srcRoot string, currentRel string, raw []byte, inlined map[string]bool, stack map[string]bool) ([]byte, error) {
 	cleaned := stripCSSComments(raw)
 	var out bytes.Buffer
-	for _, line := range strings.Split(string(cleaned), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if match := bundleCSSImportPattern.FindStringSubmatch(trimmed); len(match) == 4 {
+	out.Grow(len(cleaned))
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(cleaned); i++ {
+		c := cleaned[i]
+		if inSingle {
+			out.WriteByte(c)
+			if c == '\\' && i+1 < len(cleaned) {
+				i++
+				out.WriteByte(cleaned[i])
+			} else if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			out.WriteByte(c)
+			if c == '\\' && i+1 < len(cleaned) {
+				i++
+				out.WriteByte(cleaned[i])
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+			out.WriteByte(c)
+			continue
+		}
+		if c == '"' {
+			inDouble = true
+			out.WriteByte(c)
+			continue
+		}
+		if c == '@' && (i == 0 || !isCSSIdentByte(cleaned[i-1])) && i+7 <= len(cleaned) && strings.EqualFold(string(cleaned[i:i+7]), "@import") && (i+7 == len(cleaned) || !isCSSIdentByte(cleaned[i+7])) {
+			end := findCSSStatementEnd(cleaned, i+7)
+			if end < 0 {
+				return nil, fmt.Errorf("unterminated css @import directive in %s", currentRel)
+			}
+			directive := strings.TrimSpace(string(cleaned[i : end+1]))
+			match := bundleCSSImportPattern.FindStringSubmatch(directive)
+			if len(match) != 4 {
+				return nil, fmt.Errorf("unsupported css @import directive in %s: %s", currentRel, directive)
+			}
 			target := strings.TrimSpace(match[1])
 			if target == "" {
 				target = strings.TrimSpace(match[2])
@@ -62,17 +154,17 @@ func inlineBundleCSSFile(srcRoot string, currentRel string, raw []byte, inlined 
 			if err != nil {
 				return nil, err
 			}
+			if out.Len() > 0 && out.Bytes()[out.Len()-1] != '\n' {
+				out.WriteByte('\n')
+			}
 			out.Write(nested)
 			if len(nested) == 0 || nested[len(nested)-1] != '\n' {
 				out.WriteByte('\n')
 			}
+			i = end
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(trimmed), "@import") {
-			return nil, fmt.Errorf("unsupported css @import directive in %s: %s", currentRel, trimmed)
-		}
-		out.WriteString(line)
-		out.WriteByte('\n')
+		out.WriteByte(c)
 	}
 	return out.Bytes(), nil
 }

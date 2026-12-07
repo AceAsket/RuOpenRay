@@ -178,3 +178,76 @@ func TestPackWebBundleFailsOnCyclicCSSImport(t *testing.T) {
 		t.Fatal("packWebBundle succeeded despite cyclic CSS import")
 	}
 }
+
+func TestPackWebBundleFailsOnSameLineCharsetAndMissingImport(t *testing.T) {
+	srcDir := t.TempDir()
+	outZip := filepath.Join(t.TempDir(), "web_bundle.zip")
+	stylesDir := filepath.Join(srcDir, "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatalf("mkdir styles: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "styles.css"), []byte("@import url('./styles/a.css');\n"), 0o644); err != nil {
+		t.Fatalf("write styles.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "a.css"), []byte("@charset \"UTF-8\"; @import url('./missing.css');\n.a { color: blue; }\n"), 0o644); err != nil {
+		t.Fatalf("write a.css: %v", err)
+	}
+	if _, _, _, err := packWebBundle(srcDir, outZip); err == nil {
+		t.Fatal("packWebBundle succeeded despite missing @import after @charset on the same line")
+	}
+	if _, err := os.Stat(outZip); !os.IsNotExist(err) {
+		t.Fatalf("expected no output zip on error, stat err = %v", err)
+	}
+}
+
+func TestPackWebBundleInlinesSameLineCharsetAndMultipleImports(t *testing.T) {
+	srcDir := t.TempDir()
+	outZip := filepath.Join(t.TempDir(), "web_bundle.zip")
+	stylesDir := filepath.Join(srcDir, "styles")
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatalf("mkdir styles: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "styles.css"), []byte("@charset \"UTF-8\"; @import url('./styles/a.css');\n"), 0o644); err != nil {
+		t.Fatalf("write styles.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "a.css"), []byte("@import url('./b.css');@import './c.css';\n.a::after { content: \"@import url('./not-a-file.css');\"; }\n"), 0o644); err != nil {
+		t.Fatalf("write a.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "b.css"), []byte(".b { color: green; }\n"), 0o644); err != nil {
+		t.Fatalf("write b.css: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stylesDir, "c.css"), []byte(".c { color: purple; }\n"), 0o644); err != nil {
+		t.Fatalf("write c.css: %v", err)
+	}
+	if _, _, _, err := packWebBundle(srcDir, outZip); err != nil {
+		t.Fatalf("packWebBundle failed: %v", err)
+	}
+	zr, err := zip.OpenReader(outZip)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name == "web/styles/a.css" || f.Name == "web/styles/b.css" || f.Name == "web/styles/c.css" {
+			t.Fatalf("inlined CSS %s should not be duplicated in bundle", f.Name)
+		}
+		if f.Name == "web/styles.css" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatalf("open web/styles.css: %v", err)
+			}
+			body, err := io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil {
+				t.Fatalf("read web/styles.css: %v", err)
+			}
+			text := string(body)
+			if !strings.Contains(text, "color: green;") || !strings.Contains(text, "color: purple;") {
+				t.Fatalf("bundled styles.css missing inlined rules: %s", text)
+			}
+			if !strings.Contains(text, `content: "@import url('./not-a-file.css');"`) {
+				t.Fatalf("CSS string literal containing @import was altered: %s", text)
+			}
+		}
+	}
+}
