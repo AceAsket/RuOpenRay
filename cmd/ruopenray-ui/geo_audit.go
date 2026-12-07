@@ -126,16 +126,16 @@ func (s *serverState) geoAuditForConfig(cfg map[string]any) map[string]any {
 func (s *serverState) checkGeoAudit(payloads ...map[string]any) map[string]any {
 	var cfg map[string]any
 	source := "active"
-	fullConfigValidated := false
 	if len(payloads) > 0 {
 		if draft, ok := payloads[0]["config"].(map[string]any); ok && draft != nil {
 			cfg = draft
 			source = "draft"
 		}
-		if validated, ok := payloads[0]["fullConfigValidated"].(bool); ok {
-			fullConfigValidated = validated
-		}
 	}
+	return s.checkGeoAuditInternal(cfg, source, false)
+}
+
+func (s *serverState) checkGeoAuditInternal(cfg map[string]any, source string, fullConfigValidated bool) map[string]any {
 	if cfg == nil {
 		var err error
 		cfg, err = s.readActiveConfig()
@@ -151,16 +151,16 @@ func (s *serverState) checkGeoAudit(payloads ...map[string]any) map[string]any {
 			missing++
 			continue
 		}
-		if fullConfigValidated {
-			item["status"] = "ok"
-			item["severity"] = "ok"
-			item["message"] = "Подтверждено общей проверкой Xray (xray -test)."
-			continue
-		}
 		if runtime.GOOS == "windows" {
 			item["status"] = "dev-skip"
 			item["severity"] = "info"
 			item["message"] = "На Windows проверяется только наличие файла; категорию проверит Xray на роутере."
+			continue
+		}
+		if fullConfigValidated {
+			item["status"] = "ok"
+			item["severity"] = "ok"
+			item["message"] = "Подтверждено общей проверкой Xray (xray -test)."
 			continue
 		}
 		test := s.validateConfig(s.geoProbeConfig(fmt.Sprint(item["kind"]), fmt.Sprint(item["code"])))

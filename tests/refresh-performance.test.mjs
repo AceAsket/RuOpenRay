@@ -421,3 +421,57 @@ test('full refresh skips heavy tab-specific slices (domain-monitor, storage-repo
   assert.equal(calls.includes('/api/status'), true);
   assert.equal(calls.includes('/api/config'), true);
 });
+
+test('parallel disjoint slice refreshes (profiles + subscriptions) both apply without dropping each other', async (t) => {
+  fakeIntervals(t);
+  const pendingProfiles = deferred();
+  const pendingSubs = deferred();
+  const { state, runtime } = runtimeFixture((path) => {
+    if (path === '/api/profiles') return pendingProfiles.promise;
+    if (path === '/api/subscriptions') return pendingSubs.promise;
+    return Promise.resolve({});
+  }, async () => '');
+
+  const p1 = runtime.refresh({ renderAfter: false, slices: ['profiles'] });
+  const p2 = runtime.refresh({ renderAfter: false, slices: ['subscriptions'] });
+  pendingSubs.resolve({ pools: [{ tag: 'sub-fresh' }] });
+  await p2;
+  pendingProfiles.resolve([{ name: 'profile-fresh' }]);
+  await p1;
+
+  assert.deepEqual(state.profiles, [{ name: 'profile-fresh' }]);
+  assert.deepEqual(state.subscriptionPools, [{ tag: 'sub-fresh' }]);
+
+  // Overlapping same-slice refreshes still keep only the newer result
+  const oldProf = deferred();
+  const newProf = deferred();
+  let profCalls = 0;
+  const { state: s2, runtime: r2 } = runtimeFixture((path) => {
+    if (path === '/api/profiles') return ++profCalls === 1 ? oldProf.promise : newProf.promise;
+    return Promise.resolve({});
+  }, async () => '');
+  const first = r2.refresh({ renderAfter: false, slices: ['profiles'] });
+  const second = r2.refresh({ renderAfter: false, slices: ['profiles'] });
+  newProf.resolve([{ name: 'newer' }]);
+  await second;
+  oldProf.resolve([{ name: 'stale' }]);
+  await first;
+  assert.deepEqual(s2.profiles, [{ name: 'newer' }]);
+});
+
+test('regression guards: modal bindings, geo-editor bindings, storage lazy-load, hidden geo cards, full-width rule logic preview', async () => {
+  const { readFileSync } = await import('node:fs');
+  const appJs = readFileSync(new URL('../cmd/ruopenray-ui/web/app.js', import.meta.url), 'utf8');
+  const skinCss = readFileSync(new URL('../cmd/ruopenray-ui/web/styles/15-vantage-skin.css', import.meta.url), 'utf8');
+
+  // Core update / install / import modals bind #coreBackup and #profileName even outside settings tab
+  assert.match(appJs, /state\.coreDialogOpen\s*\|\|\s*state\.installWizardOpen\s*\|\|\s*state\.importDialog/);
+  // Geo controls bind on both tab === 'geo' and routingView === 'geo-editor'
+  assert.match(appJs, /activeTab === 'geo'.*state\.routingView === 'geo-editor'/);
+  // Settings -> Storage lazy-loads storage report on subview switch
+  assert.match(appJs, /if \(view === 'storage' && !state\.storageReport\)/);
+  // Hidden geo cards override display: grid
+  assert.match(skinCss, /\.geo-catalog-category-card\[hidden\][\s\S]*display:\s*none\s*!important/);
+  // Rule logic preview spans full width of the 2-column modal grid
+  assert.match(skinCss, /body\[data-theme\] \.route-logic-preview\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1/);
+});

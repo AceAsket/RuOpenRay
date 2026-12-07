@@ -2844,6 +2844,7 @@ function bind() {
     onSettingsViewChange: (view) => {
       if (view === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); void refreshActiveSessions(); void refreshAuditLog(); }
       if (view === 'service') { void refreshFailoverSettings(); void refreshNotifySettings(); }
+      if (view === 'storage' && !state.storageReport) { void refreshStorageReport(); }
     },
     onTabChange: (tab) => {
       handleTabLoaded(tab);
@@ -3245,15 +3246,15 @@ function bind() {
       }
     });
   }
-  document.querySelectorAll('[data-ui-theme]').forEach((button) => {
-    button.addEventListener('click', () => setUiTheme(button.dataset.uiTheme));
-  });
   const activeTab = state.tab;
   const hasRoutingDialog = Boolean(
     state.routeRuleDialog || state.routeBalancerDialog || state.routePresetDialog ||
     state.routeTargetReplaceDialog || state.selectedRouteGroupDialog
   );
-  if (activeTab === 'settings' || activeTab === 'setup') {
+  const needsSettingsBindings = activeTab === 'settings'
+    || activeTab === 'setup'
+    || Boolean(state.coreDialogOpen || state.installWizardOpen || state.importDialog);
+  if (needsSettingsBindings) {
     bindSettingsControls({
       state,
       render,
@@ -3261,8 +3262,12 @@ function bind() {
       installPasswordStorageKey,
       githubInstallCommand,
     });
+  } else {
+    document.querySelectorAll('[data-ui-theme]').forEach((button) => {
+      button.addEventListener('click', () => setUiTheme(button.dataset.uiTheme));
+    });
   }
-  if (activeTab === 'routing' && state.routingView === 'geo') {
+  if (activeTab === 'geo' || (activeTab === 'routing' && (state.routingView === 'geo' || state.routingView === 'geo-editor'))) {
     bindGeoControls({
       state,
       render,
@@ -3397,7 +3402,7 @@ function bind() {
       balancerOptions,
     });
   }
-  if (activeTab === 'diagnostics' || activeTab === 'dashboard') {
+  if (activeTab === 'diagnostics' || activeTab === 'dashboard' || activeTab === 'sni' || activeTab === 'logs') {
     bindDiagnosticsControls({
       state,
       render,
@@ -3417,10 +3422,10 @@ function bind() {
   if (activeTab === 'config' || (activeTab === 'dashboard' && state.configExpanded)) {
     bindConfigControls({ state, scheduleServerDraftSave });
   }
-  if (state.importDialog || activeTab === 'servers' || activeTab === 'setup') {
+  if (state.importDialog || activeTab === 'servers' || activeTab === 'setup' || activeTab === 'profiles') {
     bindImportControls({ state, render });
   }
-  if (activeTab === 'compat') {
+  if (activeTab === 'compat' || activeTab === 'amnezia') {
     bindB4Controls({ state });
   }
   if (activeTab === 'servers' || activeTab === 'dashboard') {

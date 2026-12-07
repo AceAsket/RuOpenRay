@@ -72,7 +72,7 @@ func appLatestRelease(channels ...string) (map[string]any, error) {
 	}
 	appLatestReleaseCache.Unlock()
 
-	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+appRepoFullName+"/releases?per_page=20", nil)
+	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+appRepoFullName+"/releases?per_page=100", nil)
 	req.Header.Set("accept", "application/vnd.github+json")
 	req.Header.Set("user-agent", "RuOpenRay UI")
 	resp, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)

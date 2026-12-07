@@ -129,7 +129,7 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	if len(body) >= 512 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if len(body) >= 512 && acceptsGzip(r) {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Add("Vary", "Accept-Encoding")
 		if len(precompressed) > 0 {

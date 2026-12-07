@@ -62,17 +62,19 @@ type serverState struct {
 	amneziaStatusCache   integrationStatusCache
 	firewallStatusCache  integrationStatusCache
 	lanDnsStatusCache    integrationStatusCache
-	storageReportCache   integrationStatusCache
-	geoStatusCache       integrationStatusCache
-	domainMonitorCache   integrationStatusCache
-	logMaintMu           sync.Mutex
-	dnsmasqLogQueriesMu  sync.Mutex
-	dnsmasqLogQueriesAt  time.Time
-	dnsmasqLogQueriesVal bool
-	dnsmasqLogQueriesSet bool
-	serviceSettingsMu    sync.Mutex
-	serviceSettingsCache map[string]any
-	serviceSettingsAt    time.Time
+	storageReportCache     integrationStatusCache
+	geoStatusCache         integrationStatusCache
+	domainMonitorCache1000 integrationStatusCache
+	domainMonitorCache1200 integrationStatusCache
+	logMaintMu             sync.Mutex
+	dnsmasqLogQueriesMu    sync.Mutex
+	dnsmasqLogQueriesAt    time.Time
+	dnsmasqLogQueriesVal   bool
+	dnsmasqLogQueriesSet   bool
+	serviceSettingsMu      sync.Mutex
+	serviceSettingsGen     uint64
+	serviceSettingsCache   map[string]any
+	serviceSettingsAt      time.Time
 	appReleaseMu         sync.Mutex
 	appReleaseCache      map[string]cachedAppRelease
 	logCacheKey          string

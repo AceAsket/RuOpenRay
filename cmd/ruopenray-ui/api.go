@@ -74,8 +74,55 @@ func (g *gzipAPIWriter) Close() {
 	}
 }
 
+func acceptsGzip(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	raw := r.Header.Get("Accept-Encoding")
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	gzipSpecified := false
+	gzipAllowed := false
+	wildcardAllowed := false
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		segs := strings.Split(part, ";")
+		coding := strings.ToLower(strings.TrimSpace(segs[0]))
+		if coding != "gzip" && coding != "*" {
+			continue
+		}
+		q := 1.0
+		for _, param := range segs[1:] {
+			param = strings.TrimSpace(param)
+			if len(param) >= 2 && (param[0] == 'q' || param[0] == 'Q') && param[1] == '=' {
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(param[2:]), 64); err == nil {
+					q = parsed
+				} else {
+					q = 0
+				}
+			}
+		}
+		if coding == "gzip" {
+			gzipSpecified = true
+			if q > 0 {
+				gzipAllowed = true
+			}
+		} else if coding == "*" && q > 0 {
+			wildcardAllowed = true
+		}
+	}
+	if gzipSpecified {
+		return gzipAllowed
+	}
+	return wildcardAllowed
+}
+
 func canGzipAPIPath(path string, r *http.Request) bool {
-	if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+	if !acceptsGzip(r) {
 		return false
 	}
 	if strings.HasPrefix(path, "/events/") ||
@@ -103,17 +150,18 @@ func (s *serverState) invalidateReadCachesForPath(path string) {
 		s.storageReportCache.invalidate()
 		s.geoStatusCache.invalidate()
 	case strings.HasPrefix(path, "/domain-monitor"):
-		s.domainMonitorCache.invalidate()
+		s.invalidateDomainMonitorCaches()
 	case strings.HasPrefix(path, "/config/apply"), strings.HasPrefix(path, "/service/"):
 		s.firewallStatusCache.invalidate()
 		s.lanDnsStatusCache.invalidate()
 		s.geoStatusCache.invalidate()
 		s.storageReportCache.invalidate()
-		s.domainMonitorCache.invalidate()
+		s.invalidateDomainMonitorCaches()
 	case strings.HasPrefix(path, "/settings/logging"):
 		s.storageReportCache.invalidate()
-		s.domainMonitorCache.invalidate()
-	case strings.HasPrefix(path, "/compat/"):
+		s.invalidateDomainMonitorCaches()
+	case strings.HasPrefix(path, "/compat/"), strings.HasPrefix(path, "/core/"), strings.HasPrefix(path, "/install/"):
+		invalidatePackageCaches()
 		s.firewallStatusCache.invalidate()
 	}
 }

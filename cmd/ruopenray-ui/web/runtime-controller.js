@@ -20,6 +20,13 @@ export function createRuntimeController({
 }) {
   let activeRefreshes = 0;
   let refreshGeneration = 0;
+  let fullRefreshGeneration = 0;
+  const sliceGenerations = new Map();
+  const allRefreshSlices = [
+    'status', 'profiles', 'config', 'configDraft', 'logs', 'leases', 'releases', 'appRelease',
+    'geo', 'domainMonitor', 'logging', 'serviceSettings', 'storageReport', 'tcpFastOpen',
+    'lanDns', 'firewallStatus', 'subscriptions', 'disabledRoutes', 'routeNames', 'routePresets', 'serverMeta'
+  ];
   let logRequestGeneration = 0;
   let domainRequestGeneration = 0;
   let releasesLoadedToken = '';
@@ -314,18 +321,7 @@ export function createRuntimeController({
   }
 
   async function refresh(options = {}) {
-    const generation = ++refreshGeneration;
     const token = state.token;
-    const isCurrent = () => generation === refreshGeneration && token === state.token;
-    const snapshotLogUrl = logsUrl();
-    const snapshotLogSort = state.logSort;
-    const snapshotLogGeneration = ++logRequestGeneration;
-    const snapshotDomainGeneration = ++domainRequestGeneration;
-    const previousLoggingSettings = state.loggingSettings;
-    const previousServiceSettings = state.serviceSettings;
-    activeRefreshes++;
-    const renderAfter = options.renderAfter !== false;
-    const background = Boolean(options.background);
     const slices = Array.isArray(options.slices) && options.slices.length ? options.slices : null;
     const includeReleases = options.includeReleases ?? (!slices && (
       releasesLoadedToken !== token
@@ -341,6 +337,41 @@ export function createRuntimeController({
     const includeLogs = options.includeLogs ?? (
       (slices ? slices.includes('logs') : (state.tab === 'dashboard' || (state.tab === 'diagnostics' && state.diagnosticsView === 'live')))
     );
+    const targetSlices = slices
+      ? [...new Set(slices.includes('config') ? [...slices, 'configDraft'] : slices)]
+      : allRefreshSlices;
+    if (!slices) {
+      fullRefreshGeneration += 1;
+      refreshGeneration += 1;
+    } else if (targetSlices.includes('status')) {
+      refreshGeneration += 1;
+    }
+    const baseFullGen = fullRefreshGeneration;
+    const expectedSliceGen = new Map();
+    for (const key of targetSlices) {
+      const next = (sliceGenerations.get(key) || 0) + 1;
+      sliceGenerations.set(key, next);
+      expectedSliceGen.set(key, next);
+    }
+    const canApply = (key) => (
+      token === state.token
+      && baseFullGen === fullRefreshGeneration
+      && sliceGenerations.get(key) === expectedSliceGen.get(key)
+    );
+    const isCurrent = () => (
+      token === state.token
+      && baseFullGen === fullRefreshGeneration
+      && (!slices || targetSlices.some((key) => sliceGenerations.get(key) === expectedSliceGen.get(key)))
+    );
+    const snapshotLogUrl = logsUrl();
+    const snapshotLogSort = state.logSort;
+    const snapshotLogGeneration = includeLogs ? ++logRequestGeneration : logRequestGeneration;
+    const snapshotDomainGeneration = includeDomainMonitor ? ++domainRequestGeneration : domainRequestGeneration;
+    const previousLoggingSettings = state.loggingSettings;
+    const previousServiceSettings = state.serviceSettings;
+    activeRefreshes++;
+    const renderAfter = options.renderAfter !== false;
+    const background = Boolean(options.background);
     try {
       const {
         status,
@@ -379,10 +410,10 @@ export function createRuntimeController({
         if (options.throwOnError) throw new Error('Состояние панели изменилось во время обновления. Повторите проверку.');
         return;
       }
-      if (includeReleases) releasesLoadedToken = token;
-      if (status !== undefined) recordStatusSnapshot(status);
-      if (profiles !== undefined) state.profiles = Array.isArray(profiles) ? profiles : [];
-      if (config !== undefined || configDraft !== undefined) {
+      if (includeReleases && canApply('releases')) releasesLoadedToken = token;
+      if (status !== undefined && canApply('status')) recordStatusSnapshot(status);
+      if (profiles !== undefined && canApply('profiles')) state.profiles = Array.isArray(profiles) ? profiles : [];
+      if ((config !== undefined || configDraft !== undefined) && (canApply('config') || canApply('configDraft'))) {
         const snapshotConfig = configDraft?.activeConfig || config;
         const activeConfig = hasConfigSurface(snapshotConfig) ? snapshotConfig : state.config;
         const usableDraft = configDraft?.exists && hasConfigSurface(configDraft.config);
@@ -401,14 +432,14 @@ export function createRuntimeController({
           setActiveServerTag(inferredActiveProxyTag());
         }
       }
-      if (logs !== undefined && snapshotLogGeneration === logRequestGeneration && snapshotLogUrl === logsUrl() && snapshotLogSort === state.logSort) {
+      if (logs !== undefined && canApply('logs') && snapshotLogGeneration === logRequestGeneration && snapshotLogUrl === logsUrl() && snapshotLogSort === state.logSort) {
         state.logs = displayLogText(logs);
       }
-      if (leases !== undefined) {
+      if (leases !== undefined && canApply('leases')) {
         state.leases = leases.leases || [];
         state.leasesSource = leases.source || '';
       }
-      if (releases) {
+      if (releases && canApply('releases')) {
         const loadedCoreReleases = Array.isArray(releases?.releases) ? releases.releases : [];
         state.coreReleasesError = releases?.error ? 'Не удалось загрузить список релизов Xray-core с GitHub. Попробуйте открыть выбор версии еще раз.' : '';
         if (loadedCoreReleases.length || !state.coreReleases.length) {
@@ -417,9 +448,9 @@ export function createRuntimeController({
         state.coreAsset = releases?.asset || state.coreAsset || '';
         state.coreArch = releases?.arch || state.coreArch || null;
       }
-      if (appRelease !== undefined && appRelease !== null) {
+      if (appRelease !== undefined && appRelease !== null && canApply('appRelease')) {
         state.appRelease = appRelease?.release || null;
-      } else if (includeReleases) {
+      } else if (includeReleases && canApply('appRelease')) {
         state.appRelease = null;
       }
       if (!state.selectedCoreVersion) {
@@ -427,27 +458,27 @@ export function createRuntimeController({
         const latestInstallable = state.coreReleases.find((release) => release.assetUrl);
         state.selectedCoreVersion = latestStable?.tag || latestInstallable?.tag || state.coreReleases[0]?.tag || '';
       }
-      if (geo !== undefined) state.geoStatus = geo;
-      if (storageReport !== undefined) state.storageReport = storageReport;
-      if (domainMonitor !== undefined && snapshotDomainGeneration === domainRequestGeneration && (!state.domainMonitorPaused || !state.domainMonitor)) {
+      if (geo !== undefined && canApply('geo')) state.geoStatus = geo;
+      if (storageReport !== undefined && canApply('storageReport')) state.storageReport = storageReport;
+      if (domainMonitor !== undefined && canApply('domainMonitor') && snapshotDomainGeneration === domainRequestGeneration && (!state.domainMonitorPaused || !state.domainMonitor)) {
         state.domainMonitor = domainMonitor;
       }
-      if (tcpFastOpen !== undefined) state.tcpFastOpen = tcpFastOpen;
-      if (lanDns !== undefined) syncLanDnsStatus(lanDns);
-      if (firewallStatus !== undefined) {
+      if (tcpFastOpen !== undefined && canApply('tcpFastOpen')) state.tcpFastOpen = tcpFastOpen;
+      if (lanDns !== undefined && canApply('lanDns')) syncLanDnsStatus(lanDns);
+      if (firewallStatus !== undefined && canApply('firewallStatus')) {
         state.firewallStatus = firewallStatus;
         hydrateFirewallDraftFromStatus(state, firewallStatus);
       }
-      if (subscriptions !== undefined) {
+      if (subscriptions !== undefined && canApply('subscriptions')) {
         state.subscriptionPools = Array.isArray(subscriptions?.pools) ? subscriptions.pools : [];
         if (subscriptions?.schedule && typeof subscriptions.schedule === 'object') {
           state.subscriptionSchedule = subscriptions.schedule;
         }
       }
-      if (disabledRoutes !== undefined && Array.isArray(disabledRoutes?.rules)) {
+      if (disabledRoutes !== undefined && canApply('disabledRoutes') && Array.isArray(disabledRoutes?.rules)) {
         state.disabledRouteRules = disabledRoutes.rules.filter((item) => item && item.rule);
       }
-      if (routeNames !== undefined) {
+      if (routeNames !== undefined && canApply('routeNames')) {
         if (routeNames?.names && typeof routeNames.names === 'object' && !Array.isArray(routeNames.names)) {
           state.routeNames = Object.fromEntries(Object.entries(routeNames.names).filter(([, value]) => String(value || '').trim()));
         } else {
@@ -455,7 +486,7 @@ export function createRuntimeController({
         }
         state.legacyRouteNames = {};
       }
-      if (routePresets !== undefined) {
+      if (routePresets !== undefined && canApply('routePresets')) {
         if (routePresets?.presets && typeof routePresets.presets === 'object' && !Array.isArray(routePresets.presets)) {
           state.customRoutePresets = routePresets.presets;
         } else {
@@ -469,7 +500,7 @@ export function createRuntimeController({
         state.routePresetSources = Array.isArray(routePresets?.sources) ? routePresets.sources : [];
         state.legacyCustomRoutePresets = {};
       }
-      if (serverMeta !== undefined && serverMeta?.items && typeof serverMeta.items === 'object' && !Array.isArray(serverMeta.items)) {
+      if (serverMeta !== undefined && canApply('serverMeta') && serverMeta?.items && typeof serverMeta.items === 'object' && !Array.isArray(serverMeta.items)) {
         state.serverMeta = Object.fromEntries(
           Object.entries(serverMeta.items)
             .filter(([tag, item]) => String(tag || '').trim() && item && typeof item === 'object')
@@ -479,13 +510,13 @@ export function createRuntimeController({
             }])
         );
       }
-      if (logging !== undefined && !state.loggingSaving && !state.loggingSettingsEdits && previousLoggingSettings === state.loggingSettings) {
+      if (logging !== undefined && canApply('logging') && !state.loggingSaving && !state.loggingSettingsEdits && previousLoggingSettings === state.loggingSettings) {
         syncLoggingSettings(logging);
       }
-      if (serviceSettings !== undefined && !state.serviceSettingsSaving && !state.serviceSettingsEdits && previousServiceSettings === state.serviceSettings) {
+      if (serviceSettings !== undefined && canApply('serviceSettings') && !state.serviceSettingsSaving && !state.serviceSettingsEdits && previousServiceSettings === state.serviceSettings) {
         syncServiceSettings(serviceSettings);
       }
-      if (geo !== undefined) {
+      if (geo !== undefined && canApply('geo')) {
         state.geoCustomSources = Array.isArray(geo?.customSources) ? geo.customSources : state.geoCustomSources;
         state.geoPresetOverrides = geo?.presetOverrides && typeof geo.presetOverrides === 'object' && !Array.isArray(geo.presetOverrides) ? geo.presetOverrides : state.geoPresetOverrides;
         state.geoUserLists = Array.isArray(geo?.userLists) ? geo.userLists : state.geoUserLists;

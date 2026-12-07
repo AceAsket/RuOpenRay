@@ -8,7 +8,8 @@
   margin-top: 14px;
 }
 
-.route-rule-test-result {
+.route-rule-test-result,
+.route-logic-preview {
   grid-column: 1 / -1;
   max-width: none;
 }

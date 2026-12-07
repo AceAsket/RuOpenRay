@@ -19,6 +19,11 @@ func (s *serverState) domainMonitor(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.domainMonitorPayload(limit))
 }
 
+func (s *serverState) invalidateDomainMonitorCaches() {
+	s.domainMonitorCache1000.invalidate()
+	s.domainMonitorCache1200.invalidate()
+}
+
 func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 	if limit < 100 {
 		limit = 100
@@ -26,12 +31,18 @@ func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 	if limit > 4000 {
 		limit = 4000
 	}
-	if limit == 1000 || limit == 1200 {
-		return s.domainMonitorCache.get(2500*time.Millisecond, func() map[string]any {
-			return s.buildDomainMonitorPayload(limit)
+	switch limit {
+	case 1000:
+		return s.domainMonitorCache1000.get(2500*time.Millisecond, func() map[string]any {
+			return s.buildDomainMonitorPayload(1000)
 		})
+	case 1200:
+		return s.domainMonitorCache1200.get(2500*time.Millisecond, func() map[string]any {
+			return s.buildDomainMonitorPayload(1200)
+		})
+	default:
+		return s.buildDomainMonitorPayload(limit)
 	}
-	return s.buildDomainMonitorPayload(limit)
 }
 
 func (s *serverState) buildDomainMonitorPayload(limit int) map[string]any {
@@ -288,7 +299,7 @@ func (s *serverState) setDnsmasqLogqueries(enabled bool) map[string]any {
 	s.dnsmasqLogQueriesMu.Lock()
 	s.dnsmasqLogQueriesSet = false
 	s.dnsmasqLogQueriesMu.Unlock()
-	s.domainMonitorCache.invalidate()
+	s.invalidateDomainMonitorCaches()
 	stdout := "dnsmasq parser выключен: новые DNS-запросы dnsmasq больше не будут писаться в logread"
 	if enabled {
 		stdout = "dnsmasq parser включен: RuOpenRay будет читать query[] из logread и привязывать DNS к LAN-устройствам"
@@ -304,7 +315,7 @@ func (s *serverState) setDnsmasqLogqueries(enabled bool) map[string]any {
 }
 
 func (s *serverState) clearDomainMonitorLogs() map[string]any {
-	s.domainMonitorCache.invalidate()
+	s.invalidateDomainMonitorCaches()
 	return map[string]any{
 		"ok": true, "deleted": 0, "freed": int64(0), "status": s.domainMonitorRuntime(),
 		"stdout": "Монитор доменов читает текущие логи Xray и logread. Файлы не очищались; для очистки используйте Настройки -> Логи.",

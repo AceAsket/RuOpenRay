@@ -170,6 +170,7 @@ func (s *serverState) readServiceRuntimeSettings() map[string]any {
 		s.serviceSettingsMu.Unlock()
 		return copied
 	}
+	gen := s.serviceSettingsGen
 	s.serviceSettingsMu.Unlock()
 
 	settings := defaultServiceSettings()
@@ -223,21 +224,19 @@ func (s *serverState) readServiceRuntimeSettings() map[string]any {
 	}
 
 	s.serviceSettingsMu.Lock()
-	cached := make(map[string]any, len(settings))
-	for k, v := range settings {
-		cached[k] = v
+	if s.serviceSettingsGen == gen {
+		cached := make(map[string]any, len(settings))
+		for k, v := range settings {
+			cached[k] = v
+		}
+		s.serviceSettingsCache = cached
+		s.serviceSettingsAt = time.Now()
 	}
-	s.serviceSettingsCache = cached
-	s.serviceSettingsAt = time.Now()
 	s.serviceSettingsMu.Unlock()
 	return settings
 }
 
 func (s *serverState) writeServiceRuntimeSettings(settings map[string]any) error {
-	s.serviceSettingsMu.Lock()
-	s.serviceSettingsCache = nil
-	s.serviceSettingsAt = time.Time{}
-	s.serviceSettingsMu.Unlock()
 	if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
 		return err
 	}
@@ -245,7 +244,15 @@ func (s *serverState) writeServiceRuntimeSettings(settings map[string]any) error
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.serviceSettingsPath(), body, 0o600)
+	if err := writeFileAtomic(s.serviceSettingsPath(), body, 0o600); err != nil {
+		return err
+	}
+	s.serviceSettingsMu.Lock()
+	s.serviceSettingsGen++
+	s.serviceSettingsCache = nil
+	s.serviceSettingsAt = time.Time{}
+	s.serviceSettingsMu.Unlock()
+	return nil
 }
 
 func clampSeconds(value any, fallback int, max int) int {
@@ -767,7 +774,7 @@ func (s *serverState) startLogMaintenance() {
 				return
 			}
 			defer s.logMaintMu.Unlock()
-			s.maintainLogFiles(false)
+			s.maintainLogFilesLocked(false)
 		}
 		ticker := time.NewTicker(debugLogMaintenanceEvery)
 		defer ticker.Stop()
@@ -802,6 +809,12 @@ func logMaintenanceLabel(level string) string {
 }
 
 func (s *serverState) maintainLogFiles(restart bool) map[string]any {
+	s.logMaintMu.Lock()
+	defer s.logMaintMu.Unlock()
+	return s.maintainLogFilesLocked(restart)
+}
+
+func (s *serverState) maintainLogFilesLocked(restart bool) map[string]any {
 	if err := s.prepareActiveLogFiles(); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}

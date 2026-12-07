@@ -117,38 +117,81 @@ var installedPkgDBCache = struct {
 	sync.Mutex
 	loadedAt time.Time
 	source   string
+	path     string
+	modTime  time.Time
+	size     int64
 	packages map[string]string
 }{}
 
+func invalidatePackageCaches() {
+	installedPkgDBCache.Lock()
+	installedPkgDBCache.packages = nil
+	installedPkgDBCache.loadedAt = time.Time{}
+	installedPkgDBCache.path = ""
+	installedPkgDBCache.modTime = time.Time{}
+	installedPkgDBCache.size = 0
+	installedPkgDBCache.Unlock()
+
+	tproxyModuleCache.Lock()
+	tproxyModuleCache.result = nil
+	tproxyModuleCache.loadedAt = time.Time{}
+	tproxyModuleCache.dbPath = ""
+	tproxyModuleCache.dbModTime = time.Time{}
+	tproxyModuleCache.dbSize = 0
+	tproxyModuleCache.Unlock()
+
+	amneziaKernelCache.invalidate()
+	amneziaGLInetCache.invalidate()
+}
+
+func packageDBStat() (string, string, time.Time, int64, bool) {
+	if info, err := os.Stat("/lib/apk/db/installed"); err == nil && info.Size() > 0 {
+		return "apk", "/lib/apk/db/installed", info.ModTime(), info.Size(), true
+	}
+	if info, err := os.Stat("/usr/lib/opkg/status"); err == nil && info.Size() > 0 {
+		return "opkg", "/usr/lib/opkg/status", info.ModTime(), info.Size(), true
+	}
+	return "", "", time.Time{}, 0, false
+}
+
 // installedPackagesDB reads OpenWrt's apk or opkg installed package database directly
-// in Go (<1ms, zero subprocesses) with a 2-minute TTL.
+// in Go (<1ms, zero subprocesses) and immediately reloads when the DB file changes.
 func installedPackagesDB() (map[string]string, bool) {
 	if runtime.GOOS == "windows" {
 		return nil, false
 	}
+	src, dbPath, modTime, size, ok := packageDBStat()
+	if !ok {
+		return nil, false
+	}
 	installedPkgDBCache.Lock()
-	if installedPkgDBCache.packages != nil && time.Since(installedPkgDBCache.loadedAt) < 2*time.Minute {
+	if installedPkgDBCache.packages != nil &&
+		installedPkgDBCache.path == dbPath &&
+		installedPkgDBCache.modTime.Equal(modTime) &&
+		installedPkgDBCache.size == size &&
+		time.Since(installedPkgDBCache.loadedAt) < 2*time.Minute {
 		cached := installedPkgDBCache.packages
 		installedPkgDBCache.Unlock()
 		return cached, true
 	}
 	installedPkgDBCache.Unlock()
 
-	var pkgs map[string]string
-	var src string
-	if body, err := os.ReadFile("/lib/apk/db/installed"); err == nil && len(body) > 0 {
-		pkgs = parseAPKInstalledDB(string(body))
-		src = "apk"
-	} else if body, err := os.ReadFile("/usr/lib/opkg/status"); err == nil && len(body) > 0 {
-		pkgs = parseOPKGStatusDB(string(body))
-		src = "opkg"
-	}
-	if pkgs == nil {
+	body, err := os.ReadFile(dbPath)
+	if err != nil || len(body) == 0 {
 		return nil, false
+	}
+	var pkgs map[string]string
+	if src == "apk" {
+		pkgs = parseAPKInstalledDB(string(body))
+	} else {
+		pkgs = parseOPKGStatusDB(string(body))
 	}
 	installedPkgDBCache.Lock()
 	installedPkgDBCache.packages = pkgs
 	installedPkgDBCache.source = src
+	installedPkgDBCache.path = dbPath
+	installedPkgDBCache.modTime = modTime
+	installedPkgDBCache.size = size
 	installedPkgDBCache.loadedAt = time.Now()
 	installedPkgDBCache.Unlock()
 	return pkgs, true
@@ -218,9 +261,12 @@ func loadedKernelModulesText() (string, bool) {
 
 var tproxyModuleCache = struct {
 	sync.Mutex
-	loadedAt time.Time
-	manager  string
-	result   map[string]any
+	loadedAt  time.Time
+	manager   string
+	dbPath    string
+	dbModTime time.Time
+	dbSize    int64
+	result    map[string]any
 }{}
 
 func tproxyModuleStatus(manager string) map[string]any {
@@ -234,8 +280,12 @@ func tproxyModuleStatus(manager string) map[string]any {
 			"detail":    "проверяется на OpenWrt",
 		}
 	}
+	_, dbPath, dbMod, dbSize, hasDB := packageDBStat()
 	tproxyModuleCache.Lock()
-	if tproxyModuleCache.result != nil && tproxyModuleCache.manager == manager && time.Since(tproxyModuleCache.loadedAt) < 5*time.Minute {
+	if tproxyModuleCache.result != nil &&
+		tproxyModuleCache.manager == manager &&
+		(!hasDB || (tproxyModuleCache.dbPath == dbPath && tproxyModuleCache.dbModTime.Equal(dbMod) && tproxyModuleCache.dbSize == dbSize)) &&
+		time.Since(tproxyModuleCache.loadedAt) < 5*time.Minute {
 		cached := tproxyModuleCache.result
 		tproxyModuleCache.Unlock()
 		return cached
@@ -285,6 +335,9 @@ func tproxyModuleStatus(manager string) map[string]any {
 	}
 	tproxyModuleCache.Lock()
 	tproxyModuleCache.manager = manager
+	tproxyModuleCache.dbPath = dbPath
+	tproxyModuleCache.dbModTime = dbMod
+	tproxyModuleCache.dbSize = dbSize
 	tproxyModuleCache.result = res
 	tproxyModuleCache.loadedAt = time.Now()
 	tproxyModuleCache.Unlock()
@@ -387,6 +440,8 @@ func (s *serverState) updateCore(version string, keepBackup bool) map[string]any
 	default:
 		return map[string]any{"ok": false, "stderr": "Не найден пакетный менеджер apk или opkg"}
 	}
+	invalidatePackageCaches()
+	s.firewallStatusCache.invalidate()
 
 	after := firstLine(fmt.Sprint(runTimeout(5*time.Second, "xray", "version")["stdout"]), "xray не найден")
 	enable := s.enableXrayServiceConfig()

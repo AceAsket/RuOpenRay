@@ -1849,6 +1849,11 @@ body[data-theme] .pending-changes {
   contain-intrinsic-size: auto 56px;
 }
 
+.geo-catalog-category-card[hidden],
+.geo-catalog-category[hidden] {
+  display: none !important;
+}
+
 /* Ordinary vs Advanced UI mode */
 body[data-ui-mode="simple"] [data-advanced-only="1"] {
   display: none !important;
@@ -2061,8 +2066,9 @@ body[data-theme] .device-icon-choice.active {
 
 /* Rule Logic Preview inside Rule Editor modal */
 body[data-theme] .route-logic-preview {
-  margin-top: 10px;
-  padding: 10px 12px;
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  padding: 10px 14px;
   border-radius: var(--r-md);
   border: 1px solid var(--accent-line);
   background: color-mix(in srgb, var(--accent-soft) 55%, var(--s2));
