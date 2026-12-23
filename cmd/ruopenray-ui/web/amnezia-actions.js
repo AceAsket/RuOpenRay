@@ -183,8 +183,17 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
     return result;
   }
 
+  async function requestPolicyChange(path) {
+    const result = await request(path, { method: 'POST' });
+    if (!result?.needsConfirmation) return result;
+    if (!window.confirm(result.error + '\nПродолжить изменение правил AmneziaWG?')) {
+      throw new Error('Изменение правил отменено.');
+    }
+    return request(path, { method: 'POST', body: JSON.stringify({ compatConfirmed: true }) });
+  }
+
   async function applyAmneziaPolicy() {
-    const result = await request('/api/amnezia/policy/apply', { method: 'POST' });
+    const result = await requestPolicyChange('/api/amnezia/policy/apply');
     if (!result?.ok) throw new Error(result?.error || 'Не удалось применить AmneziaWG policy');
     syncAmneziaStatus(result.status);
     state.message = result.message || 'AmneziaWG policy применена.';
@@ -192,7 +201,7 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
   }
 
   async function rollbackAmneziaPolicy() {
-    const result = await request('/api/amnezia/policy/rollback', { method: 'POST' });
+    const result = await requestPolicyChange('/api/amnezia/policy/rollback');
     if (!result?.ok) throw new Error(result?.error || 'Не удалось откатить AmneziaWG policy');
     syncAmneziaStatus(result.status);
     state.message = result.message || 'AmneziaWG policy снята.';
@@ -365,7 +374,7 @@ export function createAmneziaActions({ state, request, render, syncConfig }) {
   }
 
   async function stopAmnezia() {
-    const result = await request('/api/amnezia/stop', { method: 'POST' });
+    const result = await requestPolicyChange('/api/amnezia/stop');
     if (!result?.ok) throw new Error(result?.error || 'Не удалось остановить AmneziaWG');
     syncAmneziaStatus(result.status);
     state.message = result.message || 'AmneziaWG остановлен.';

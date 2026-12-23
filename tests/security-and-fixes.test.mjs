@@ -144,7 +144,7 @@ test('renaming a server preserves label metadata and updates observatory and dis
   let disabledSaved = false;
   const state = {
     config: {
-      outbounds: [{ tag: 'old-vpn', protocol: 'vless', settings: {} }],
+      outbounds: [{ tag: 'old-vpn', protocol: 'vless', settings: { address: 'example.test', port: 443 } }],
       routing: { rules: [{ type: 'field', outboundTag: 'old-vpn' }] },
       observatory: { subjectSelector: ['old-vpn', 'other'] },
       burstObservatory: { subjectSelector: ['old-vpn'] }
@@ -152,7 +152,7 @@ test('renaming a server preserves label metadata and updates observatory and dis
     disabledRouteRules: [{ id: 'd1', rule: { type: 'field', outboundTag: 'old-vpn' } }],
     serverMeta: { 'old-vpn': { label: 'My Fast Node', country: 'DE' } },
     serverEditIndex: 0,
-    serverEditJson: JSON.stringify({ tag: 'new-vpn', protocol: 'vless', settings: {} }),
+    serverEditJson: JSON.stringify({ tag: 'new-vpn', protocol: 'vless', settings: { address: 'example.test', port: 443 } }),
     serverEditCountry: ''
   };
   const actions = createServerActions({

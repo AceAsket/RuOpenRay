@@ -50,7 +50,9 @@ export function createXrayConfigModel(state) {
   
   function currentDnsMode() {
     const dns = state.config?.dns || {};
-    const fakeDNS = Array.isArray(dns.fakeDNS) && dns.fakeDNS.length;
+    const pool = state.config?.fakedns ?? dns.fakeDNS;
+    const fakeDNS = (Array.isArray(pool) ? pool.length : pool?.ipPool)
+      || (Array.isArray(dns.servers) && dns.servers.some((s) => s === 'fakedns' || s?.address === 'fakedns'));
     return fakeDNS ? 'fakedns' : 'normal';
   }
   

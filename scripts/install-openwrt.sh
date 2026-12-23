@@ -142,6 +142,20 @@ ensure_password() {
 	esac
 }
 
+validate_purge_dir() {
+	case "$DATA_DIR" in
+		/*/ruopenray-ui) ;;
+		*) die "Для очистки нужен отдельный каталог ruopenray-ui" ;;
+	esac
+	case "$DATA_DIR" in
+		*//*|*/./*|*/../*|*[!a-zA-Z0-9._/-]*) die "Небезопасный путь к данным панели" ;;
+	esac
+	[ -d "$DATA_DIR" ] || return 0
+	[ "$(cd "$DATA_DIR" && pwd -P)" = "$DATA_DIR" ] || die "Очистка каталога через ссылку запрещена"
+	[ -d "$DATA_DIR/profiles" ] && [ ! -L "$DATA_DIR/profiles" ] || die "Не найден каталог профилей RuOpenRay"
+	[ ! -e "$DATA_DIR/app-update-pending.json" ] || die "Сначала завершите обновление панели"
+}
+
 uninstall_openwrt() {
 	need_root
 	if command -v flock >/dev/null 2>&1; then
@@ -152,6 +166,7 @@ uninstall_openwrt() {
 		saved_data_dir="$(uci -q get ruopenray-ui.main.data_dir 2>/dev/null || true)"
 		[ -z "$saved_data_dir" ] || DATA_DIR="$saved_data_dir"
 	fi
+	if [ "${RUOPENRAY_PURGE:-0}" = "1" ]; then validate_purge_dir; fi
 	if [ -x "/etc/init.d/$SERVICE_NAME" ]; then
 		/etc/init.d/$SERVICE_NAME stop 8>&- 9>&- >/dev/null 2>&1 || true
 		/etc/init.d/$SERVICE_NAME disable 8>&- 9>&- >/dev/null 2>&1 || true
@@ -179,15 +194,8 @@ uninstall_openwrt() {
 		fi
 	fi
 	if [ "${RUOPENRAY_PURGE:-0}" = "1" ]; then
-		case "$DATA_DIR" in
-			""|"/"|"/etc"|"/usr"|"/tmp"|"/var"|"/root"|"/bin"|"/sbin"|"/lib"|"/opt"|"/overlay"|*[!/.]*)
-				case "$DATA_DIR" in
-					""|"/"|"/etc"|"/usr"|"/tmp"|"/var"|"/root"|"/bin"|"/sbin"|"/lib"|"/opt"|"/overlay")
-						die "отказ от удаления небезопасного каталога DATA_DIR=$DATA_DIR" ;;
-					/*) rm -rf "$DATA_DIR" ;;
-					*) die "DATA_DIR должен быть абсолютным путем: $DATA_DIR" ;;
-				esac ;;
-		esac
+		validate_purge_dir
+		rm -rf "$DATA_DIR"
 	fi
 	release_operation_lock
 	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload 8>&- 9>&- >/dev/null 2>&1 || true
@@ -616,8 +624,8 @@ current_boot="$(cat /proc/sys/kernel/random/boot_id)"
 # A normal same-boot watchdog restart must retain its private readiness plan.
 case "$watchdog" in ''|*[!0-9]*|0) ;; *)
  if [ "$saved_boot" = "$current_boot" ] && [ -r "/proc/$watchdog/cmdline" ]; then
-  running_sha="$(sha256sum "/proc/$watchdog/exe" 2>/dev/null | cut -d ' ' -f 1)"
-  if [ "$running_sha" = "$previous" ] && tr '\000' '\n' <"/proc/$watchdog/cmdline" | grep -Fx -- "$plan" >/dev/null && tr '\000' '\n' <"/proc/$watchdog/cmdline" | grep -Fx -- '--app-update-watchdog' >/dev/null; then exit 0; fi
+  running_sha="$(sha256sum "/proc/$watchdog/exe" 2>/dev/null | cut -d ' ' -f 1 || true)"
+  if [ "$running_sha" = "$previous" ] && tr '\000' '\n' 2>/dev/null <"/proc/$watchdog/cmdline" | grep -Fx -- "$plan" >/dev/null && tr '\000' '\n' 2>/dev/null <"/proc/$watchdog/cmdline" | grep -Fx -- '--app-update-watchdog' >/dev/null; then exit 0; fi
  fi
  ;; esac
 current=""
@@ -626,7 +634,8 @@ if [ -f "$target" ] && [ ! -L "$target" ]; then current="$(sha256sum "$target" |
 result="$data_dir/app-update-result.json"
 terminal="$(jsonfilter -i "$result" -e '@.state' 2>/dev/null || true)"
 terminal_sha="$(jsonfilter -i "$result" -e '@.expectedSHA' 2>/dev/null || true)"
-if [ "$terminal" = healthy ] && [ "$terminal_sha" = "$expected" ] && [ "$current" = "$expected" ]; then
+terminal_id="$(jsonfilter -i "$result" -e '@.updateId' 2>/dev/null || true)"
+if [ -n "$update_id" ] && [ "$terminal_id" = "$update_id" ] && [ "$terminal" = healthy ] && [ "$terminal_sha" = "$expected" ] && [ "$current" = "$expected" ]; then
  # The terminal result committed just before a power failure during cleanup.
  if [ "$keep_backup" != true ] && [ -f "$backup" ] && [ ! -L "$backup" ]; then
   rm -f "$backup"
@@ -970,7 +979,7 @@ return view.extend({
 			.then(() => {
 				ui.addNotification(null, E('p', {}, _('Настройки сохранены, RuOpenRay UI перезапускается.')), 'info');
 				window.setTimeout(() => {
-					const url = panelUrl(host, port);
+					const url = panelUrl(host, port, tlsEnabled);
 					const link = document.getElementById('ruopenray-link');
 					const button = document.getElementById('ruopenray-open');
 					if (link) {
@@ -1054,7 +1063,8 @@ candidate_panel_pid() {
 		running_sha="$(sha256sum "/proc/$panel_pid/exe" 2>/dev/null | awk '{print $1}')"
 		[ "$running_sha" = "$expected_sha" ] || continue
 		if [ -r "/proc/$panel_pid/environ" ]; then
-			running_password="$(tr '\0' '\n' <"/proc/$panel_pid/environ" | sed -n 's/^RUOPENRAY_PASSWORD=//p' | tail -n1)"
+			running_password="$(tr '\0' '\n' 2>/dev/null <"/proc/$panel_pid/environ" | sed -n 's/^RUOPENRAY_PASSWORD=//p' | tail -n1 || true)"
+			[ -r "/proc/$panel_pid/environ" ] || continue
 			[ -z "$running_password" ] || [ "$running_password" = "$PASSWORD" ] || continue
 		fi
 		printf '%s' "$panel_pid"

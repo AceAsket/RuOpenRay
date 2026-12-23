@@ -1,8 +1,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ruopenray-ui
-PKG_VERSION:=0.7.6
-APP_VERSION:=v0.7.6
+PKG_VERSION:=0.7.7
+APP_VERSION:=v0.7.7
 PKG_RELEASE:=1
 PKG_MAINTAINER:=AceAsket
 
@@ -70,6 +70,8 @@ endef
 define Package/ruopenray-ui/postinst
 #!/bin/sh
 [ -n "$$IPKG_INSTROOT" ] && exit 0
+data_dir="$$(uci -q get ruopenray-ui.main.data_dir 2>/dev/null || true)"
+[ ! -e "$${data_dir:-/etc/ruopenray-ui}/app-update-pending.json" ] || { echo "RuOpenRay update pending" >&2; exit 1; }
 mkdir -p /etc/ruopenray-ui/profiles /etc/ruopenray-ui/backups
 /usr/libexec/ruopenray-firstboot || exit 1
 sync
@@ -78,9 +80,7 @@ enabled="$$(uci -q get ruopenray-ui.main.enabled 2>/dev/null || echo 1)"
 if [ "$$PKG_UPGRADE" != "1" ]; then
 	[ -x /etc/init.d/ruopenray-ui ] && /etc/init.d/ruopenray-ui enable >/dev/null 2>&1 || true
 fi
-if [ "$$enabled" = "1" ]; then
-	/etc/init.d/ruopenray-ui restart || exit 1
-fi
+case "$$enabled" in 1|on|yes|true|enabled) /etc/init.d/ruopenray-ui restart || exit 1 ;; esac
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
 endef

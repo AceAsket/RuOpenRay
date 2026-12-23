@@ -1,9 +1,9 @@
 package main
 
 import (
+	"crypto/tls"
 	"fmt"
-	"net/url"
-	"os/exec"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -37,9 +37,8 @@ func routerHTTPProbe(payload map[string]any) map[string]any {
 	if rawURL == "" || rawURL == "<nil>" {
 		rawURL = "https://www.gstatic.com/generate_204"
 	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return map[string]any{"ok": false, "error": "нужен http/https URL"}
+	if _, err := validateExternalURL(rawURL, false); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	timeoutSeconds := 8
 	if rawTimeout := strings.TrimSpace(fmt.Sprint(payload["timeout"])); rawTimeout != "" && rawTimeout != "<nil>" {
@@ -54,23 +53,16 @@ func routerHTTPProbe(payload map[string]any) map[string]any {
 		timeoutSeconds = 30
 	}
 	timeout := time.Duration(timeoutSeconds) * time.Second
-	if curl, err := exec.LookPath("curl"); err == nil {
-		args := []string{"-L", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", strconv.Itoa(timeoutSeconds)}
-		if boolPayload(payload, "insecure", false) {
-			args = append(args, "-k")
-		}
-		args = append(args, "--", rawURL)
-		result := runTimeout(timeout+time.Second, curl, args...)
-		result["tool"] = "curl"
-		result["url"] = rawURL
-		result["status"] = strings.TrimSpace(fmt.Sprint(result["stdout"]))
-		return result
+	client, cleanup := newSafeExternalHTTPClient(timeout, false, nil)
+	defer cleanup()
+	if boolPayload(payload, "insecure", false) {
+		client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	} // Explicit opt-in for this probe only.
+	resp, err := client.Get(rawURL)
+	if err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error(), "error": err.Error(), "tool": "http"}
 	}
-	if wget, err := exec.LookPath("wget"); err == nil {
-		result := runTimeout(timeout+time.Second, wget, "-q", "-T", strconv.Itoa(timeoutSeconds), "-O", "/dev/null", "--", rawURL)
-		result["tool"] = "wget"
-		result["url"] = rawURL
-		return result
-	}
-	return map[string]any{"ok": false, "url": rawURL, "error": "на роутере не найден curl или wget"}
+	defer resp.Body.Close()
+	code := strconv.Itoa(resp.StatusCode)
+	return map[string]any{"ok": true, "url": rawURL, "status": code, "stdout": code, "code": 0, "tool": "http"}
 }

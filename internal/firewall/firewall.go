@@ -424,7 +424,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		fmt.Sprintf("    iifname != %q return", lanInterface),
 	)
 	for _, item := range dnatReplyBypass {
-		chainLines = append(chainLines, fmt.Sprintf("    iifname %q ip saddr %s %s sport %s return comment \"RuOpenRay DNAT reply bypass\"", lanInterface, item.IP, item.Proto, item.Port))
+		chainLines = append(chainLines, fmt.Sprintf("    iifname %q ip saddr %s %s sport %s ct direction reply return comment \"RuOpenRay DNAT reply bypass\"", lanInterface, item.IP, item.Proto, item.Port))
 	}
 	for _, item := range serviceBypass {
 		if item.IP != "" {
@@ -446,6 +446,11 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	}
 	if killSwitchDeviceMode == "exclude" && len(killSwitchDevices) > 0 {
 		killSwitchPrefix += "ip saddr != " + NftSet(killSwitchDevices) + " "
+	}
+	// Keep services on the router reachable. Device exclusions still bypass
+	// interception and the Kill Switch. Other LAN prefixes may be protected.
+	if killSwitch {
+		chainLines = append(chainLines, "    fib daddr type local return")
 	}
 	if !killSwitchSelectedModeEmpty && killSwitch && (len(killSwitchIPs) > 0 || (len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset")) {
 		if len(killSwitchIPs) > 0 {
@@ -480,10 +485,12 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 			"    ip daddr @bypass4 return",
 		)
 	}
-	if !selectedModeEmpty && dnsIntercept && !PortListCovers(ports, 53) {
+	if !selectedModeEmpty && dnsIntercept && (routerMode == "redirect" || !PortListCovers(ports, 53)) {
 		if routerMode == "redirect" {
+			if !PortListCovers(ports, 53) {
+				chainLines = append(chainLines, targetPrefix+"meta l4proto tcp tcp dport 53 redirect to :"+strconv.Itoa(transparentPort)+" comment \"RuOpenRay DNS Intercept\"")
+			}
 			chainLines = append(chainLines,
-				targetPrefix+"meta l4proto tcp tcp dport 53 redirect to :"+strconv.Itoa(transparentPort)+" comment \"RuOpenRay DNS Intercept\"",
 				targetPrefix+"meta l4proto udp udp dport 53 drop comment \"RuOpenRay DNS UDP guard\"",
 			)
 		} else {

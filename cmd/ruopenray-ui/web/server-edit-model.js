@@ -230,13 +230,39 @@ export function serverEditFields(outbound = {}) {
   };
 }
 
+export function validateServerEndpoint(outbound) {
+  const shortId = outbound?.streamSettings?.realitySettings?.shortId;
+  if (shortId != null && (typeof shortId !== 'string' || !/^(?:[0-9a-f]{2}){0,8}$/i.test(shortId))) {
+    return 'Short ID должен содержать одно значение из чётного числа шестнадцатеричных цифр (до 16).';
+  }
+  if (!['vless', 'vmess', 'trojan', 'shadowsocks', 'http', 'socks'].includes(outbound?.protocol)) return '';
+  const settings = outbound.settings || {};
+  const endpoints = settings.servers || settings.vnext || [settings];
+  if (!Array.isArray(endpoints) || !endpoints.length || endpoints.some((item) =>
+    !Number.isInteger(item?.port) || item.port < 1 || item.port > 65535)) return 'Порт сервера должен быть целым числом от 1 до 65535.';
+  return '';
+}
+
 export function patchServerEditField(outbound, field, value) {
   const next = clone(outbound);
   const raw = ['pass', 'password'].includes(field) ? String(value ?? '') : String(value ?? '').trim();
   const protocol = field === 'protocol' ? raw : (next.protocol || 'vless');
 
   if (field === 'tag') next.tag = raw;
-  if (field === 'protocol') next.protocol = raw || 'vless';
+  if (field === 'protocol' && raw && raw !== next.protocol) {
+    const { address, port } = serverEditFields(next);
+    const previous = next.settings || {};
+    const flat = !previous.servers && !previous.vnext && 'address' in previous;
+    if (previous.servers?.length > 1 || previous.vnext?.length > 1 || primaryEndpoint(next).users?.length > 1) {
+      throw new Error('Для смены протокола с несколькими адресами или пользователями используйте JSON.');
+    }
+    const endpoint = { address, port };
+    const usesId = raw === 'vmess' || raw === 'vless';
+    const user = raw === 'vless' ? { encryption: 'none' } : {};
+    next.settings = flat ? { ...endpoint, ...user } : usesId
+      ? { vnext: [{ ...endpoint, users: [user] }] } : { servers: [endpoint] };
+    next.protocol = raw;
+  }
 
   if (['address', 'port', 'id', 'password', 'userSecurity', 'flow', 'user', 'pass'].includes(field)) {
     const settings = ensureObject(next, 'settings');
@@ -245,7 +271,7 @@ export function patchServerEditField(outbound, field, value) {
       delete settings.vnext;
       const server = flat ? settings : ensureArrayItem(settings, 'servers');
       if (field === 'address') server.address = raw;
-      if (field === 'port') server.port = Number(raw) || raw;
+      if (field === 'port') server.port = /^\d+$/.test(raw) ? Number(raw) : raw;
       if (field === 'user' || field === 'pass') {
         const account = flat ? settings : ensureArrayItem(server, 'users');
         if (raw) account[field] = raw;
@@ -259,7 +285,7 @@ export function patchServerEditField(outbound, field, value) {
       const vnext = flat ? settings : ensureArrayItem(settings, 'vnext');
       const user = flat ? settings : ensureArrayItem(vnext, 'users');
       if (field === 'address') vnext.address = raw;
-      if (field === 'port') vnext.port = Number(raw) || raw;
+      if (field === 'port') vnext.port = /^\d+$/.test(raw) ? Number(raw) : raw;
       if (field === 'id') user.id = raw;
       if (field === 'password') user.password = raw;
       if (field === 'userSecurity') {
@@ -297,7 +323,7 @@ export function patchServerEditField(outbound, field, value) {
       else delete sec.publicKey;
     }
     if (field === 'shortId') {
-      if (raw) sec.shortId = raw.includes(',') ? raw.split(',').map((item) => item.trim()).filter(Boolean) : raw;
+      if (raw) sec.shortId = raw;
       else delete sec.shortId;
     }
     if (field === 'spiderX') {

@@ -74,8 +74,10 @@ export function createXrayDraftActions({
     next.dns = next.dns && typeof next.dns === 'object' ? next.dns : {};
     next.dns.servers = Array.isArray(next.dns.servers) ? next.dns.servers : [];
     if (mode === 'fakedns') {
-      next.dns.fakeDNS = next.dns.fakeDNS?.length ? next.dns.fakeDNS : [{ ipPool: '198.18.0.0/15', poolSize: 65535 }];
-      if (!next.dns.servers.some((server) => typeof server === 'object' && server?.address === 'fakedns')) {
+      const pool = next.fakedns ?? next.dns.fakeDNS;
+      next.fakedns = (Array.isArray(pool) ? pool.length : pool?.ipPool) ? pool : [{ ipPool: '198.18.0.0/15', poolSize: 65535 }];
+      delete next.dns.fakeDNS;
+      if (!next.dns.servers.some((server) => server === 'fakedns' || server?.address === 'fakedns')) {
         next.dns.servers.unshift({ address: 'fakedns', domains: ['geosite:geolocation-!cn'] });
       }
       const current = currentSnifferSettings();
@@ -95,8 +97,9 @@ export function createXrayDraftActions({
       render();
       return;
     }
+    delete next.fakedns;
     delete next.dns.fakeDNS;
-    next.dns.servers = next.dns.servers.filter((server) => !(typeof server === 'object' && server?.address === 'fakedns'));
+    next.dns.servers = next.dns.servers.filter((server) => !(server === 'fakedns' || server?.address === 'fakedns'));
     if (Array.isArray(next.inbounds)) {
       next.inbounds = next.inbounds.map((inbound) => {
         if (!Array.isArray(inbound?.sniffing?.destOverride) || !inbound.sniffing.destOverride.includes('fakedns')) return inbound;

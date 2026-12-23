@@ -453,6 +453,10 @@ func replaceGeoCategory(body []byte, kind, code string, category []byte) ([]byte
 }
 
 func geoRawCategories(body []byte, kind string) ([]geoRawCategory, error) {
+	return geoCategoryIndex(body, kind, 0)
+}
+
+func geoCategoryIndex(body []byte, kind string, limit int) ([]geoRawCategory, error) {
 	var entries []geoRawCategory
 	pos := 0
 	for pos < len(body) {
@@ -477,7 +481,12 @@ func geoRawCategories(body []byte, kind string) ([]geoRawCategory, error) {
 			code = parseGeoSiteEntry(raw, "", geoCatalogItemLimit).Code
 		}
 		if code != "" {
-			entries = append(entries, geoRawCategory{Code: code, Raw: append([]byte(nil), raw...)})
+			if limit == 0 {
+				raw = append([]byte(nil), raw...)
+			} else if len(entries) >= limit {
+				return nil, fmt.Errorf("слишком много категорий Geo")
+			}
+			entries = append(entries, geoRawCategory{Code: code, Raw: raw})
 		}
 	}
 	return entries, nil

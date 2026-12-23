@@ -25,8 +25,8 @@ current_boot="$(cat /proc/sys/kernel/random/boot_id)"
 # A normal same-boot watchdog restart must retain its private readiness plan.
 case "$watchdog" in ''|*[!0-9]*|0) ;; *)
  if [ "$saved_boot" = "$current_boot" ] && [ -r "/proc/$watchdog/cmdline" ]; then
-  running_sha="$(sha256sum "/proc/$watchdog/exe" 2>/dev/null | cut -d ' ' -f 1)"
-  if [ "$running_sha" = "$previous" ] && tr '\000' '\n' <"/proc/$watchdog/cmdline" | grep -Fx -- "$plan" >/dev/null && tr '\000' '\n' <"/proc/$watchdog/cmdline" | grep -Fx -- '--app-update-watchdog' >/dev/null; then exit 0; fi
+  running_sha="$(sha256sum "/proc/$watchdog/exe" 2>/dev/null | cut -d ' ' -f 1 || true)"
+  if [ "$running_sha" = "$previous" ] && tr '\000' '\n' 2>/dev/null <"/proc/$watchdog/cmdline" | grep -Fx -- "$plan" >/dev/null && tr '\000' '\n' 2>/dev/null <"/proc/$watchdog/cmdline" | grep -Fx -- '--app-update-watchdog' >/dev/null; then exit 0; fi
  fi
  ;; esac
 current=""
@@ -35,7 +35,8 @@ if [ -f "$target" ] && [ ! -L "$target" ]; then current="$(sha256sum "$target" |
 result="$data_dir/app-update-result.json"
 terminal="$(jsonfilter -i "$result" -e '@.state' 2>/dev/null || true)"
 terminal_sha="$(jsonfilter -i "$result" -e '@.expectedSHA' 2>/dev/null || true)"
-if [ "$terminal" = healthy ] && [ "$terminal_sha" = "$expected" ] && [ "$current" = "$expected" ]; then
+terminal_id="$(jsonfilter -i "$result" -e '@.updateId' 2>/dev/null || true)"
+if [ -n "$update_id" ] && [ "$terminal_id" = "$update_id" ] && [ "$terminal" = healthy ] && [ "$terminal_sha" = "$expected" ] && [ "$current" = "$expected" ]; then
  # The terminal result committed just before a power failure during cleanup.
  if [ "$keep_backup" != true ] && [ -f "$backup" ] && [ ! -L "$backup" ]; then
   rm -f "$backup"

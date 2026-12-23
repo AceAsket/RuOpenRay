@@ -138,7 +138,7 @@ return view.extend({
 			.then(() => {
 				ui.addNotification(null, E('p', {}, _('Настройки сохранены, RuOpenRay UI перезапускается.')), 'info');
 				window.setTimeout(() => {
-					const url = panelUrl(host, port);
+					const url = panelUrl(host, port, tlsEnabled);
 					const link = document.getElementById('ruopenray-link');
 					const button = document.getElementById('ruopenray-open');
 					if (link) {

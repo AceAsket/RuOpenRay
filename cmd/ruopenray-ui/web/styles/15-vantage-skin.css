@@ -1938,6 +1938,9 @@ body[data-theme] .pending-changes {
 }
 
 .route-row:has(.route-target-picker.open),
+body[data-theme] .route-row:has(.row-more-menu[open]),
+body[data-theme] .route-display-group:has(.row-more-menu[open]),
+body[data-theme] .panel:has(.row-more-menu[open]),
 .route-display-group:has(.route-target-picker.open) {
   content-visibility: visible;
   overflow: visible;
@@ -3835,5 +3838,41 @@ body[data-theme] .subscription-empty-state span {
   body[data-theme] .dns-quick-presets,
   body[data-theme] .observatory-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.row-more-menu.opens-up .row-more-popover {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.row-more-popover {
+  max-height: min(45vh, 360px);
+  overflow-y: auto;
+  max-width: calc(100vw - 32px);
+}
+
+@media (max-width: 860px) {
+  body[data-theme] .topbar:has(.topbar-quick-add-menu),
+  body[data-theme] .top-actions:has(.topbar-quick-add-menu) {
+    overflow: visible;
+  }
+
+  body[data-theme] .topbar-quick-add-menu {
+    max-height: 65vh;
+    overflow-y: auto;
+    max-width: calc(100vw - 32px);
+  }
+
+  body[data-theme] .subscription-pool-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    overflow-wrap: anywhere;
+  }
+
+  body[data-theme] .subscription-pool-row > * {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
   }
 }

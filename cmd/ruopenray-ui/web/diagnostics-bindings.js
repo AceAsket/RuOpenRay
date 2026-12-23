@@ -195,6 +195,7 @@ export function bindDiagnosticsControls(deps) {
     state,
     render,
     refreshLogs,
+    focusSniResult,
     configureLogTimer,
     scrollLogsToBottom,
   } = deps;

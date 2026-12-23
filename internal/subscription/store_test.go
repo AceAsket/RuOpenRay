@@ -99,7 +99,7 @@ func TestPublicPoolMissingActiveCandidate(t *testing.T) {
 func TestPublicPoolMasksURLPassword(t *testing.T) {
 	pool := Pool{Tag: "private", URL: "https://user:secret@example.com/sub"}
 	public := PublicPool(pool)
-	if public["url"] != "https://user:masked@example.com/sub" {
+	if public["url"] != "https://example.com/…" {
 		t.Fatalf("url = %v, want masked password", public["url"])
 	}
 }

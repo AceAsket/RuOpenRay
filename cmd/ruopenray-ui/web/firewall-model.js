@@ -325,6 +325,11 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
         ? 'Адреса из direct-списка сразу идут напрямую, остальное передается в Xray.'
         : 'В Xray отправляются только адреса из proxy-списка, остальное сразу идет напрямую.';
     const warnings = [];
+    if (state.firewallKillSwitchEnabled) {
+      warnings.push(state.firewallStatus?.ipv6Policy === 'block-lan-ipv6'
+        ? 'Kill Switch работает для IPv4. Отдельная политика блокирует IPv6 из LAN.'
+        : 'Kill Switch защищает только IPv4. Трафик IPv6 может выходить напрямую.');
+    }
     if (!info.transparent.length) warnings.push('Нет transparent inbound: firewall будет отправлять LAN-трафик в Xray, но Xray не слушает порт перехвата. Нажмите «Подготовить черновик».');
     if (info.dnsIn.length && !info.transparent.length) warnings.push('DNS inbound найден, но он обрабатывает только DNS. Для сайтов и приложений LAN-клиентов нужен transparent inbound.');
     if (!info.dnsOut.length) warnings.push('Не найден dns-out: перехват DNS не сможет отправлять запросы через Xray DNS.');
@@ -385,12 +390,13 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
     const killSwitchSelectedModeEmpty = state.firewallKillSwitchDeviceMode === 'selected' && !firewallKillSwitchSelectedDeviceIps().length;
     const blockQuicRule = !selectedModeEmpty && state.firewallBlockQuic ? `nft add rule inet ruopenray prerouting iifname "br-lan" ${scopedDeviceExpr}udp dport 443 drop # Block QUIC/HTTP3` : '';
     const dnsInterceptRules = [];
-    if (!selectedModeEmpty && state.firewallDnsIntercept && state.firewallPortMode !== 'all' && !firewallPorts().some((item) => {
+    const coversDNS = state.firewallPortMode === 'all' || firewallPorts().some((item) => {
       const [start, end = start] = String(item).split('-').map((part) => Number(part.trim()));
       return Number.isFinite(start) && Number.isFinite(end) && start <= 53 && 53 <= end;
-    })) {
+    });
+    if (!selectedModeEmpty && state.firewallDnsIntercept && (!coversDNS || state.firewallRouterMode === 'redirect')) {
       if (state.firewallRouterMode === 'redirect') {
-        dnsInterceptRules.push(`nft add rule inet ruopenray prerouting iifname "br-lan" ${scopedDeviceExpr}meta l4proto tcp tcp dport 53 redirect to :${port} comment "RuOpenRay DNS Intercept"`);
+        if (!coversDNS) dnsInterceptRules.push(`nft add rule inet ruopenray prerouting iifname "br-lan" ${scopedDeviceExpr}meta l4proto tcp tcp dport 53 redirect to :${port} comment "RuOpenRay DNS Intercept"`);
         dnsInterceptRules.push(`nft add rule inet ruopenray prerouting iifname "br-lan" ${scopedDeviceExpr}meta l4proto udp udp dport 53 drop comment "RuOpenRay DNS UDP guard"`);
       } else {
         dnsInterceptRules.push(`nft add rule inet ruopenray prerouting iifname "br-lan" ${scopedDeviceExpr}meta l4proto { tcp, udp } th dport 53 counter tproxy ip to 127.0.0.1:${port} meta mark set 1 comment "RuOpenRay DNS Intercept"`);
@@ -436,6 +442,7 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       state.firewallRouterMode === 'tproxy' ? 'nft add chain inet ruopenray output { type route hook output priority mangle \\; policy accept \\; }' : '',
       'nft add rule inet ruopenray prerouting iifname != "br-lan" return',
       excludedDeviceReturn ? `nft add rule inet ruopenray prerouting ${excludedDeviceReturn}` : '',
+      state.firewallKillSwitchEnabled ? 'nft add rule inet ruopenray prerouting fib daddr type local return' : '',
       ...killSwitchRules,
       selectedModeEmpty ? 'nft add rule inet ruopenray prerouting return comment "RuOpenRay selected device list is empty"' : '',
       'nft add rule inet ruopenray prerouting ip daddr { 10.0.0.0/8, 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return',
@@ -494,6 +501,7 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       portMode: state.firewallPortMode,
       ports: firewallPorts(),
       serviceBypass: firewallServiceBypassList(),
+      ipv6Policy: state.firewallStatus?.ipv6Policy || 'warn',
       blockQuic: state.firewallBlockQuic,
       dnsIntercept: state.firewallDnsIntercept,
       killSwitch: state.firewallKillSwitchEnabled,

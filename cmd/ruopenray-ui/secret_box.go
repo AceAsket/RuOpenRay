@@ -19,6 +19,8 @@ func (s *serverState) secretBoxKey() ([]byte, error) {
 	if s.cfg.DataDir == "" {
 		return nil, nil
 	}
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
 	path := filepath.Join(s.cfg.DataDir, "auth-signing-key")
 	body, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -35,6 +37,9 @@ func (s *serverState) secretBoxKey() ([]byte, error) {
 		}
 	} else if err != nil {
 		return nil, err
+	}
+	if decoded, e := hex.DecodeString(strings.TrimSpace(string(body))); e != nil || len(decoded) != 32 {
+		return nil, fmt.Errorf("Неверный ключ хранилища")
 	}
 	sum := sha256.Sum256([]byte("ruopenray-secret-box-v1:" + strings.TrimSpace(string(body))))
 	return sum[:], nil

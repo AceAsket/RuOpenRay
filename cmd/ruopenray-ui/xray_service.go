@@ -39,12 +39,12 @@ func (s *serverState) writeActiveConfigRaw(cfg map[string]any) error {
 	// switch to a VPN outbound between validation and the atomic write.
 	s.b4ControlMu.Lock()
 	defer s.b4ControlMu.Unlock()
+	ensureFragmentOutboundsInConfig(cfg)
 	if err := s.prepareCoreConfig(cfg); err != nil {
 		return err
 	}
 	normalizeCatchAllRoutingRules(cfg)
 	normalizeSniffingDomainExclusions(cfg)
-	ensureFragmentOutboundsInConfig(cfg)
 	if err := os.MkdirAll(filepath.Dir(s.cfg.ActiveConfig), 0o755); err != nil {
 		return err
 	}
@@ -78,7 +78,8 @@ func (s *serverState) runXray(args ...string) map[string]any {
 func (s *serverState) runXrayContext(ctx context.Context, args ...string) map[string]any {
 	cmd := exec.CommandContext(ctx, "xray", args...)
 	cmd.Env = s.xrayEnv()
-	out, err := cmd.CombinedOutput()
+	prepareTimeoutCommand(cmd)
+	out, err := boundedOutput(cmd)
 	stdout := strings.TrimSpace(string(out))
 	result := map[string]any{"ok": err == nil, "code": 0, "stdout": stdout, "stderr": "", "message": ""}
 	if err != nil {

@@ -58,16 +58,13 @@ func SaveStore(path string, store Store) error {
 
 func MaskURL(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.User == nil {
-		return rawURL
+	if rawURL == "" {
+		return ""
 	}
-	username := parsed.User.Username()
-	if _, hasPassword := parsed.User.Password(); hasPassword {
-		parsed.User = url.UserPassword(username, "masked")
-	} else {
-		parsed.User = url.User(username)
+	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return "[masked]"
 	}
-	return parsed.String()
+	return parsed.Scheme + "://" + parsed.Host + "/…"
 }
 
 func PublicPool(pool Pool) map[string]any {

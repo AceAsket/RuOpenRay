@@ -15,13 +15,13 @@ import (
 	rxraystats "github.com/AceAsket/RuOpenRay/internal/xraystats"
 )
 
-func (s *serverState) status(w http.ResponseWriter) {
+func (s *serverState) status(w http.ResponseWriter, readOnly bool) {
 	payload, err := s.statusPayload()
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	writeJSON(w, 200, payload)
+	writeJSON(w, 200, statusForAccess(payload, readOnly))
 }
 
 var serviceRunningPattern = regexp.MustCompile(`(?i)running|active`)
@@ -230,7 +230,8 @@ func (s *serverState) queryXrayStats(server string, reset bool) map[string]any {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "xray", args...)
 	cmd.Env = s.xrayEnv()
-	out, err := cmd.CombinedOutput()
+	prepareTimeoutCommand(cmd)
+	out, err := boundedOutput(cmd)
 	stdout := strings.TrimSpace(string(out))
 	result := map[string]any{"ok": err == nil, "stdout": stdout, "stderr": "", "message": ""}
 	if ctx.Err() == context.DeadlineExceeded {

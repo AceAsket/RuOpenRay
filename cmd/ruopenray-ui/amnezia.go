@@ -235,10 +235,10 @@ func (s *serverState) amneziaClientConfigStatus(includeRaw bool) map[string]any 
 	result["peer"] = parsed.peer
 	result["awgOptions"] = parsed.awgOptions
 	result["obfuscationOptions"] = parsed.obfuscationOptions
-	result["rawOptions"] = parsed.rawOptions
 	result["warnings"] = parsed.warnings
 	result["preflight"] = s.amneziaPreflightForConfig(string(body))
 	if includeRaw {
+		result["rawOptions"] = parsed.rawOptions
 		result["config"] = string(body)
 	}
 	return result
@@ -634,17 +634,23 @@ func (s *serverState) applyAmneziaPolicy(payload map[string]any) map[string]any 
 			"status":   s.amneziaStatus(),
 		}
 	}
+	firewallPayload := amneziaFirewallPayloadFromStatus(firewallStatus)
+	firewallPayload["amneziaPolicyIps"] = targets
+	firewallPayload["amneziaPolicyDomains"] = domains
+	firewallPayload["amneziaPolicyMark"] = amneziaFwMark
+	firewallPayload[firewallCompatibilityConfirmKey] = boolPayload(payload, firewallCompatibilityConfirmKey, false)
+	if blocked := s.firewallConfirmation(firewallPayload); blocked != nil {
+		return blocked
+	}
 	steps := []map[string]any{
 		runTimeout(4*time.Second, "ip", "route", "replace", "default", "dev", amneziaInterfaceName, "table", amneziaRouteTable),
 		runTimeout(4*time.Second, "sh", "-c", amneziaPolicyRuleCleanupCommand()),
 		runTimeout(4*time.Second, "ip", "rule", "add", "fwmark", amneziaFwMark, "table", amneziaRouteTable, "pref", amneziaRouteTable),
 	}
-	firewallPayload := amneziaFirewallPayloadFromStatus(firewallStatus)
-	firewallPayload["amneziaPolicyIps"] = targets
-	firewallPayload["amneziaPolicyDomains"] = domains
-	firewallPayload["amneziaPolicyMark"] = amneziaFwMark
-	firewallPayload[firewallCompatibilityConfirmKey] = true
-	firewallResult := s.applyFirewall(firewallPayload)
+	firewallResult := map[string]any{"ok": false}
+	if amneziaStepsOK(steps) {
+		firewallResult = s.applyFirewall(firewallPayload)
+	}
 	ok := amneziaStepsOK(steps) && firewallResult["ok"] == true
 	if !ok {
 		steps = append(steps,
@@ -682,8 +688,11 @@ func (s *serverState) rollbackAmneziaPolicy(payload map[string]any) map[string]a
 		firewallPayload["amneziaPolicyIps"] = []string{}
 		firewallPayload["amneziaPolicyDomains"] = []string{}
 		firewallPayload["amneziaPolicyMark"] = ""
-		firewallPayload[firewallCompatibilityConfirmKey] = true
+		firewallPayload[firewallCompatibilityConfirmKey] = boolPayload(payload, firewallCompatibilityConfirmKey, false)
 		firewallResult = s.applyFirewall(firewallPayload)
+		if firewallResult["ok"] != true {
+			return firewallResult
+		}
 	}
 	routeNftsetSteps := applyRouteNftsets("amnezia4", nil, false)
 	s.clearAmneziaCache()
@@ -1089,7 +1098,7 @@ func amneziaFirewallPayloadFromStatus(status map[string]any) map[string]any {
 	payload := map[string]any{}
 	keys := []string{
 		"routerMode", "bypassMode", "deviceMode", "devices", "portMode", "ports",
-		"blockQuic", "dnsIntercept", "transparentPort", "lanInterface",
+		"blockQuic", "dnsIntercept", "transparentPort", "lanInterface", "ipv6Policy",
 		"killSwitch", "killSwitchDeviceMode", "killSwitchDevices", "killSwitchDomainMode",
 		"killSwitchIps", "killSwitchDomains", "directIps", "proxyIps", "routerBypassIps",
 		"dnatReplyBypass", "serviceBypass", "directDomains", "proxyDomains", "amneziaPolicyDomains",
@@ -1361,7 +1370,10 @@ func (s *serverState) stopAmnezia(payload map[string]any) map[string]any {
 	if runtime.GOOS == "windows" {
 		return map[string]any{"ok": false, "error": "AmneziaWG останавливается только на роутере."}
 	}
-	policyRollback := s.rollbackAmneziaPolicy(map[string]any{"silent": true})
+	policyRollback := s.rollbackAmneziaPolicy(payload)
+	if policyRollback["ok"] != true {
+		return policyRollback
+	}
 	step := s.stopAmneziaRuntimeStep()
 	s.clearAmneziaCache()
 	time.Sleep(350 * time.Millisecond)

@@ -196,7 +196,8 @@ func (s *serverState) handleMCP(w http.ResponseWriter, r *http.Request) {
 func (s *serverState) mcpRunTool(name string, args map[string]any) (any, error) {
 	switch name {
 	case "get_status":
-		return s.statusPayload()
+		data, err := s.statusPayload()
+		return statusForAccess(data, true), err
 	case "get_firewall_status":
 		return s.firewallStatus(), nil
 	case "get_firewall_map":
@@ -210,7 +211,7 @@ func (s *serverState) mcpRunTool(name string, args map[string]any) (any, error) 
 		}
 		return s.domainMonitorPayload(limit), nil
 	case "get_compat_status":
-		return s.compatibilityStatus(), nil
+		return statusForAccess(s.compatibilityStatus(), true), nil
 	case "get_config_analysis":
 		cfg, err := s.readActiveConfig()
 		if err != nil {
@@ -220,6 +221,9 @@ func (s *serverState) mcpRunTool(name string, args map[string]any) (any, error) 
 	case "get_storage_report":
 		return s.storageReport(), nil
 	case "explain_route":
+		if args["config"] != nil {
+			return nil, fmt.Errorf("Для чтения доступна только активная конфигурация")
+		}
 		return s.explainRoutePayload(args), nil
 	default:
 		return nil, fmt.Errorf("unknown read-only MCP tool: %s", name)

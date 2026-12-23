@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,7 +34,15 @@ type routeExplainRuleResult struct {
 	Missing     []string `json:"missing,omitempty"`
 }
 
+var explainSlots = make(chan struct{}, 2)
+
 func (s *serverState) explainRoutePayload(payload map[string]any) map[string]any {
+	select {
+	case explainSlots <- struct{}{}:
+		defer func() { <-explainSlots }()
+	default:
+		return map[string]any{"ok": false, "error": "Дождитесь завершения предыдущих проверок маршрута"}
+	}
 	rawTarget := trimmedPayloadString(payload, "target")
 	if rawTarget == "" {
 		rawTarget = trimmedPayloadString(payload, "host")
@@ -55,6 +66,9 @@ func (s *serverState) explainRoutePayload(payload map[string]any) map[string]any
 
 func parseRouteExplainInput(rawTarget string, payload map[string]any) (routeExplainInput, error) {
 	clean := strings.TrimSpace(rawTarget)
+	if len(clean) > 2048 {
+		return routeExplainInput{}, fmt.Errorf("Слишком длинная цель")
+	}
 	if clean == "" {
 		return routeExplainInput{}, fmt.Errorf("Укажите домен или IP-адрес")
 	}
@@ -126,17 +140,11 @@ func (s *serverState) explainRouteConfig(cfg map[string]any, input routeExplainI
 		}
 	}
 
-	geoCache := map[string]geoCatalogReport{}
-	lookupGeo := func(kind, code, file string) geoCatalogReport {
-		key := kind + "|" + file + "|" + code
-		if cached, ok := geoCache[key]; ok {
-			return cached
-		}
-		rep := s.geoCatalogReport(kind, code, true, file)
-		geoCache[key] = rep
-		return rep
+	budget := explainBudget{dir: s.cfg.GeoDir, remaining: 64 << 20, items: 250000, regex: 1024, cache: map[string]geoCatalogReport{}, files: map[string]map[string][]byte{}}
+	limitError := map[string]any{"ok": false, "error": "Превышен лимит проверки маршрута. Уменьшите число правил или размер Geo-списков."}
+	if len(rawRules) > 4096 {
+		return limitError
 	}
-
 	var matched *routeExplainRuleResult
 	uncertainEarlier := []routeExplainRuleResult{}
 	shadowedMatches := []routeExplainRuleResult{}
@@ -147,7 +155,14 @@ func (s *serverState) explainRouteConfig(cfg map[string]any, input routeExplainI
 		if !ok {
 			continue
 		}
-		res := evaluateExplainRule(index, rule, input, strategy, lookupGeo)
+		budget.charge(stringList(rule["domain"]))
+		if budget.limited {
+			return limitError
+		}
+		res := evaluateExplainRule(index, rule, input, strategy, budget.lookup)
+		if budget.limited {
+			return limitError
+		}
 		if matched == nil {
 			if res.Status == "match" {
 				copied := res
@@ -194,6 +209,103 @@ func explainRuleDestination(rule map[string]any) (string, string, string) {
 		return "balancer:" + balancer, "", balancer
 	}
 	return "outbound:" + outbound, outbound, ""
+}
+
+// Index DAT files once per request. Repeated matches still consume the work budget.
+type explainBudget struct {
+	dir          string
+	remaining    int64
+	items, regex int
+	limited      bool
+	cache        map[string]geoCatalogReport
+	files        map[string]map[string][]byte
+}
+
+func (b *explainBudget) charge(items []string) {
+	b.items -= len(items)
+	if b.items < 0 {
+		b.limited = true
+		return
+	}
+	for _, p := range items {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(p)), "regexp:") {
+			b.regex--
+			if b.regex < 0 || len(p) > 2048 {
+				b.limited = true
+				return
+			}
+		}
+	}
+}
+
+func (b *explainBudget) lookup(kind, code, file string) geoCatalogReport {
+	if b.limited {
+		return geoCatalogReport{}
+	}
+	file, kind = geoCatalogTarget(kind, file)
+	key := kind + "|" + file
+	if _, seen := b.files[key]; !seen {
+		if len(b.files) >= 16 {
+			b.limited = true
+			return geoCatalogReport{}
+		}
+		b.files[key] = map[string][]byte{}
+		f, err := os.Open(filepath.Join(b.dir, file))
+		if err == nil {
+			info, e := f.Stat()
+			if e != nil || !info.Mode().IsRegular() || info.Size() > b.remaining {
+				f.Close()
+				b.limited = true
+				return geoCatalogReport{}
+			}
+			body, e := io.ReadAll(io.LimitReader(f, b.remaining+1))
+			f.Close()
+			b.remaining -= int64(len(body))
+			if e != nil || b.remaining < 0 {
+				b.limited = true
+				return geoCatalogReport{}
+			}
+			entries, e := geoCategoryIndex(body, kind, 20000)
+			if e != nil {
+				b.limited = true
+				return geoCatalogReport{}
+			}
+			for _, c := range entries {
+				if _, seen := b.files[key][c.Code]; !seen {
+					b.files[key][c.Code] = c.Raw
+				}
+			}
+		}
+	}
+	code = strings.ToLower(code)
+	k := key + "|" + code
+	rep, ok := b.cache[k]
+	if !ok {
+		if len(b.cache) >= 512 || b.items <= 0 {
+			b.limited = true
+			return geoCatalogReport{}
+		}
+		if raw, exists := b.files[key][code]; exists {
+			rep.OK = true
+			if kind == "geoip" {
+				entry := parseGeoIPEntry(raw, code, b.items)
+				rep.Items, rep.Truncated = entry.Items, entry.Truncated
+			} else {
+				entry := parseGeoSiteEntry(raw, code, b.items)
+				rep.Items, rep.Truncated = entry.Items, entry.Truncated
+			}
+			if rep.Truncated {
+				b.limited = true
+				return geoCatalogReport{}
+			}
+		}
+		b.cache[k] = rep
+	}
+	b.charge(rep.Items)
+	if b.limited {
+		return geoCatalogReport{}
+	}
+	return rep
 }
 
 func evaluateExplainRule(index int, rule map[string]any, input routeExplainInput, strategy string, lookupGeo func(kind, code, file string) geoCatalogReport) routeExplainRuleResult {

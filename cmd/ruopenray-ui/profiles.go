@@ -586,6 +586,16 @@ func (s *serverState) subscriptionFetchOpts(payload map[string]any) subscription
 	return subscriptionFetchOptions{UserAgent: ua, SendHWID: sendHWID, HWID: hwid}
 }
 
+// Legacy cores need the companion at apply time, but the preview must
+// keep its original 1:1 mapping between proxy summaries and outbounds.
+func previewOutbounds(preview map[string]any, count int) []any {
+	out := anySlice(preview["outbounds"])
+	if len(out) > count {
+		return out[:count]
+	}
+	return out
+}
+
 func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 	payload, _ := readJSON(w, r)
 	if rawURL := strings.TrimSpace(fmt.Sprint(payload["url"])); rawURL != "" && rawURL != "<nil>" {
@@ -601,6 +611,7 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 			outs = append(outs, outbound)
 		}
 		preview := map[string]any{"outbounds": outs}
+		ensureFragmentOutboundsInConfig(preview)
 		if err := s.prepareCoreConfig(preview); err != nil {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
 			return
@@ -611,7 +622,7 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 			"format":    fetched.Payload.Format,
 			"links":     fetched.Payload.Report.Total,
 			"items":     items,
-			"outbounds": preview["outbounds"],
+			"outbounds": previewOutbounds(preview, len(outs)),
 			"report":    fetched.Payload.Report,
 		}
 		if len(fetched.Payload.Balancers) > 0 {
@@ -644,6 +655,7 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 		outbound["tag"] = tag
 	}
 	preview := map[string]any{"outbounds": []any{outbound}}
+	ensureFragmentOutboundsInConfig(preview)
 	if err := s.prepareCoreConfig(preview); err != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
 		return

@@ -2064,7 +2064,7 @@ div.subscription-check-status {
 }
 
 .geo-audit-summary.danger {
-  background: var(--warn);
+  background: var(--status-warn-bg, #895c15);
 }
 
 .geo-doctor-grid {
@@ -2232,7 +2232,7 @@ div.subscription-check-status {
 
 .geo-audit-list article.danger em {
   color: #1a1202;
-  background: var(--warn);
+  background: var(--status-warn-bg, #895c15);
 }
 
 .geo-audit-list article.ok em {

@@ -1040,9 +1040,15 @@ body[data-privacy="on"] input[id*="Url"],
 body[data-privacy="on"] input[id*="url"],
 body[data-privacy="on"] input[id*="Token"],
 body[data-privacy="on"] input[id*="token"],
-body[data-privacy="on"] textarea[id*="Raw"],
-body[data-privacy="on"] textarea[id*="Json"],
-body[data-privacy="on"] textarea[id*="Config"] {
+body[data-privacy="on"] [data-amnezia-config],
+body[data-privacy="on"] [data-amnezia-field],
+body[data-privacy="on"] [data-amnezia-extra],
+body[data-privacy="on"] [data-server-edit-field]:is(input),
+body[data-privacy="on"] input[type="password"],
+body[data-privacy="on"] input[id*="password" i],
+body[data-privacy="on"] input[id*="privatekey" i],
+body[data-privacy="on"] #importLink,
+body[data-privacy="on"] textarea {
   filter: blur(5px);
   user-select: none;
   transition: filter 0.15s ease;

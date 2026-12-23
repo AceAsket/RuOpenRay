@@ -18,6 +18,9 @@ func isDisallowedExternalIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
+	if ip.IsPrivate() || (ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 0x40) {
+		return true
+	}
 	if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
 		return true
 	}
@@ -103,13 +106,16 @@ func safeExternalDialContext(resolver *net.Resolver, dialTimeout time.Duration) 
 
 func newSafeExternalHTTPClient(timeout time.Duration, requireHTTPS bool, resolver *net.Resolver) (*http.Client, func()) {
 	transport := &http.Transport{
-		Proxy:       http.ProxyFromEnvironment,
+		Proxy:       nil,
 		DialContext: safeExternalDialContext(resolver, 15*time.Second),
 	}
 	client := &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return errors.New("переход с HTTPS на HTTP запрещён")
+			}
 			if len(via) >= 5 {
 				return errors.New("слишком много перенаправлений")
 			}

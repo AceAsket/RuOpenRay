@@ -13,12 +13,20 @@ data_dir="$(uci -q get ruopenray-ui.main.data_dir 2>/dev/null || true)"
 case "$data_dir" in /*) ;; *) logger -t ruopenray 'data_dir must be absolute'; exit 1 ;; esac
 mkdir -p "$data_dir/profiles" "$data_dir/backups"
 [ -z "$password" ] || exit 0
-password="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | dd bs=1 count=48 2>/dev/null || true)"
-[ "${#password}" -eq 48 ] || { logger -t ruopenray 'failed to generate initial panel password'; exit 1; }
-printf '%s\n' "$password" > "$data_dir/initial-password.next"
-chmod 600 "$data_dir/initial-password.next"
-mv -f "$data_dir/initial-password.next" "$data_dir/initial-password"
+if [ -s "$data_dir/auth.json" ]; then
+	password="$(jsonfilter -i "$data_dir/auth.json" -e '@.passwordHash' 2>/dev/null || true)"
+	case "$password" in 'pbkdf2-sha256$'*) ;; *) logger -t ruopenray "Invalid stored password hash"; exit 1 ;; esac
+elif [ -s "$data_dir/initial-password" ]; then
+	password="$(cat "$data_dir/initial-password")"
+	[ -n "$password" ] || exit 1
+else
+	password="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | dd bs=1 count=48 2>/dev/null || true)"
+	[ "${#password}" -eq 48 ] || { logger -t ruopenray 'failed to generate initial panel password'; exit 1; }
+	printf '%s\n' "$password" > "$data_dir/initial-password.next"
+	chmod 600 "$data_dir/initial-password.next"
+	mv -f "$data_dir/initial-password.next" "$data_dir/initial-password"
+	logger -t ruopenray "Initial panel password saved locally in $data_dir/initial-password (root only)"
+fi
 uci set "ruopenray-ui.main.password=$password"
 uci commit ruopenray-ui
 chmod 600 /etc/config/ruopenray-ui
-logger -t ruopenray "Initial panel password saved locally in $data_dir/initial-password (root only)"

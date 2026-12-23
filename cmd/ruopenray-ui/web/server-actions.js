@@ -1,4 +1,4 @@
-import { parseServerEditJson, patchServerEditField, serverFragmentCompatibility, stringifyServerEditOutbound, validateServerEditFragment } from './server-edit-model.js';
+import { parseServerEditJson, patchServerEditField, serverFragmentCompatibility, stringifyServerEditOutbound, validateServerEndpoint, validateServerEditFragment } from './server-edit-model.js';
 import { inferredCountryForOutbound } from './server-location.js';
 import { proxyDisplayName } from './proxy-label.js';
 
@@ -222,7 +222,7 @@ export function createServerActions({
       return;
     }
     outbound = parsed.outbound;
-    const fragmentError = validateServerEditFragment(outbound);
+    const fragmentError = validateServerEndpoint(outbound) || validateServerEditFragment(outbound);
     if (fragmentError) {
       state.serverEditError = fragmentError;
       render();
@@ -413,7 +413,9 @@ export function createServerActions({
     if (!tag || subscriptionFallbackAbort) return;
     const pool = (state.subscriptionPools || []).find((item) => item?.tag === tag);
     const total = Array.isArray(pool?.candidates) ? pool.candidates.length : Number(pool?.count || 0);
-    subscriptionFallbackAbort = new AbortController();
+    const controller = new AbortController();
+    subscriptionFallbackAbort = controller;
+    const current = () => controller === subscriptionFallbackAbort;
     state.subscriptionFallbackTag = tag;
     state.subscriptionFallbackStartedAt = Date.now();
     state.subscriptionFallbackTotal = total;
@@ -425,9 +427,9 @@ export function createServerActions({
     render();
     subscriptionFallbackTimer = setInterval(() => {
       state.subscriptionFallbackTick += 1;
-      request(`/api/subscriptions/fallback-progress?tag=${encodeURIComponent(tag)}`)
+      request(`/api/subscriptions/fallback-progress?tag=${encodeURIComponent(tag)}`, { signal: controller.signal })
         .then((progress) => {
-          if (!progress?.active || state.subscriptionFallbackTag !== tag) return;
+          if (!current() || !progress?.active || state.subscriptionFallbackTag !== tag) return;
           state.subscriptionFallbackChecked = Number(progress.checked || 0);
           state.subscriptionFallbackTotal = Number(progress.total || state.subscriptionFallbackTotal || 0);
           state.subscriptionFallbackCurrent = [progress.currentTag ? serverName(progress.currentTag) : '', progress.currentAddress, progress.currentPort ? `:${progress.currentPort}` : '']
@@ -441,7 +443,7 @@ export function createServerActions({
     try {
       const result = await request('/api/subscriptions/fallback', {
         method: 'POST',
-        signal: subscriptionFallbackAbort.signal,
+        signal: controller.signal,
         body: JSON.stringify({
           tag,
           url: state.serverCheckUrl,
@@ -450,13 +452,16 @@ export function createServerActions({
           restart: true
         })
       });
+      if (!current()) return;
       state.message = result.ok
         ? `Подписка ${serverName(tag)}: выбран ${candidateName(result.selected, 'новый сервер')}`
         : `Подписка ${serverName(tag)}: ${result.error || 'доступный сервер не найден'}`;
       rememberSubscriptionCandidateChecks(tag, result.results || []);
       await persistPoolActiveCandidateMeta(result, tag);
+      if (!current()) return;
       await refresh({ slices: ['subscriptions', 'config', 'status', 'serverMeta'] });
     } catch (error) {
+      if (!current()) return;
       if (error?.name === 'AbortError') {
         state.message = `Поиск доступного сервера подписки ${serverName(tag)} остановлен`;
         render();
@@ -464,8 +469,10 @@ export function createServerActions({
       }
       throw error;
     } finally {
-      clearSubscriptionFallbackState();
-      render();
+      if (current()) {
+        clearSubscriptionFallbackState();
+        render();
+      }
     }
   }
 
@@ -618,6 +625,10 @@ export function createServerActions({
     checkServers,
     saveServerCheckHistorySettings,
     fallbackSubscriptionPool,
+    resetSubscriptionFallback() {
+      cancelSubscriptionFallback();
+      clearSubscriptionFallbackState();
+    },
     cancelSubscriptionFallback,
     selectSubscriptionCandidate,
     checkSubscriptionCandidate,

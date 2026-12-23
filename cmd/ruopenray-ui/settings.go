@@ -20,6 +20,9 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 	if !s.verifyPanelPassword(current) {
 		return map[string]any{"ok": false, "stderr": "Текущий пароль не подошел"}
 	}
+	if len(next) > maxPanelPasswordBytes {
+		return map[string]any{"ok": false, "stderr": "Пароль длиннее 1024 байт"}
+	}
 	if len(next) < 8 {
 		return map[string]any{"ok": false, "stderr": "Новый пароль должен быть не короче 8 символов"}
 	}
@@ -271,7 +274,7 @@ func cleanMirrorPrefix(value any) string {
 	if raw == "" || raw == "<nil>" {
 		return ""
 	}
-	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
+	if u, err := validateExternalURL(raw, false); err != nil || u.User != nil || u.Fragment != "" {
 		return ""
 	}
 	return raw

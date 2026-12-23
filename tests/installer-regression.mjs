@@ -285,6 +285,28 @@ test('LuCI direct panel links use HTTP for HTTPS LuCI and bracket IPv6 hosts', (
   const launcher = readFileSync(new URL('../packaging/openwrt/files/www/luci-static/resources/view/ruopenray/dashboard.js', import.meta.url), 'utf8');
   const helpers = launcher.slice(launcher.indexOf('function normalizeHost'), launcher.indexOf('return view.extend'));
   const panelUrl = new Function('window', `${helpers}; return panelUrl;`)({ location: { protocol: 'https:', hostname: '192.0.2.1' } });
+  assert.equal(panelUrl('0.0.0.0', '9090', true), 'https://192.0.2.1:9090/');
+  for (const text of [launcher,source]) assert.doesNotMatch(text, /panelUrl\(host, port\);/);
   assert.equal(panelUrl('0.0.0.0', '9090'), 'http://192.0.2.1:9090/');
   assert.equal(panelUrl('2001:db8::1', '9091'), 'http://[2001:db8::1]:9091/');
+});
+
+test('purge guard rejects ambiguous and system paths before services are touched', () => {
+  const guard = source.slice(source.indexOf('validate_purge_dir()'), source.indexOf('uninstall_openwrt()'));
+  assert.ok(guard.includes('pwd -P'));
+  assert.ok(source.indexOf('then validate_purge_dir;') < source.indexOf('stop 8>&-'));
+  for (const dir of ['/etc/', '/etc', '/var/../ruopenray-ui', '/etc/./ruopenray-ui', '//ruopenray-ui', '/data/other', '/opt/\n/ruopenray-ui']) {
+    const run = spawnSync(shell, ['-c', 'set -eu\ndie(){ exit 44; }\n'+guard+'\nvalidate_purge_dir'], {env:{...process.env,DATA_DIR:dir}});
+    assert.equal(run.status,44,dir);
+  }
+});
+
+test('both recovery scripts compare the operation ID as well as SHA', () => {
+  const recovery = readFileSync(new URL('../packaging/openwrt/files/usr/libexec/ruopenray-recover-app',import.meta.url),'utf8').replace(/\r/g,'').trim();
+  assert.ok(source.includes(recovery));
+  const check = recovery.split('\n').find(line=>line.includes('"$terminal" = healthy'));
+  for (const [actual,expected,rc] of [['one','two',1],['','two',1],['one','one',0],['','',1]]) {
+    const cmd = check.slice(3,check.indexOf('; then'));
+    assert.equal(spawnSync(shell,['-c',cmd],{env:{...process.env,terminal:'healthy',current:'x',expected:'x',terminal_sha:'x',update_id:expected,terminal_id:actual}}).status,rc);
+  }
 });

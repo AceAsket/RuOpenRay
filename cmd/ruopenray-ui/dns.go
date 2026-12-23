@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"net"
 	"net/http"
@@ -645,7 +646,7 @@ func dnsTargetHostPort(target, fallbackHost string, fallbackPort int) (string, i
 	return fallbackHost, fallbackPort
 }
 
-func (s *serverState) applyLANDNSUpstream(payload map[string]any) map[string]any {
+func (s *serverState) applyLANDNSUpstream(payload map[string]any) (result map[string]any) {
 	if runtime.GOOS == "windows" || !commandExists("uci") {
 		return map[string]any{"ok": false, "available": false, "error": "UCI недоступен на этой системе"}
 	}
@@ -663,18 +664,21 @@ func (s *serverState) applyLANDNSUpstream(payload map[string]any) map[string]any
 			return map[string]any{"ok": false, "error": err.Error()}
 		}
 	}
-	result := applyLANDNSUpstreamWith(payload, func(plan map[string]any) map[string]any {
+	var tx *dhcpEdit
+	if !dryRun {
+		tx, err = beginDHCPEdit("/etc/config/dhcp", runTimeout)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		defer func() { tx.finish(result) }()
+	}
+	result = applyLANDNSUpstreamWith(payload, func(plan map[string]any) map[string]any {
 		status := s.lanDNSUpstreamStatus(plan)
 		if redirect && !dryRun && status["mode"] == "adguard-redirect" {
 			status["mode"] = status["dnsmasqMode"]
 		}
 		return status
-	}, s.lanDNSReadiness, s.xrayDNSUpstreamTarget, func(command []string) map[string]any {
-		if command[0] == "/etc/init.d/dnsmasq" {
-			return runTimeout(15*time.Second, command[0], command[1:]...)
-		}
-		return runTimeout(10*time.Second, command[0], command[1:]...)
-	})
+	}, s.lanDNSReadiness, s.xrayDNSUpstreamTarget, tx.command)
 	if !removeRedirect || dryRun {
 		return result
 	}
@@ -696,6 +700,12 @@ func (s *serverState) applyLANDNSUpstream(payload map[string]any) map[string]any
 	if err != nil {
 		status["ok"], status["error"] = false, err.Error()
 	} else if status["mode"] != result["mode"] {
+		if redirect {
+			_, restoreErr := s.setAdGuardClientRedirect(true)
+			if restoreErr != nil {
+				status["redirectRollbackError"] = restoreErr.Error()
+			}
+		}
 		status["ok"], status["error"] = false, "Активный маршрут DNS не соответствует выбранному режиму"
 	}
 	return status
@@ -771,19 +781,16 @@ func applyLANDNSUpstreamWith(payload map[string]any, statusFn func(map[string]an
 				criticalError = "Не удалось перезапустить dnsmasq"
 			} else if command[0] == "uci" && len(command) > 1 && command[1] == "commit" {
 				criticalError = "Не удалось сохранить настройки dnsmasq (uci commit)"
+			} else {
+				criticalError = "Не удалось изменить настройки dnsmasq"
 			}
-		}
-	}
-	ok := true
-	for _, step := range steps {
-		if step["ok"] != true {
-			ok = false
+			break
 		}
 	}
 	status := statusFn(plan)
-	if !ok && criticalError == "" && lanDNSStatusMatchesRequest(status, mode, upstream) {
-		ok = true
-		status["warning"] = "Некоторые команды вернули ненулевой код, но итоговая настройка dnsmasq уже соответствует выбранному режиму."
+	ok := criticalError == "" && lanDNSStatusMatchesRequest(status, mode, upstream)
+	if !ok && criticalError == "" {
+		criticalError = "Настройки dnsmasq не соответствуют запросу"
 	}
 	if criticalError != "" {
 		status["error"] = criticalError
@@ -968,7 +975,9 @@ func (s *serverState) guardXrayDNSPortBeforeStart() map[string]any {
 		targets := map[string]bool{}
 		for _, suffix := range []string{"", "6"} {
 			mergeInodeSet(targets, readProcNetListenInodes("/proc/net/tcp"+suffix, port, false))
-			mergeInodeSet(targets, readProcNetListenInodes("/proc/net/udp"+suffix, port, true))
+			if procNetUDPCountSafe("/proc/net/sockstat"+suffix, "UDP"+suffix) {
+				mergeInodeSet(targets, readProcNetListenInodes("/proc/net/udp"+suffix, port, true))
+			}
 		}
 		if owners := findSocketOwnersInProc(targets); len(owners) > 0 {
 			owner = dnsPortOwnerFromText(strings.Join(owners, "\n"))
@@ -989,18 +998,31 @@ func (s *serverState) guardXrayDNSPortBeforeStart() map[string]any {
 		message := "DNS-вход Xray найден, но RuOpenRay не смог изменить его порт."
 		return map[string]any{"ok": false, "port": port, "owner": owner, "stderr": message, "message": message}
 	}
-	_, _ = s.backupActive("config-before-dns-port-guard")
+	backup, err := s.backupActive("config-before-dns-port-guard")
+	if err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
 	if err := s.writeActiveConfig(cfg); err != nil {
 		message := "Не удалось сохранить новый порт DNS-входа Xray: " + err.Error()
 		return map[string]any{"ok": false, "port": port, "owner": owner, "stderr": message, "message": message}
 	}
 	oldTarget := fmt.Sprintf("%s#%d", host, port)
 	newTarget := fmt.Sprintf("%s#%d", host, nextPort)
+	written, readErr := os.ReadFile(s.cfg.ActiveConfig)
+	if readErr != nil {
+		return map[string]any{"ok": false, "stderr": readErr.Error()}
+	}
 	dnsmasq := s.repointDnsmasqTarget(oldTarget, newTarget)
 	dnsmasqOK := dnsmasq["ok"] == true
 	message := fmt.Sprintf("DNS-вход Xray перенесен с %s на %s: старый порт занят процессом %s.", oldTarget, newTarget, owner)
 	if !dnsmasqOK {
-		message += " dnsmasq не удалось перенастроить автоматически: " + fmt.Sprint(dnsmasq["stderr"])
+		message = "Не удалось переключить dnsmasq на новый порт. "
+		if err := s.undoDNSPortChange(backup, written); err != nil {
+			message += "Проверьте конфигурацию Xray. " + err.Error()
+		} else {
+			message += "Предыдущая конфигурация Xray восстановлена."
+		}
+		return map[string]any{"ok": false, "migrated": false, "message": message, "stderr": message, "dnsmasq": dnsmasq, "backup": backup}
 	}
 	return map[string]any{
 		"ok":        true,
@@ -1014,6 +1036,17 @@ func (s *serverState) guardXrayDNSPortBeforeStart() map[string]any {
 		"stdout":    message,
 		"message":   message,
 	}
+}
+
+func (s *serverState) undoDNSPortChange(backup string, written []byte) error {
+	current, err := os.ReadFile(s.cfg.ActiveConfig)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(current, written) {
+		return fmt.Errorf("Конфигурация изменилась во время настройки DNS")
+	}
+	return s.restoreSubscriptionConfig(backup)
 }
 
 func (s *serverState) repointDnsmasqTarget(oldTarget, newTarget string) map[string]any {
@@ -1031,21 +1064,24 @@ func (s *serverState) repointDnsmasqTarget(oldTarget, newTarget string) map[stri
 	if !usesOldTarget {
 		return map[string]any{"ok": true, "skipped": true, "message": "dnsmasq не был направлен на старый DNS-вход"}
 	}
-	steps := []map[string]any{
-		runTimeout(5*time.Second, "uci", "-q", "del_list", "dhcp.@dnsmasq[0].server="+oldTarget),
-		runTimeout(5*time.Second, "uci", "add_list", "dhcp.@dnsmasq[0].server="+newTarget),
-		runTimeout(5*time.Second, "uci", "commit", "dhcp"),
+	tx, err := beginDHCPEdit("/etc/config/dhcp", runTimeout)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	if _, err := os.Stat("/etc/init.d/dnsmasq"); err == nil {
-		steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart"))
-	}
-	ok := true
-	for _, step := range steps {
+	result := map[string]any{"ok": true, "from": oldTarget, "to": newTarget}
+	defer tx.finish(result)
+	steps := []map[string]any{}
+	commands := [][]string{{"uci", "-q", "del_list", "dhcp.@dnsmasq[0].server=" + oldTarget}, {"uci", "add_list", "dhcp.@dnsmasq[0].server=" + newTarget}, {"uci", "commit", "dhcp"}, {"/etc/init.d/dnsmasq", "restart"}}
+	for _, command := range commands {
+		step := tx.command(command)
+		steps = append(steps, step)
 		if step["ok"] != true {
-			ok = false
+			result["ok"] = false
+			break
 		}
 	}
-	return map[string]any{"ok": ok, "from": oldTarget, "to": newTarget, "steps": steps, "stdout": concatCommandOutput(steps...)}
+	result["steps"], result["stdout"] = steps, concatCommandOutput(steps...)
+	return result
 }
 
 func dnsPortFromTarget(target string, fallback int) int {

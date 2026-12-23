@@ -15,6 +15,10 @@ export function createApiClient({ getToken = () => '', onUnauthorized = () => {}
     };
   }
 
+  function assertCurrent(token) {
+    if (token !== getToken()) throw new DOMException('Сессия авторизации изменилась', 'AbortError');
+  }
+
   async function parseResponse(response) {
     const type = response.headers.get('content-type') || '';
     if (response.status === 204 || response.status === 205) return {};
@@ -38,6 +42,7 @@ export function createApiClient({ getToken = () => '', onUnauthorized = () => {}
       }
     });
     const payload = await parseResponse(response);
+    assertCurrent(token);
     if (!response.ok) {
       if (response.status === 401 && token === getToken()) onUnauthorized();
       const message = typeof payload === 'string'
@@ -57,6 +62,7 @@ export function createApiClient({ getToken = () => '', onUnauthorized = () => {}
       headers: authHeaders(options.headers || {}, token)
     });
     const payload = await parseResponse(response);
+    assertCurrent(token);
     if (!response.ok) {
       if (response.status === 401 && token === getToken()) onUnauthorized();
       const message = typeof payload === 'string'
@@ -80,7 +86,9 @@ export function createApiClient({ getToken = () => '', onUnauthorized = () => {}
     if (!response.ok) {
       throw new Error(response.statusText || `HTTP ${response.status}`);
     }
-    return await response.text();
+    const body = await response.text();
+    assertCurrent(token);
+    return body;
   }
 
   return { authHeaders, request, text, upload };

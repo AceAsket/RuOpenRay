@@ -20,7 +20,7 @@ func (s *serverState) compatibilityStatus() map[string]any {
 	}
 	adguard, _ := lan["adguardHome"].(map[string]any)
 	// This endpoint is an explicit integration refresh; use live API/engine data.
-	b4 := s.b4Status()
+	b4 := s.cachedB4Status()
 	amnezia := s.cachedAmneziaStatus()
 	b4Link := ""
 	if api, ok := b4["api"].(map[string]any); ok && boolMap(api, "available") {

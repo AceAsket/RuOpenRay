@@ -41,9 +41,9 @@ func TestLANDNSApplyAllowsMissingOptionalUCISetting(t *testing.T) {
 	result := applyLANDNSUpstreamWith(map[string]any{"mode": "upstream", "upstream": "1.1.1.1", "restart": true}, status,
 		func() map[string]any { return map[string]any{"ready": true} }, func() string { return "127.0.0.1#10535" },
 		func(command []string) map[string]any {
-			return map[string]any{"ok": strings.Join(command, " ") != "uci -q delete dhcp.@dnsmasq[0].server"}
+			return map[string]any{"ok": true, "skipped": strings.Join(command, " ") == "uci -q delete dhcp.@dnsmasq[0].server"}
 		})
-	if result["ok"] != true || result["warning"] == nil || result["error"] != nil {
+	if result["ok"] != true || result["steps"].([]map[string]any)[1]["skipped"] != true || result["error"] != nil {
 		t.Fatalf("an absent optional UCI setting made an otherwise successful apply fail: %v", result)
 	}
 }

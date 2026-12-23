@@ -1,5 +1,64 @@
 import { clearAuthToken, saveAuthToken } from './storage.js';
 
+export function clearSensitiveSessionState(state, resetSubscriptionFallback) {
+  resetSubscriptionFallback?.();
+  state.password = '';
+  state.settingsCurrentPassword = '';
+  state.settingsNewPassword = '';
+  state.settingsConfirmPassword = '';
+  state.readOnlyTokenStatus = null;
+  state.readOnlyTokenPlain = '';
+  state.tlsSettings = null;
+  state.activeSessions = [];
+  state.auditLog = [];
+  state.failoverSettings = null;
+  state.failoverRuntime = null;
+  state.failoverDraft = null;
+  state.notifySettings = null;
+  state.notifyDraft = null;
+  state.notifyTestResult = null;
+  state.portableBundleText = '';
+  state.portableBundleFileName = '';
+  state.portablePreview = null;
+  state.portableRestoreResult = null;
+  state.b4UpdateInfo = null;
+  state.b4UpdateResult = null;
+  state.config = {};
+  state.jsonDraft = '';
+  state.appliedConfigText = '';
+  state.activeConfigRevision = '';
+  state.serverDraftRevision = '';
+  state.serverDraftExists = false;
+  state.serverDraftConflict = false;
+  state.activeConfigConflict = false;
+  state.profiles = [];
+  state.logs = '';
+  state.amneziaConfigText = '';
+  state.serverModeDraft = null;
+  state.serverModeAWGClientKeys = {};
+  state.serverModeAWGClientExport = null;
+  state.serverModeClientExport = null;
+  state.setupSnapshot = null;
+  state.setupSnapshotRevision = '';
+  state.setupSnapshotLoaded = false;
+  state.localProxyForm = null;
+  state.interfaceFormEdited = false;
+  state.loggingSettingsEdits = 0;
+  state.serviceSettingsEdits = 0;
+  state.serverCheckHistoryEdited = false;
+  Object.assign(state, {
+    coreMigration: null, configAnalysis: null, configTestLog: null, profileEditDraft: '',
+    configHistoryOpen: false, configHistoryItems: [], quickAddMenuOpen: false,
+    serverEditJson: '', serverEditError: '', serverEditIndex: -1,
+    amneziaConfigLoaded: false, amneziaImportDialog: false, amneziaPreflight: null,
+    importLink: '', importPreview: null, importDialog: '', subscriptionUrl: '',
+    subscriptionAuthUser: '', subscriptionAuthPassword: '', subscriptionPreview: null, subscriptionPools: [],
+    dnsAuthPassword: '', adguardPassword: '', installPassword: '', deviceRegistry: [], deviceEditorOpen: false,
+    dnsSpeedTestResult: null, warpPrivateKey: '', warpPeerPublicKey: '', warpStatus: null,
+    warpFormSynced: false, warpSyncedSnapshot: null, warpDirtyFields: {}, doctorReport: null, supportSummaryText: ''
+  });
+}
+
 export function createSettingsActions({
   state,
   request,
@@ -10,7 +69,8 @@ export function createSettingsActions({
   configureStatusTimer,
   syncLoggingSettings,
   syncServiceSettings,
-  cancelServerDraftSave
+  cancelServerDraftSave,
+  resetSubscriptionFallback
 }) {
   function formatStorageBytes(value) {
     const bytes = Number(value || 0);
@@ -35,53 +95,6 @@ export function createSettingsActions({
     } catch {
       // Browser password managers can still detect the form fields above.
     }
-  }
-
-  function clearSensitiveSessionState() {
-    state.password = '';
-    state.settingsCurrentPassword = '';
-    state.settingsNewPassword = '';
-    state.settingsConfirmPassword = '';
-    state.readOnlyTokenStatus = null;
-    state.readOnlyTokenPlain = '';
-    state.tlsSettings = null;
-    state.activeSessions = [];
-    state.auditLog = [];
-    state.failoverSettings = null;
-    state.failoverRuntime = null;
-    state.failoverDraft = null;
-    state.notifySettings = null;
-    state.notifyDraft = null;
-    state.notifyTestResult = null;
-    state.portableBundleText = '';
-    state.portableBundleFileName = '';
-    state.portablePreview = null;
-    state.portableRestoreResult = null;
-    state.b4UpdateInfo = null;
-    state.b4UpdateResult = null;
-    state.config = {};
-    state.jsonDraft = '';
-    state.appliedConfigText = '';
-    state.activeConfigRevision = '';
-    state.serverDraftRevision = '';
-    state.serverDraftExists = false;
-    state.serverDraftConflict = false;
-    state.activeConfigConflict = false;
-    state.profiles = [];
-    state.logs = '';
-    state.amneziaConfigText = '';
-    state.serverModeDraft = null;
-    state.serverModeAWGClientKeys = {};
-    state.serverModeAWGClientExport = null;
-    state.serverModeClientExport = null;
-    state.setupSnapshot = null;
-    state.setupSnapshotRevision = '';
-    state.setupSnapshotLoaded = false;
-    state.localProxyForm = null;
-    state.interfaceFormEdited = false;
-    state.loggingSettingsEdits = 0;
-    state.serviceSettingsEdits = 0;
-    state.serverCheckHistoryEdited = false;
   }
 
   async function login(event) {
@@ -125,7 +138,7 @@ export function createSettingsActions({
     } finally {
       state.token = '';
       state.rememberPassword = false;
-      clearSensitiveSessionState();
+      clearSensitiveSessionState(state, resetSubscriptionFallback);
       clearAuthToken();
       state.message = '';
       state.tab = 'dashboard';
@@ -164,7 +177,7 @@ export function createSettingsActions({
         if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
         state.token = '';
         state.rememberPassword = false;
-        clearSensitiveSessionState();
+        clearSensitiveSessionState(state, resetSubscriptionFallback);
         clearAuthToken();
         configureLogTimer();
         configureStatusTimer();
@@ -507,7 +520,7 @@ export function createSettingsActions({
         if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
         state.token = '';
         state.rememberPassword = false;
-        clearSensitiveSessionState();
+        clearSensitiveSessionState(state, resetSubscriptionFallback);
         clearAuthToken();
         configureLogTimer();
         configureStatusTimer();

@@ -358,7 +358,7 @@ func diagnosticsSensitiveKey(key string, parentKey string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
 	parent := strings.ToLower(parentKey)
 	switch normalized {
-	case "password", "pass", "secret", "secretkey", "token", "accesstoken", "privatekey", "presharedkey", "apikey", "authorization", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "accountid", "address", "addressv4", "addressv6", "endpoint", "server", "servername", "sni", "host", "dest", "publickey", "peerpublickey", "email", "url", "geoipurl", "geositeurl", "subscriptionurl", "mac", "customname", "licensekey":
+	case "password", "pass", "secret", "secretkey", "token", "accesstoken", "privatekey", "presharedkey", "apikey", "authorization", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "accountid", "address", "addressv4", "addressv6", "endpoint", "server", "servername", "sni", "host", "hosts", "dest", "publickey", "peerpublickey", "email", "url", "geoipurl", "geositeurl", "subscriptionurl", "mac", "customname", "licensekey":
 		return true
 	}
 	return parent == "headers" && normalized == "host"

@@ -55,6 +55,7 @@ func (s *serverState) loadReadOnlyTokenRecord() *readOnlyTokenRecord {
 
 	s.readOnlyMu.Lock()
 	defer s.readOnlyMu.Unlock()
+	info, statErr = os.Stat(path)
 	if os.IsNotExist(statErr) {
 		s.readOnlyRecord = nil
 		s.readOnlyMod = time.Time{}

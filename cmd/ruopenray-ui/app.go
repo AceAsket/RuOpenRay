@@ -45,6 +45,9 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if err := state.migrateSubscriptionURLs(); err != nil {
+			log.Print("Не удалось защитить URL подписок. Исходный файл сохранён.")
+		}
 		if err := state.migrateInstalledCore(); err != nil {
 			log.Print("Не удалось перенести настройки Xray. Проверьте конфигурацию в панели.")
 		}

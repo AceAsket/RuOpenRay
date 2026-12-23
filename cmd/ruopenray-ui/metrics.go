@@ -35,7 +35,7 @@ func asFloatMetric(value any) (float64, bool) {
 	}
 }
 
-func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
+func (s *serverState) writePrometheusMetrics(w http.ResponseWriter, restricted bool) {
 	status, _ := s.statusPayload()
 	if status == nil {
 		status = map[string]any{}
@@ -177,7 +177,7 @@ func (s *serverState) writePrometheusMetrics(w http.ResponseWriter) {
 		b.WriteString("# TYPE ruopenray_ipv6_leak_risk gauge\n")
 		fmt.Fprintf(&b, "ruopenray_ipv6_leak_risk %d\n", risk)
 	}
-	if appMeta := mapValue(status["app"]); len(appMeta) > 0 {
+	if appMeta := mapValue(status["app"]); len(appMeta) > 0 && !restricted {
 		defPwd := 0
 		if appMeta["defaultPassword"] == true {
 			defPwd = 1

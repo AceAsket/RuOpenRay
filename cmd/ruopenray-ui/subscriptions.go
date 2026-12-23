@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,11 +68,11 @@ func (s *serverState) writeSubscriptionStoreRaw(store rsubscription.Store) error
 		stored.Pools = make([]rsubscription.Pool, len(store.Pools))
 		copy(stored.Pools, store.Pools)
 		for i := range stored.Pools {
-			if u, err := url.Parse(stored.Pools[i].URL); err == nil && u.User != nil {
-				if enc, err := s.encryptSecret(stored.Pools[i].URL); err == nil {
-					stored.Pools[i].URL = enc
-				}
+			enc, err := s.sealSubscriptionURL(stored.Pools[i].URL)
+			if err != nil {
+				return err
 			}
+			stored.Pools[i].URL = enc
 		}
 	}
 	body, err := json.MarshalIndent(stored, "", "  ")
@@ -507,6 +506,9 @@ func (s *serverState) refreshSubscriptionPoolInStore(store rsubscription.Store, 
 	rawURL := strings.TrimSpace(firstNonEmpty(overrideURL, pool.URL))
 	if rawURL == "" || rawURL == "<nil>" {
 		return store, map[string]any{"ok": false, "status": 400, "tag": pool.Tag, "error": "У подписки нет URL для обновления"}
+	}
+	if strings.HasPrefix(rawURL, secretBoxPrefix) {
+		return store, map[string]any{"ok": false, "error": "Не удалось расшифровать URL подписки. Проверьте ключ хранилища."}
 	}
 	sendHWID := rawURL == pool.URL && rsubscription.PoolSendHWID(pool)
 	fetched, err := s.subscriptionPayloadFromURL(rawURL, pool.UserAgent, sendHWID)

@@ -62,7 +62,7 @@ import { createServerModeActions } from './server-mode-actions.js';
 import { createServerModeView } from './server-mode-view.js';
 import { createServerModel } from './server-model.js';
 import { createServersView } from './servers-view.js';
-import { createSettingsActions } from './settings-actions.js';
+import { clearSensitiveSessionState, createSettingsActions } from './settings-actions.js';
 import { createSetupActions } from './setup-actions.js';
 import { createSetupView, setupWizardStepIds } from './setup-view.js';
 import { createUpdatesActions } from './updates-actions.js';
@@ -200,41 +200,9 @@ if (typeof window !== 'undefined' && !window.__ruopenrayPrivacyHotkeyBound) {
 
 function clearAuth() {
   cancelServerDraftSave();
-  state.coreMigration = null;
   state.token = '';
-  state.password = '';
-  state.settingsCurrentPassword = '';
-  state.settingsNewPassword = '';
-  state.settingsConfirmPassword = '';
-  state.readOnlyTokenStatus = null;
-  state.readOnlyTokenPlain = '';
+  clearSensitiveSessionState(state, () => serverActions?.resetSubscriptionFallback());
   state.config = null;
-  state.jsonDraft = '';
-  state.appliedConfigText = '';
-  state.amneziaConfigText = '';
-  state.serverModeDraft = null;
-  state.serverModeAWGClientKeys = {};
-  state.logs = '';
-  state.profiles = [];
-  state.setupSnapshot = null;
-  state.setupSnapshotRevision = '';
-  state.setupSnapshotLoaded = false;
-  state.localProxyForm = null;
-  state.loggingSettingsEdits = 0;
-  state.serviceSettingsEdits = 0;
-  state.serverCheckHistoryEdited = false;
-  state.quickAddMenuOpen = false;
-  state.configHistoryOpen = false;
-  state.configHistoryItems = [];
-  state.deviceEditorOpen = false;
-  state.deviceRegistry = [];
-  state.dnsSpeedTestResult = null;
-  state.warpStatus = null;
-  state.warpFormSynced = false;
-  state.warpSyncedSnapshot = null;
-  state.warpDirtyFields = {};
-  state.doctorReport = null;
-  state.supportSummaryText = '';
   clearAuthToken({ preserveRemember: true });
   state.message = 'Сессия устарела. Войдите заново.';
   configureLogTimer?.();
@@ -1033,6 +1001,7 @@ const settingsActions = createSettingsActions({
   configureStatusTimer,
   syncLoggingSettings,
   syncServiceSettings,
+  resetSubscriptionFallback: () => serverActions?.resetSubscriptionFallback(),
   cancelServerDraftSave
 });
 const {
@@ -2699,6 +2668,11 @@ function bindRowMenusAndFoldableHelp() {
   menus.forEach((menu) => {
     menu.addEventListener('toggle', () => {
       if (!menu.open) return;
+      const panel = menu.querySelector('.row-more-popover');
+      if (panel) {
+        const rect = menu.getBoundingClientRect();
+        menu.classList.toggle('opens-up', window.innerHeight - rect.bottom < panel.offsetHeight + 8 && rect.top > window.innerHeight - rect.bottom);
+      }
       menus.forEach((other) => {
         if (other !== menu && other.open) other.open = false;
       });
@@ -2719,6 +2693,7 @@ function bindRowMenusAndFoldableHelp() {
       if (event.key !== 'Escape') return;
       document.querySelectorAll('details.row-more-menu[open]').forEach((openMenu) => {
         openMenu.open = false;
+        openMenu.querySelector("summary")?.focus();
       });
     });
   }
@@ -3251,7 +3226,7 @@ function bind() {
   const activeTab = state.tab;
   const hasRoutingDialog = Boolean(
     state.routeRuleDialog || state.routeBalancerDialog || state.routePresetDialog ||
-    state.routeTargetReplaceDialog || state.selectedRouteGroupDialog
+    state.routeTargetReplaceDialog || state.routeGroupDialog
   );
   const needsSettingsBindings = activeTab === 'settings'
     || activeTab === 'setup'
@@ -3298,7 +3273,7 @@ function bind() {
       removeDeviceRule,
     });
   }
-  if (activeTab === 'dns') {
+  if (activeTab === 'dns' || activeTab === 'setup') {
     bindDnsControls({
       state,
       render,

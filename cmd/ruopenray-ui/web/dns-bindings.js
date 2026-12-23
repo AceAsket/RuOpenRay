@@ -131,6 +131,7 @@ export function bindDnsControls({
   });
   document.querySelector('#setupLanDnsUpstream')?.addEventListener('input', (event) => {
     state.setupLanDnsUpstream = event.target.value;
+    state.setupStepNotice = null;
   });
   document.querySelector('#setupRestartDnsmasq')?.addEventListener('change', (event) => {
     state.setupRestartDnsmasq = event.target.checked;

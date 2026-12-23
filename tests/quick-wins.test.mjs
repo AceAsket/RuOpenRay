@@ -183,6 +183,15 @@ test('firewall serviceBypass round-trips through status hydration and payload ex
   });
   const payload = fw.firewallPayload();
   assert.deepEqual(payload.serviceBypass, ['192.168.50.50/tcp/8090', '192.168.50.50/udp/8090', 'udp/51820']);
+  state.firewallStatus = { ipv6Policy: 'block-lan-ipv6' };
+  state.firewallKillSwitchEnabled = true;
+  state.firewallRouterMode = 'redirect';
+  state.firewallPortMode = 'all';
+  assert.equal(fw.firewallPayload().ipv6Policy, 'block-lan-ipv6');
+  assert.match(fw.firewallCommands(), /DNS UDP guard/);
+  assert.doesNotMatch(fw.firewallCommands(), /DNS Intercept/);
+  state.firewallDnsIntercept = false;
+  assert.doesNotMatch(fw.firewallCommands(), /DNS UDP guard/);
 });
 
 test('routeExplanationView renders server-side matched rule and shadowed matches', async () => {

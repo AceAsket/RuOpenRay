@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+const maxPanelPasswordBytes = 1024
+
+var loginSlots = make(chan struct{}, 2)
+
 type loginAttempt struct {
 	Count int
 	Until time.Time
@@ -314,7 +318,7 @@ func (s *serverState) revokeSession(token string) error {
 	return nil
 }
 
-func (s *serverState) loginLimited(r *http.Request, failed bool, reset bool) bool {
+func (s *serverState) loginLimited(r *http.Request, reserve bool, reset bool) bool {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
 	key, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -338,7 +342,7 @@ func (s *serverState) loginLimited(r *http.Request, failed bool, reset bool) boo
 	if attempt.Count >= 5 {
 		return true
 	}
-	if failed {
+	if reserve {
 		if len(s.loginAttempts) >= 256 && attempt.Count == 0 {
 			return true
 		}

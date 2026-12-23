@@ -243,6 +243,11 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "Запрос отклонен защитой от межсайтовых запросов (CSRF)"})
 			return
 		}
+		if r.ContentLength > 16<<10 {
+			writeJSON(w, 413, map[string]any{"ok": false, "error": "Слишком большой запрос входа"})
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		if s.loginLimited(r, false, false) {
 			writeJSON(w, 429, map[string]any{"ok": false, "error": "Слишком много попыток входа. Повторите через минуту."})
 			return
@@ -257,8 +262,24 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rawPassword, _ := payload["password"].(string)
-		if !s.verifyPanelPassword(rawPassword) {
-			s.loginLimited(r, true, false)
+		if len(rawPassword) > maxPanelPasswordBytes {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "Слишком длинный пароль"})
+			return
+		}
+		select {
+		case loginSlots <- struct{}{}:
+		default:
+			writeJSON(w, 429, map[string]any{"ok": false, "error": "Проверка занята. Повторите вход позже."})
+			return
+		}
+		if s.loginLimited(r, true, false) {
+			<-loginSlots
+			writeJSON(w, 429, map[string]any{"ok": false, "error": "Слишком много попыток входа"})
+			return
+		}
+		valid := s.verifyPanelPassword(rawPassword)
+		<-loginSlots
+		if !valid {
 			s.recordAudit(r, "login", false, "неверный пароль")
 			writeJSON(w, 401, map[string]any{"ok": false, "error": "Неверный пароль"})
 			return
@@ -286,8 +307,10 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "token": token})
 		return
 	}
+	readOnly := false
 	if !s.authed(r) {
 		if s.validReadOnlyToken(requestSessionToken(r)) {
+			readOnly = true
 			if !isReadOnlyAllowedRequest(r.Method, path) {
 				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "Read-only токен не имеет прав на этот маршрут"})
 				return
@@ -374,6 +397,10 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "openray_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case path == "/auth/check" && r.Method == http.MethodGet:
+		if readOnly {
+			writeJSON(w, 200, map[string]any{"ok": true, "authenticated": true})
+			return
+		}
 		s.touchSession(requestSessionToken(r), clientIPFromRequest(r), r.UserAgent())
 		writeJSON(w, 200, map[string]any{"ok": true, "authenticated": true, "defaultPassword": s.isDefaultPassword()})
 	case path == "/auth/sessions" && r.Method == http.MethodGet:
@@ -399,7 +426,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		limit := number(firstNonEmpty(r.URL.Query().Get("limit"), "100"), 100)
 		writeJSON(w, 200, s.auditLogPayload(limit))
 	case path == "/status" && r.Method == http.MethodGet:
-		s.status(w)
+		s.status(w, readOnly)
 	case path == "/config" && r.Method == http.MethodGet:
 		cfg, err := s.readActiveConfig()
 		respond(w, cfg, err)
@@ -473,6 +500,10 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.saveDisabledRouteRules(payload))
 	case path == "/routing/explain" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
+		if readOnly && payload["config"] != nil {
+			writeJSON(w, 403, map[string]any{"ok": false, "error": "Для чтения доступна только активная конфигурация"})
+			return
+		}
 		writeJSON(w, 200, s.explainRoutePayload(payload))
 	case path == "/routing/names" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.routeNamesReport())
@@ -557,7 +588,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/compat/stop-ruopenray" && r.Method == http.MethodPost:
 		writeJSON(w, 200, s.stopRuOpenRayMode())
 	case path == "/compat/status" && r.Method == http.MethodGet:
-		writeJSON(w, 200, s.compatibilityStatus())
+		writeJSON(w, 200, statusForAccess(s.compatibilityStatus(), readOnly))
 	case path == "/compat/b4" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		res := s.controlB4(payload)
@@ -603,7 +634,11 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.recordAudit(r, "b4-direct", res["ok"] == true, fmt.Sprintf("enabled=%v", enabled))
 		writeJSON(w, 200, res)
 	case path == "/amnezia/status" && r.Method == http.MethodGet:
-		writeJSON(w, 200, s.amneziaStatus())
+		res := s.amneziaStatus()
+		if readOnly {
+			res = integrationSummary(res)
+		}
+		writeJSON(w, 200, res)
 	case path == "/amnezia/config" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.amneziaClientConfig())
 	case path == "/amnezia/config" && r.Method == http.MethodPost:
@@ -877,7 +912,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-content-type-options", "nosniff")
 		_, _ = w.Write([]byte(s.readLogs(r.URL.Query())))
 	case path == "/metrics" && r.Method == http.MethodGet:
-		s.writePrometheusMetrics(w)
+		s.writePrometheusMetrics(w, readOnly)
 	case path == "/mcp":
 		s.handleMCP(w, r)
 	case path == "/health/history" && r.Method == http.MethodGet:

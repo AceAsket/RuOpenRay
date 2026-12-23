@@ -220,7 +220,7 @@ export function createConfigActions({
     const current = () => plan && state.coreMigration === plan && plan.original === state.jsonDraft &&
       plan.token === state.token && plan.version === String(state.status?.core?.version || '').trim();
     if (!current()) throw new Error('Черновик или версия Xray изменились. Повторите проверку.');
-    const config = JSON.parse(plan.original);
+    const config = materializeProxyAliases(JSON.parse(plan.original), activeProxyTag);
     const result = await request('/api/config/test', {
       method: 'POST', body: JSON.stringify({ config, prepareMigration: true })
     });
@@ -399,7 +399,9 @@ function redactConfigValue(value, tagMap, key = '', parentKey = '') {
   }
   const out = {};
   for (const [rawKey, rawValue] of Object.entries(value)) {
-    if (isSensitiveKey(rawKey, key)) {
+    if (key === 'dns' && rawKey === 'hosts') {
+      out[rawKey] = {};
+    } else if (isSensitiveKey(rawKey, key)) {
       out[rawKey] = maskedValue(rawValue, rawKey);
     } else {
       out[rawKey] = redactConfigValue(rawValue, tagMap, rawKey, key);
@@ -437,7 +439,7 @@ function redactString(value, key, parentKey, tagMap) {
 
 function isSensitiveKey(key, parentKey) {
   const normalized = String(key || '').toLowerCase().replace(/[-_]/g, '');
-  if (['password', 'pass', 'secret', 'token', 'privatekey', 'publickey', 'presharedkey', 'shortid', 'shortids', 'spiderx', 'path',
+  if (['password', 'pass', 'secret', 'secretkey', 'endpoint', 'url', 'subscriptionurl', 'token', 'privatekey', 'publickey', 'presharedkey', 'shortid', 'shortids', 'spiderx', 'path',
     'servicename', 'user', 'username', 'email',
     'apikey', 'accesskey', 'accesskeyid', 'secretaccesskey', 'accesstoken', 'refreshtoken', 'clientsecret'].includes(normalized)) return true;
   if (['id', 'uuid', 'alterid'].includes(normalized)) return true;

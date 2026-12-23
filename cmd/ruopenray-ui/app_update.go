@@ -68,7 +68,7 @@ func fetchGitHubReleaseJSON(client *http.Client, endpoint string, dst any) (int,
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return resp.StatusCode, nil
 	}
-	if err := json.NewDecoder(resp.Body).Decode(dst); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(dst); err != nil {
 		return resp.StatusCode, err
 	}
 	return resp.StatusCode, nil
@@ -76,7 +76,9 @@ func fetchGitHubReleaseJSON(client *http.Client, endpoint string, dst any) (int,
 
 func fetchAppLatestRelease(client *http.Client, apiBase string, channel string) (map[string]any, error) {
 	if client == nil {
-		client = &http.Client{Timeout: 12 * time.Second}
+		safe, closeClient := newSafeExternalHTTPClient(12*time.Second, true, nil)
+		defer closeClient()
+		client = safe
 	}
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if channel == "stable" {
@@ -174,7 +176,7 @@ func appLatestRelease(channels ...string) (map[string]any, error) {
 	}
 	appLatestReleaseCache.Unlock()
 
-	result, err := fetchAppLatestRelease(&http.Client{Timeout: 12 * time.Second}, appGitHubAPIBase(), channel)
+	result, err := fetchAppLatestRelease(nil, appGitHubAPIBase(), channel)
 	if err != nil {
 		appLatestReleaseCache.Lock()
 		appLatestReleaseCache.items[channel] = cachedAppRelease{err: err, storedAt: time.Now()}
@@ -191,10 +193,15 @@ func appRelease(version string, channels ...string) (map[string]any, error) {
 	if version == "" || version == "latest" || version == "<nil>" {
 		return appLatestRelease(channels...)
 	}
-	req, _ := http.NewRequest(http.MethodGet, appReleaseAPI(version), nil)
+	req, err := http.NewRequest(http.MethodGet, appReleaseAPI(version), nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("accept", "application/vnd.github+json")
 	req.Header.Set("user-agent", "RuOpenRay UI")
-	resp, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+	client, closeClient := newSafeExternalHTTPClient(12*time.Second, true, nil)
+	defer closeClient()
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +210,7 @@ func appRelease(version string, channels ...string) (map[string]any, error) {
 		return nil, fmt.Errorf("GitHub release HTTP %d", resp.StatusCode)
 	}
 	var raw map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
 		return nil, err
 	}
 	return parseAppRelease(raw), nil
@@ -326,7 +333,12 @@ func (s *serverState) updateApp(version string, keepBackup bool, channels ...str
 	}
 	exe, _ = filepath.Abs(exe)
 	downloadURL := s.mirrorURL(assetURL)
-	resp, err := (&http.Client{Timeout: 70 * time.Second}).Get(downloadURL)
+	if _, err := validateExternalURL(downloadURL, false); err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
+	client, closeClient := newSafeExternalHTTPClient(70*time.Second, false, nil)
+	defer closeClient()
+	resp, err := client.Get(downloadURL)
 	if err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error(), "url": downloadURL, "release": release}
 	}

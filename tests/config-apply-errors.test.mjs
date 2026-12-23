@@ -10,7 +10,7 @@ import { createServerActions } from '../cmd/ruopenray-ui/web/server-actions.js';
 import { applyStageProgressView } from '../cmd/ruopenray-ui/web/apply-progress-view.js';
 
 const validation = { ok: false, stdout: 'Xray 26.10.31', stderr: 'Failed to start: outbound "example-vpn": invalid <transport>', outboundErrors: [{ tag: 'example-vpn', message: 'invalid <transport>', source: 'xray' }], outboundErrorsComplete: true };
-const config = () => ({ outbounds: [{ tag: 'example-vpn', protocol: 'vless', settings: { address: 'example.test' } }], routing: { rules: [] } });
+const config = () => ({ outbounds: [{ tag: 'example-vpn', protocol: 'vless', settings: { address: 'example.test', port: 443 } }], routing: { rules: [] } });
 
 function response(status, payload, statusText = '') {
   return { ok: status >= 200 && status < 300, status, statusText: statusText || ({ 200: 'OK', 409: 'Conflict', 422: 'Unprocessable Entity', 500: 'Internal Server Error' }[status] || 'Error'),
@@ -219,7 +219,7 @@ for (const operation of ['save', 'delete']) {
       servers.updateServerEditField('address', 'changed.example.test');
       await servers.saveServerEdit();
       assert.match(f.state.message, /обновлен в черновике/);
-      assert.deepEqual(f.state.config.outbounds[0].settings, { address: 'changed.example.test' });
+      assert.deepEqual(f.state.config.outbounds[0].settings, { address: 'changed.example.test', port: 443 });
     } else {
       servers.removeOutbound(0);
       assert.match(f.state.message, /удален из черновика/);
