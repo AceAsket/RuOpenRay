@@ -21,10 +21,10 @@ func TestParseConntrackSessionsAndFilters(t *testing.T) {
 	if !sessionMatchesFilter(items[0], "192.168.50.10", "", "443") {
 		t.Fatal("expected filter match for 192.168.50.10:443")
 	}
-	if sessionMatchesFilter(items[1], "192.168.50.10", "", "") {
+	if sessionMatchesFilter(items[2], "192.168.50.10", "", "") {
 		t.Fatal("unexpected filter match for different device")
 	}
-	if !isProtectedAdminSession(items[2], "9090") {
+	if !isProtectedAdminSession(items[1], "9090") {
 		t.Fatal("SSH session must be protected")
 	}
 	if isProtectedAdminSession(items[0], "9090") {
