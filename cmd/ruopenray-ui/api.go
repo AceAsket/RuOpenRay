@@ -744,6 +744,34 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		res := s.saveP2PUDPGuardConfig(payload)
 		s.recordAudit(r, "firewall-p2p-guard", res["ok"] == true, "")
 		writeJSON(w, 200, res)
+	case path == "/diagnostics/switch-history" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.switchHistoryReport())
+	case path == "/diagnostics/switch-history/clear" && r.Method == http.MethodPost:
+		writeJSON(w, 200, s.clearSwitchHistory())
+	case path == "/failover/restore-primary" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		res := s.restoreFailoverPrimary(payload)
+		s.recordAudit(r, "failover-restore-primary", res["ok"] == true, trimmedPayloadString(payload, "balancerTag"))
+		writeJSON(w, 200, res)
+	case path == "/diagnostics/flight-recorder" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.flightRecorderReport())
+	case path == "/diagnostics/flight-recorder/clear" && r.Method == http.MethodPost:
+		writeJSON(w, 200, s.clearFlightRecorder())
+	case path == "/diagnostics/sessions" && r.Method == http.MethodGet:
+		q := r.URL.Query()
+		writeJSON(w, 200, s.sessionsReport(q.Get("tab"), q.Get("device"), q.Get("route"), q.Get("q")))
+	case path == "/diagnostics/sessions/close" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		res := s.closeSessions(payload)
+		s.recordAudit(r, "sessions-close", res["ok"] == true, trimmedPayloadString(payload, "mode"))
+		writeJSON(w, 200, res)
+	case path == "/network/tuning" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.networkTuningStatus())
+	case path == "/network/tuning" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		res := s.applyNetworkTuning(payload)
+		s.recordAudit(r, "network-tuning", res["ok"] == true, trimmedPayloadString(payload, "sqmMode"))
+		writeJSON(w, 200, res)
 	case path == "/xray/stats" && r.Method == http.MethodGet:
 		cfg, _ := s.readActiveConfig()
 		writeJSON(w, 200, s.xrayTrafficStats(cfg, false))

@@ -336,6 +336,11 @@ func (s *serverState) inspectGroup(ctx context.Context, active map[string]any, s
 	s.failoverSwitchesTotal++
 	s.failoverLastSwitchAt = time.Now()
 	s.failoverMu.Unlock()
+	reason := "failover"
+	if target == fav {
+		reason = "recovery"
+	}
+	s.recordSwitchEvent(g.BalancerTag, current, target, reason, fmt.Sprintf("%s: %s → %s", g.BalancerTag, current, target))
 	return h, fmt.Sprintf("%s: %s → %s", g.BalancerTag, current, target)
 }
 

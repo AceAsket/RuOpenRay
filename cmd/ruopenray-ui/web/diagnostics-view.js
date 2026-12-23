@@ -3,6 +3,7 @@ import { createDiagnosticsObservatoryView } from './diagnostics-observatory-view
 import { createDiagnosticsTrafficView } from './diagnostics-traffic-view.js';
 import { tlsStabilityView } from './tls-stability-view.js';
 import { doctorPanelView } from './doctor-view.js';
+import { recorderPanelView, sessionsPanelView } from './diagnostics-sessions-view.js';
 
 export function createDiagnosticsView(deps) {
   const {
@@ -38,7 +39,9 @@ export function createDiagnosticsView(deps) {
       tls: () => tlsStabilityView(state, deps.escapeHtml, deps.proxyOutbounds(), deps.activeProxyTag()),
       traffic: diagnosticsTrafficView,
       sni: sniPanel,
-      domains: diagnosticsDomainMonitorView
+      domains: diagnosticsDomainMonitorView,
+      sessions: () => sessionsPanelView({ state, escapeHtml: deps.escapeHtml, byteSize: deps.byteSize }),
+      recorder: () => recorderPanelView({ state, escapeHtml: deps.escapeHtml })
     };
     const activeView = views[state.diagnosticsView] ? state.diagnosticsView : 'chain';
     return `
@@ -73,6 +76,8 @@ export function createDiagnosticsView(deps) {
             tabs: [
               ['traffic', 'Трафик'],
               ['domains', 'Домены'],
+              ['sessions', 'Сессии'],
+              ['recorder', 'Самописец'],
               ['live', 'Журнал Xray']
             ]
           }

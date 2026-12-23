@@ -474,6 +474,7 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	s.failoverMu.Unlock()
 
 	detail := fmt.Sprintf("пул %s переключён на %s (%s:%v)", pool.Tag, selectedLabel, selectedSummary["address"], selectedSummary["port"])
+	s.recordSwitchEvent(pool.Tag, fmt.Sprintf("#%d", activeIdx), selectedLabel, "failover", detail)
 	s.recordAudit(nil, "failover-switch", true, detail)
 	_ = s.sendNotification("failover", "RuOpenRay — автопереключение туннеля", detail)
 	return map[string]any{

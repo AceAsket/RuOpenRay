@@ -1,4 +1,5 @@
 import { groupControls } from './failover-groups.js';
+import { networkTuningPanelView } from './network-tuning-view.js';
 
 export function createSettingsView({ state, byteSize, escapeHtml }) {
 function settingsPanel() {
@@ -717,6 +718,7 @@ function settingsPanel() {
     </div>
       `;
     })()}
+    ${networkTuningPanelView({ state, escapeHtml })}
   `;
   const storageSection = `
     <section class="panel settings-section">

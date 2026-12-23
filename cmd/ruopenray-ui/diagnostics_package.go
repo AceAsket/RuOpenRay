@@ -130,6 +130,9 @@ func (s *serverState) diagnosticsStatusPayloads() []diagnosticsNamedPayload {
 		{name: "status/subscriptions.json", payload: redactDiagnosticAny(s.subscriptionReport(), nil, "", "")},
 		{name: "status/subscription-schedule.json", payload: redactDiagnosticAny(s.subscriptionSchedule(), nil, "", "")},
 		{name: "status/route-presets.json", payload: redactDiagnosticAny(s.routePresetsReport(), nil, "", "")},
+		{name: "status/switch-history.json", payload: s.switchHistoryReport()},
+		{name: "status/flight-recorder.json", payload: s.flightRecorderReport()},
+		{name: "status/network-tuning.json", payload: s.networkTuningStatus()},
 	}
 }
 

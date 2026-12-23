@@ -278,6 +278,9 @@ func (s *serverState) runP2PUDPGuardTick(cfg p2pUDPGuardConfig) map[string]any {
 		"applied":  false,
 	}
 	if len(detected) == 0 || cfg.DryRun {
+		if len(detected) > 0 && cfg.DryRun {
+			s.recordFlightEvent("p2p-guard", "warn", fmt.Sprintf("P2P UDP (dry-run): обнаружены %s", strings.Join(detected, ", ")), map[string]any{"devices": detected, "dryRun": true})
+		}
 		return result
 	}
 	if check := runTimeout(4*time.Second, "nft", "list", "set", "inet", "ruopenray", "p2p_udp_bypass4"); check["ok"] != true {
@@ -303,6 +306,7 @@ func (s *serverState) runP2PUDPGuardTick(cfg p2pUDPGuardConfig) map[string]any {
 		return result
 	}
 	result["applied"] = true
+	s.recordFlightEvent("p2p-guard", "warn", fmt.Sprintf("P2P UDP: временно выведены мимо Xray (%ds): %s", cfg.TimeoutSec, strings.Join(detected, ", ")), map[string]any{"devices": detected, "timeoutSec": cfg.TimeoutSec})
 	return result
 }
 

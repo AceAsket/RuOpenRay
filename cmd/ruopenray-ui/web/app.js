@@ -2413,6 +2413,12 @@ function handleTabLoaded(tab) {
   if (tab === 'diagnostics' && state.diagnosticsView === 'live' && !state.logs) {
     void refreshLogs(false);
   }
+  if (tab === 'diagnostics' && state.diagnosticsView === 'sessions') {
+    void refreshSessionsMonitor();
+  }
+  if (tab === 'diagnostics' && state.diagnosticsView === 'recorder') {
+    void refreshRecorderPanels();
+  }
   if (tab === 'settings' && state.settingsView === 'storage' && !state.storageReport) {
     void refreshStorageReport();
   }
@@ -2425,6 +2431,7 @@ function handleTabLoaded(tab) {
   if (tab === 'settings' && state.settingsView === 'service') {
     void refreshFailoverSettings();
     void refreshNotifySettings();
+    void refreshNetworkTuning();
   }
   const pending = tab === 'compat' ? Promise.all([
     refreshCompatibility({ silent: true }),
@@ -2775,17 +2782,208 @@ async function loadCoreReleases({ force = false } = {}) {
   }
 }
 
+async function refreshSessionsMonitor() {
+  const token = state.token;
+  state.sessionsLoading = true;
+  state.sessionsError = '';
+  render();
+  try {
+    const params = new URLSearchParams({
+      tab: state.sessionsTab || 'active',
+      device: state.sessionsDevice || '',
+      route: state.sessionsRoute || '',
+      q: state.sessionsQuery || '',
+    });
+    const res = await request(`/api/diagnostics/sessions?${params.toString()}`);
+    if (token !== state.token) return;
+    if (res?.ok) state.sessionsReport = res;
+    else state.sessionsError = res?.error || 'Не удалось загрузить сессии';
+  } catch (error) {
+    if (token !== state.token) return;
+    state.sessionsError = error?.message || 'Ошибка загрузки сессий';
+  } finally {
+    if (token === state.token) {
+      state.sessionsLoading = false;
+      render();
+    }
+  }
+}
+
+async function closeActiveSessions(payload) {
+  const token = state.token;
+  state.sessionsClosing = true;
+  state.sessionsError = '';
+  render();
+  try {
+    const res = await request('/api/diagnostics/sessions/close', { method: 'POST', body: JSON.stringify(payload) });
+    if (token !== state.token) return;
+    if (!res?.ok) state.sessionsError = res?.error || 'Не удалось закрыть соединения';
+    else state.message = `Закрыто соединений: ${res.closed ?? 0}${res.skippedAdmin ? ` · защищено: ${res.skippedAdmin}` : ''}`;
+  } catch (error) {
+    if (token !== state.token) return;
+    state.sessionsError = error?.message || 'Ошибка закрытия соединений';
+  } finally {
+    if (token === state.token) {
+      state.sessionsClosing = false;
+      await refreshSessionsMonitor();
+    }
+  }
+}
+
+async function refreshRecorderPanels() {
+  const token = state.token;
+  state.recorderError = '';
+  try {
+    const [sw, fl] = await Promise.all([
+      request('/api/diagnostics/switch-history'),
+      request('/api/diagnostics/flight-recorder'),
+    ]);
+    if (token !== state.token) return;
+    if (sw?.ok) state.switchHistory = sw.events || [];
+    if (fl?.ok) state.flightEvents = fl.events || [];
+  } catch (error) {
+    if (token !== state.token) return;
+    state.recorderError = error?.message || 'Не удалось загрузить самописец';
+  } finally {
+    if (token === state.token) render();
+  }
+}
+
+async function restorePrimaryFailover() {
+  const token = state.token;
+  state.restoringPrimary = true;
+  state.recorderError = '';
+  render();
+  try {
+    const res = await request('/api/failover/restore-primary', { method: 'POST', body: JSON.stringify({}) });
+    if (token !== state.token) return;
+    if (!res?.ok) state.recorderError = res?.error || 'Не удалось восстановить основной выход';
+    else state.message = res.restored?.length ? `Восстановлено: ${res.restored.join(', ')}` : 'Все группы уже на основном выходе';
+  } catch (error) {
+    if (token !== state.token) return;
+    state.recorderError = error?.message || 'Ошибка возврата на основной выход';
+  } finally {
+    if (token === state.token) {
+      state.restoringPrimary = false;
+      await refreshRecorderPanels();
+    }
+  }
+}
+
+async function refreshNetworkTuning() {
+  const token = state.token;
+  state.networkTuningError = '';
+  try {
+    const res = await request('/api/network/tuning');
+    if (token !== state.token) return;
+    if (res?.ok) {
+      state.networkTuning = res;
+      if (!state.networkTuningDraft) state.networkTuningDraft = { ...(res.config || {}) };
+    }
+  } catch (error) {
+    if (token !== state.token) return;
+    state.networkTuningError = error?.message || 'Не удалось загрузить сетевой тюнинг';
+  } finally {
+    if (token === state.token) render();
+  }
+}
+
+async function saveNetworkTuning() {
+  const token = state.token;
+  const draft = state.networkTuningDraft || state.networkTuning?.config || {};
+  state.networkTuningSaving = true;
+  state.networkTuningError = '';
+  render();
+  try {
+    const res = await request('/api/network/tuning', { method: 'POST', body: JSON.stringify(draft) });
+    if (token !== state.token) return;
+    if (!res?.ok) state.networkTuningError = res?.error || 'Не удалось применить настройки сети';
+    else {
+      state.networkTuning = res;
+      state.networkTuningDraft = { ...(res.config || {}) };
+      state.message = 'Сетевые настройки применены';
+    }
+  } catch (error) {
+    if (token !== state.token) return;
+    state.networkTuningError = error?.message || 'Ошибка сохранения настроек сети';
+  } finally {
+    if (token === state.token) {
+      state.networkTuningSaving = false;
+      render();
+    }
+  }
+}
+
+function bindSessionsAndTuningControls() {
+  document.querySelectorAll('[data-sessions-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.sessionsTab = btn.dataset.sessionsTab || 'active';
+      void refreshSessionsMonitor();
+    });
+  });
+  document.querySelector('[data-sessions-refresh]')?.addEventListener('click', () => void refreshSessionsMonitor());
+  document.querySelector('[data-sessions-close-all]')?.addEventListener('click', () => void closeActiveSessions({
+    mode: 'all',
+    device: state.sessionsDevice || '',
+    q: state.sessionsQuery || '',
+  }));
+  document.querySelectorAll('[data-session-close-one]').forEach((btn) => {
+    btn.addEventListener('click', () => void closeActiveSessions({
+      mode: 'single',
+      proto: btn.dataset.proto,
+      srcIp: btn.dataset.srcIp,
+      dstIp: btn.dataset.dstIp,
+      srcPort: btn.dataset.srcPort,
+      dstPort: btn.dataset.dstPort,
+    }));
+  });
+  document.querySelector('#sessionsDeviceFilter')?.addEventListener('change', (ev) => {
+    state.sessionsDevice = ev.target.value || '';
+    void refreshSessionsMonitor();
+  });
+  document.querySelector('#sessionsRouteFilter')?.addEventListener('change', (ev) => {
+    state.sessionsRoute = ev.target.value || '';
+    void refreshSessionsMonitor();
+  });
+  document.querySelector('#sessionsQuery')?.addEventListener('change', (ev) => {
+    state.sessionsQuery = ev.target.value || '';
+    void refreshSessionsMonitor();
+  });
+  document.querySelector('[data-failover-restore-primary]')?.addEventListener('click', () => void restorePrimaryFailover());
+  document.querySelector('[data-switch-history-refresh]')?.addEventListener('click', () => void refreshRecorderPanels());
+  document.querySelector('[data-switch-history-clear]')?.addEventListener('click', async () => {
+    await request('/api/diagnostics/switch-history/clear', { method: 'POST', body: '{}' });
+    await refreshRecorderPanels();
+  });
+  document.querySelector('[data-flight-clear]')?.addEventListener('click', async () => {
+    await request('/api/diagnostics/flight-recorder/clear', { method: 'POST', body: '{}' });
+    await refreshRecorderPanels();
+  });
+  const ensureTuningDraft = () => {
+    if (!state.networkTuningDraft) state.networkTuningDraft = { ...(state.networkTuning?.config || {}) };
+    return state.networkTuningDraft;
+  };
+  document.querySelector('#tuningCongestionControl')?.addEventListener('change', (ev) => { ensureTuningDraft().congestionControl = ev.target.value || ''; });
+  document.querySelector('#tuningTcpFastOpen')?.addEventListener('change', (ev) => { ensureTuningDraft().tcpFastOpen = Number(ev.target.value); });
+  document.querySelector('#tuningSqmMode')?.addEventListener('change', (ev) => { ensureTuningDraft().sqmMode = ev.target.value || 'off'; render(); });
+  document.querySelector('#tuningSqmInterface')?.addEventListener('input', (ev) => { ensureTuningDraft().sqmInterface = ev.target.value || ''; });
+  document.querySelector('#tuningSqmUploadKbps')?.addEventListener('input', (ev) => { ensureTuningDraft().sqmUploadKbps = Math.max(0, Number(ev.target.value) || 0); });
+  document.querySelector('#tuningSqmDownloadKbps')?.addEventListener('input', (ev) => { ensureTuningDraft().sqmDownloadKbps = Math.max(0, Number(ev.target.value) || 0); });
+  document.querySelector('[data-network-tuning-save]')?.addEventListener('click', () => void saveNetworkTuning());
+}
+
 function bind() {
   bindNavigationControls({ state, render, configureLogTimer, onSetupStepChange: setupNavigation.selectSetupStep,
     onRoutingViewChange: (view) => { if (view === 'map') void firewallMapController.load(); },
     onSettingsViewChange: (view) => {
       if (view === 'security') { void refreshReadOnlyToken(); void refreshTLSSettings(); void refreshActiveSessions(); void refreshAuditLog(); }
-      if (view === 'service') { void refreshFailoverSettings(); void refreshNotifySettings(); }
+      if (view === 'service') { void refreshFailoverSettings(); void refreshNotifySettings(); void refreshNetworkTuning(); }
       if (view === 'storage' && !state.storageReport) { void refreshStorageReport(); }
     },
     onTabChange: (tab) => {
       handleTabLoaded(tab);
     } });
+  bindSessionsAndTuningControls();
   bindModalControls();
   bindActionControls({
     state,

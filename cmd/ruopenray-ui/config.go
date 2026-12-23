@@ -93,6 +93,15 @@ type serverState struct {
 	lanDnsStatusCache      integrationStatusCache
 	storageReportCache     integrationStatusCache
 	geoStatusCache         integrationStatusCache
+	telemetryMu            sync.Mutex
+	switchHistory          []switchHistoryEntry
+	switchHistoryLoaded    bool
+	flightEvents           []flightEvent
+	flightEventsLoaded     bool
+	flightLastRAMSpike     time.Time
+	sessionsMu             sync.Mutex
+	sessionsPrevActive     map[string]sessionEntry
+	sessionsClosed         []sessionEntry
 	domainMonitorCache1000 integrationStatusCache
 	domainMonitorCache1200 integrationStatusCache
 	logMaintMu             sync.Mutex

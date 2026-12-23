@@ -124,6 +124,7 @@ func main() {
 	state.stopping = stopCtx.Done()
 	state.startLogMaintenance()
 	state.startP2PUDPGuard()
+	state.startFlightRecorder()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", state.handleAPI)
 	mux.HandleFunc("/", state.handleStatic)
