@@ -43,6 +43,11 @@ func (s *serverState) buildServerModeClientExport(payload map[string]any) server
 	host := serverModeExportHost(firstNonEmpty(cleanPayloadString(payload, "host"), inbound.PublicHost), inbound.Listen)
 	warnings := serverModeExportWarnings(inbound, client, host)
 	outbound := serverModeClientOutbound(inbound, client, host)
+	config := map[string]any{"outbounds": []any{outbound}}
+	if err := s.prepareCoreConfig(config); err != nil {
+		return serverModeClientExport{Error: err.Error()}
+	}
+	outbound = mapValue(anySlice(config["outbounds"])[0])
 	uri := serverModeClientURI(inbound, client, host)
 	filename := serverModeExportFilename(firstNonEmpty(client.Name, client.Email, client.ID, "ruopenray-client")) + ".json"
 	return serverModeClientExport{

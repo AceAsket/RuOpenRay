@@ -213,6 +213,9 @@ func (s *serverState) saveProfileConfig(name string, cfg map[string]any) (string
 	normalizeCatchAllRoutingRules(cfg)
 	normalizeSniffingDomainExclusions(cfg)
 	ensureFragmentOutboundsInConfig(cfg)
+	if err := s.prepareCoreConfig(cfg); err != nil {
+		return "", err
+	}
 	body, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return "", err
@@ -592,8 +595,15 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var items []map[string]any
+		outs := make([]any, 0, len(fetched.Payload.Outbounds))
 		for _, outbound := range fetched.Payload.Outbounds {
 			items = append(items, rproxy.OutboundSummary(outbound))
+			outs = append(outs, outbound)
+		}
+		preview := map[string]any{"outbounds": outs}
+		if err := s.prepareCoreConfig(preview); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
 		}
 		resp := map[string]any{
 			"ok":        true,
@@ -601,7 +611,7 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 			"format":    fetched.Payload.Format,
 			"links":     fetched.Payload.Report.Total,
 			"items":     items,
-			"outbounds": fetched.Payload.Outbounds,
+			"outbounds": preview["outbounds"],
 			"report":    fetched.Payload.Report,
 		}
 		if len(fetched.Payload.Balancers) > 0 {
@@ -633,7 +643,12 @@ func (s *serverState) importPreview(w http.ResponseWriter, r *http.Request) {
 	if tag := outboundTagFallback(fmt.Sprint(payload["outboundTag"])); tag != "" {
 		outbound["tag"] = tag
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "source": "link", "links": 1, "items": []any{rproxy.OutboundSummary(outbound)}, "outbound": outbound})
+	preview := map[string]any{"outbounds": []any{outbound}}
+	if err := s.prepareCoreConfig(preview); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "source": "link", "links": 1, "items": []any{rproxy.OutboundSummary(outbound)}, "outbound": anySlice(preview["outbounds"])[0]})
 }
 
 func (s *serverState) importSubscription(w http.ResponseWriter, r *http.Request) {

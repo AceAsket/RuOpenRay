@@ -715,7 +715,7 @@ function checkForTag(tag) {
   if (!result) return null;
   const outbound = configOutbounds().find((item) => item?.tag === tag);
   if (!outbound) return null;
-  const endpoint = outbound.settings?.servers?.[0] || outbound.settings?.vnext?.[0];
+  const endpoint = outbound.settings?.servers?.[0] || outbound.settings?.vnext?.[0] || outbound.settings;
   if (result.protocol !== undefined && result.protocol !== outbound.protocol) return null;
   if (result.address !== undefined && result.address !== (endpoint?.address || '')) return null;
   if (result.port !== undefined && Number(result.port || 0) !== Number(endpoint?.port || 0)) return null;

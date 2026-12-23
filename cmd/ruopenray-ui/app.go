@@ -45,6 +45,9 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if err := state.migrateInstalledCore(); err != nil {
+			log.Print("Не удалось перенести настройки Xray. Проверьте конфигурацию в панели.")
+		}
 		unlock()
 	}
 	if len(os.Args) > 1 && os.Args[1] != "serve" && !cliCommandIsReadOnly(os.Args[1]) {

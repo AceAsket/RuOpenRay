@@ -1525,7 +1525,7 @@ async function analyzeConfig(config = null) {
 
 function outboundSummary(outbound) {
   const firstVnext = outbound?.settings?.vnext?.[0];
-  const firstServer = outbound?.settings?.servers?.[0];
+  const firstServer = outbound?.settings?.servers?.[0] || outbound?.settings;
   return {
     tag: outbound.tag,
     protocol: outbound.protocol,

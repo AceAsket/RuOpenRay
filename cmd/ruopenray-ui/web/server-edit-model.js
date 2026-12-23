@@ -15,15 +15,16 @@ function ensureArrayItem(parent, key, index = 0) {
 
 function primaryEndpoint(outbound = {}) {
   const protocol = outbound?.protocol;
-  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0] || {};
-  if (protocol === 'trojan' || protocol === 'shadowsocks') return outbound?.settings?.servers?.[0] || {};
+  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0] || outbound?.settings || {};
+  if (['trojan', 'shadowsocks', 'http', 'socks'].includes(protocol)) return outbound?.settings?.servers?.[0] || outbound?.settings || {};
   return outbound?.settings || {};
 }
 
 function primaryUser(outbound = {}) {
   const protocol = outbound?.protocol;
-  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0]?.users?.[0] || {};
-  if (protocol === 'trojan' || protocol === 'shadowsocks') return outbound?.settings?.servers?.[0] || {};
+  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0]?.users?.[0] || outbound?.settings || {};
+  if (protocol === 'http' || protocol === 'socks') return outbound?.settings?.servers?.[0]?.users?.[0] || outbound?.settings || {};
+  if (protocol === 'trojan' || protocol === 'shadowsocks') return primaryEndpoint(outbound);
   return {};
 }
 
@@ -207,6 +208,8 @@ export function serverEditFields(outbound = {}) {
     port: endpoint?.port ?? outbound?.settings?.port ?? '',
     id: user?.id || '',
     password: user?.password || '',
+    user: user?.user || '',
+    pass: user?.pass || '',
     userSecurity: user?.security || user?.encryption || user?.method || '',
     flow: user?.flow || '',
     network: s?.network || 'tcp',
@@ -229,25 +232,32 @@ export function serverEditFields(outbound = {}) {
 
 export function patchServerEditField(outbound, field, value) {
   const next = clone(outbound);
-  const raw = String(value ?? '').trim();
+  const raw = ['pass', 'password'].includes(field) ? String(value ?? '') : String(value ?? '').trim();
   const protocol = field === 'protocol' ? raw : (next.protocol || 'vless');
 
   if (field === 'tag') next.tag = raw;
   if (field === 'protocol') next.protocol = raw || 'vless';
 
-  if (['address', 'port', 'id', 'password', 'userSecurity', 'flow'].includes(field)) {
+  if (['address', 'port', 'id', 'password', 'userSecurity', 'flow', 'user', 'pass'].includes(field)) {
     const settings = ensureObject(next, 'settings');
-    if (protocol === 'trojan' || protocol === 'shadowsocks') {
+    const flat = !settings.servers && !settings.vnext && ['address', 'port', 'id', 'password'].some((key) => key in settings);
+    if (['trojan', 'shadowsocks', 'http', 'socks'].includes(protocol)) {
       delete settings.vnext;
-      const server = ensureArrayItem(settings, 'servers');
+      const server = flat ? settings : ensureArrayItem(settings, 'servers');
       if (field === 'address') server.address = raw;
       if (field === 'port') server.port = Number(raw) || raw;
+      if (field === 'user' || field === 'pass') {
+        const account = flat ? settings : ensureArrayItem(server, 'users');
+        if (raw) account[field] = raw;
+        else delete account[field];
+        if (!flat && server.users.length === 1 && !Object.keys(account).length) delete server.users;
+      }
       if (field === 'password') server.password = raw;
       if (field === 'userSecurity') server.method = raw;
     } else {
       delete settings.servers;
-      const vnext = ensureArrayItem(settings, 'vnext');
-      const user = ensureArrayItem(vnext, 'users');
+      const vnext = flat ? settings : ensureArrayItem(settings, 'vnext');
+      const user = flat ? settings : ensureArrayItem(vnext, 'users');
       if (field === 'address') vnext.address = raw;
       if (field === 'port') vnext.port = Number(raw) || raw;
       if (field === 'id') user.id = raw;

@@ -964,10 +964,10 @@ function dashboardCheckSummary(check) {
 function dashboardOutboundFlow(outbound) {
   const protocol = outbound?.protocol;
   if (protocol === 'vless' || protocol === 'vmess') {
-    return outbound?.settings?.vnext?.[0]?.users?.[0]?.flow || '';
+    return outbound?.settings?.vnext?.[0]?.users?.[0]?.flow || outbound?.settings?.flow || '';
   }
   if (protocol === 'trojan' || protocol === 'shadowsocks') {
-    return outbound?.settings?.servers?.[0]?.flow || '';
+    return outbound?.settings?.servers?.[0]?.flow || outbound?.settings?.flow || '';
   }
   return '';
 }

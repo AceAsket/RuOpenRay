@@ -407,6 +407,8 @@ function serverEditDialog() {
                     ${option('vmess', 'VMess')}
                     ${option('trojan', 'Trojan')}
                     ${option('shadowsocks', 'Shadowsocks')}
+                    ${option('http', 'HTTP')}
+                    ${option('socks', 'SOCKS')}
                   </select>
                 </div>
                 ${field('address', 'Адрес', 'example.com')}
@@ -416,8 +418,10 @@ function serverEditDialog() {
             <div class="server-edit-section">
               <h3>${protocol === 'trojan' || protocol === 'shadowsocks' ? 'Доступ' : 'Пользователь'}</h3>
               <div class="server-edit-fields">
-                ${protocol === 'trojan' || protocol === 'shadowsocks'
-                  ? `${field('password', 'Пароль', 'password')}${field('userSecurity', protocol === 'shadowsocks' ? 'Метод шифрования' : 'Метод', 'chacha20-ietf-poly1305')}`
+                ${protocol === 'http' || protocol === 'socks'
+                  ? `${field('user', 'Логин')}${field('pass', 'Пароль', '', 'password')}`
+                  : protocol === 'trojan' || protocol === 'shadowsocks'
+                  ? `${field('password', 'Пароль', '', 'password')}${field('userSecurity', protocol === 'shadowsocks' ? 'Метод шифрования' : 'Метод', 'chacha20-ietf-poly1305')}`
                   : `${field('id', 'UUID / ID', 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx')}${field('userSecurity', protocol === 'vmess' ? 'Security' : 'Encryption', protocol === 'vmess' ? 'auto' : 'none')}${field('flow', 'Flow', 'xtls-rprx-vision')}`}
               </div>
             </div>

@@ -38,7 +38,7 @@ export function createUpdatesActions({
       state.coreUpdate = result;
       state.coreDialogOpen = false;
       state.message = result.ok
-        ? `Ядро Xray установлено: ${result.after || version}`
+        ? `Ядро Xray установлено: ${result.after || version}${result.migratedOutbounds ? `. Перенесено подключений: ${result.migratedOutbounds}. Сохранена резервная копия конфигурации.` : ''}`
         : result.stderr || result.message || 'Не удалось обновить ядро Xray';
       await refresh();
     } finally {

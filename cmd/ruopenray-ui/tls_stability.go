@@ -187,7 +187,7 @@ func (s *serverState) tlsStabilityOutbound(ctx context.Context, outbound map[str
 	defer os.Remove(file.Name())
 	config := map[string]any{"log": map[string]any{"loglevel": "warning"}, "inbounds": []any{map[string]any{
 		"tag": "tls-probe", "listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": map[string]any{"auth": "noauth", "udp": false}}}, "outbounds": outs}
-	err = json.NewEncoder(file).Encode(config)
+	err = s.encodeProbeConfig(file, config)
 	closeErr := file.Close()
 	if err != nil || closeErr != nil {
 		return []map[string]any{{"ok": false, "code": "setup", "error": "Не удалось записать временный конфиг"}}

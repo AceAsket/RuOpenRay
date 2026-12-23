@@ -494,6 +494,11 @@ func (s *serverState) prepareActiveLogFiles() error {
 		return err
 	}
 	if changed {
+		// A failed startup migration must not be retried by log maintenance
+		// without the mandatory backup and core validation.
+		if s.needsCoreMigration(cfg) {
+			return nil
+		}
 		return s.writeActiveConfigRaw(cfg)
 	}
 	return nil

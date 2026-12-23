@@ -320,6 +320,7 @@ function locationText(outbound = {}) {
     outbound?.streamSettings?.security,
     outbound?.settings?.vnext?.[0]?.users?.[0]?.email,
     outbound?.settings?.servers?.[0]?.email,
+    outbound?.settings?.email,
     outbound?.meta?.name,
     outbound?.meta?.remark,
     outbound?.meta?.address
@@ -489,8 +490,8 @@ export function normalizeCountry(value) {
 
 export function outboundHost(outbound = {}) {
   const protocol = outbound?.protocol;
-  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0]?.address || '';
-  if (protocol === 'trojan' || protocol === 'shadowsocks') return outbound?.settings?.servers?.[0]?.address || '';
+  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0]?.address || outbound?.settings?.address || '';
+  if (['trojan', 'shadowsocks', 'http', 'socks'].includes(protocol)) return outbound?.settings?.servers?.[0]?.address || outbound?.settings?.address || '';
   if (protocol === 'dns') return outbound?.settings?.address || '';
   return outbound?.sendThrough || '';
 }

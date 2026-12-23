@@ -50,8 +50,8 @@ func TestXrayOutboundDiagnostics(t *testing.T) {
 		{name: "two invalid native masks", outbounds: []any{makeOutbound("bad-length", "tls", fragment("invalid", "1")), makeOutbound("bad-delay", "tls", fragment("120", "invalid")), makeOutbound("valid-native", "tls", fragment("120", "1"))}, want: []string{"bad-length", "bad-delay"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.pinned && !strings.HasPrefix(string(version), "Xray 26.10.31 ") {
-				t.Skip("plaintext restriction fixture is pinned to Xray 26.10.31")
+			if tc.pinned && !strings.HasPrefix(string(version), "Xray 26.10.31 ") && !strings.HasPrefix(string(version), "Xray 26.12.22 ") {
+				t.Skip("plaintext restriction fixture is pinned to Xray 26.10.31 and 26.12.22")
 			}
 			dir := t.TempDir()
 			state := &serverState{cfg: appConfig{DataDir: dir}}

@@ -39,6 +39,9 @@ func (s *serverState) writeActiveConfigRaw(cfg map[string]any) error {
 	// switch to a VPN outbound between validation and the atomic write.
 	s.b4ControlMu.Lock()
 	defer s.b4ControlMu.Unlock()
+	if err := s.prepareCoreConfig(cfg); err != nil {
+		return err
+	}
 	normalizeCatchAllRoutingRules(cfg)
 	normalizeSniffingDomainExclusions(cfg)
 	ensureFragmentOutboundsInConfig(cfg)

@@ -149,11 +149,17 @@ func adGuardRelaySocksEndpoint(relay map[string]any) string {
 	if out["protocol"] != "socks" {
 		return ""
 	}
-	servers := anySlice(mapValue(out["settings"])["servers"])
-	if len(servers) != 1 {
+	server := mapValue(out["settings"])
+	if list, ok := server["servers"]; ok {
+		servers := anySlice(list)
+		if len(servers) != 1 {
+			return ""
+		}
+		server = mapValue(servers[0])
+	}
+	if server["user"] != nil || server["pass"] != nil {
 		return ""
 	}
-	server := mapValue(servers[0])
 	if len(anySlice(server["users"])) > 0 {
 		return ""
 	}

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -79,7 +78,7 @@ func (s *serverState) httpOutboundProbeStatusWithContext(parent context.Context,
 		return 0, false, err
 	}
 	path := file.Name()
-	if err := json.NewEncoder(file).Encode(config); err != nil {
+	if err := s.encodeProbeConfig(file, config); err != nil {
 		_ = file.Close()
 		_ = os.Remove(path)
 		return 0, false, err
@@ -233,7 +232,7 @@ func (s *serverState) httpOutboundReadProbe(outbound map[string]any, probeURL st
 		return dpiAnnotate("http", map[string]any{"ok": false, "targetBytes": readLimit, "error": err.Error()})
 	}
 	path := file.Name()
-	if err := json.NewEncoder(file).Encode(config); err != nil {
+	if err := s.encodeProbeConfig(file, config); err != nil {
 		_ = file.Close()
 		_ = os.Remove(path)
 		return dpiAnnotate("http", map[string]any{"ok": false, "targetBytes": readLimit, "error": err.Error()})
@@ -336,7 +335,7 @@ func (s *serverState) withOutboundHTTPProbeClient(outbound map[string]any, timeo
 		return dpiAnnotate("http", map[string]any{"ok": false, "error": err.Error()})
 	}
 	path := file.Name()
-	if err := json.NewEncoder(file).Encode(config); err != nil {
+	if err := s.encodeProbeConfig(file, config); err != nil {
 		_ = file.Close()
 		_ = os.Remove(path)
 		return dpiAnnotate("http", map[string]any{"ok": false, "error": err.Error()})
@@ -447,7 +446,7 @@ func (s *serverState) tcpOutboundProbe(outbound map[string]any, host string, tar
 		return 0, false, err
 	}
 	path := file.Name()
-	if err := json.NewEncoder(file).Encode(config); err != nil {
+	if err := s.encodeProbeConfig(file, config); err != nil {
 		_ = file.Close()
 		_ = os.Remove(path)
 		return 0, false, err

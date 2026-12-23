@@ -18,6 +18,15 @@ import (
 func startCompatibilityCore(t *testing.T, binary string, cfg map[string]any, port int) {
 	t.Helper()
 	dir := t.TempDir()
+	version, err := exec.Command(binary, "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flatCoreVersion(string(version)) {
+		if _, err := flattenOutbounds(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
 	body, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +56,50 @@ func startCompatibilityCore(t *testing.T, binary string, cfg map[string]any, por
 	}
 }
 
+func TestXrayCompatibilityCoreMigration(t *testing.T) {
+	binary := os.Getenv("RUOPENRAY_TEST_XRAY")
+	if binary == "" {
+		t.Skip("set RUOPENRAY_TEST_XRAY")
+	}
+	version, err := exec.Command(binary, "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := reliabilityState(t)
+	const legacy = `{"outbounds":[
+ {"protocol":"vless","tag":"vl","settings":{"vnext":[{"address":"example.org","port":443,"users":[{"id":"00000000-0000-4000-8000-000000000001","encryption":"none"}]}]},"streamSettings":{"security":"tls"}},
+ {"protocol":"vmess","tag":"vm","settings":{"vnext":[{"address":"example.org","port":443,"users":[{"id":"00000000-0000-4000-8000-000000000002","security":"auto"}]}]},"streamSettings":{"security":"tls"}},
+ {"protocol":"trojan","tag":"tr","settings":{"servers":[{"address":"example.org","port":443,"password":"example"}]},"streamSettings":{"security":"tls"}},
+ {"protocol":"shadowsocks","tag":"ss","settings":{"servers":[{"address":"example.org","port":443,"password":"example","method":"aes-128-gcm"}]}},
+ {"protocol":"socks","tag":"sk","settings":{"servers":[{"address":"127.0.0.1","port":1080,"users":[{"user":"a","pass":"b"}]}]}},
+ {"protocol":"http","tag":"ht","settings":{"servers":[{"address":"127.0.0.1","port":8080}]}}
+ ]}`
+	if err = os.WriteFile(s.cfg.ActiveConfig, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var m coreConfigMigration
+	defer m.cleanup()
+	flat := flatCoreVersion(string(version))
+	if err = s.prepareCoreMigration(&m, binary, flat, false); err != nil {
+		t.Fatal(err)
+	}
+	if flat && m.count != 6 || !flat && m.count != 0 {
+		t.Fatalf("migrated %d", m.count)
+	}
+	if err = m.apply(false); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(binary, "run", "-test", "-config", s.cfg.ActiveConfig).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	if err = m.apply(true); err != nil {
+		t.Fatal(err)
+	}
+	if original, err := os.ReadFile(s.cfg.ActiveConfig); err != nil || string(original) != legacy {
+		t.Fatal("failed to restore the previous format")
+	}
+}
+
 func TestXrayCompatibility(t *testing.T) {
 	binary := os.Getenv("RUOPENRAY_TEST_XRAY")
 	if binary == "" {
@@ -56,9 +109,9 @@ func TestXrayCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	modern := strings.Contains(string(version), "26.9.9") || strings.Contains(string(version), "26.10.21") || strings.Contains(string(version), "26.10.29") || strings.Contains(string(version), "26.10.31")
+	modern := strings.Contains(string(version), "26.9.9") || strings.Contains(string(version), "26.10.21") || strings.Contains(string(version), "26.10.29") || strings.Contains(string(version), "26.10.31") || strings.Contains(string(version), "26.11.9") || strings.Contains(string(version), "26.12.22")
 	if !modern && !strings.Contains(string(version), "26.3.27") {
-		t.Skip("expectations pinned to 26.3.27, 26.9.9, 26.10.21, 26.10.29 and 26.10.31")
+		t.Skip("expectations pinned to 26.3.27, 26.9.9, 26.10.21, 26.10.29, 26.10.31, 26.11.9 and 26.12.22")
 	}
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	defer origin.Close()

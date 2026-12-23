@@ -70,8 +70,11 @@ func TestCoreReplacementTransaction(t *testing.T) {
 					_ = os.Remove(staged)
 				}
 				return nil
-			}, func() error {
+			}, func(rollback bool) error {
 				calls++
+				if rollback != (calls == 2) {
+					t.Fatal("unexpected transaction phase")
+				}
 				body, _ := os.ReadFile(target)
 				if calls == 1 && string(body) != "new" {
 					t.Fatal("activation must see complete new binary")

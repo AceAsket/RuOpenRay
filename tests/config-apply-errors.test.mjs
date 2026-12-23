@@ -219,7 +219,7 @@ for (const operation of ['save', 'delete']) {
       servers.updateServerEditField('address', 'changed.example.test');
       await servers.saveServerEdit();
       assert.match(f.state.message, /обновлен в черновике/);
-      assert.equal(f.state.config.outbounds[0].settings.vnext[0].address, 'changed.example.test');
+      assert.deepEqual(f.state.config.outbounds[0].settings, { address: 'changed.example.test' });
     } else {
       servers.removeOutbound(0);
       assert.match(f.state.message, /удален из черновика/);

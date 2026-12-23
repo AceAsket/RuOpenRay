@@ -181,6 +181,9 @@ func adGuardConfigDomains(cfg map[string]any) []string {
 			continue
 		}
 		settings := mapValue(outbound["settings"])
+		if domain := adGuardDomain(fmt.Sprint(settings["address"])); domain != "" && outbound["protocol"] != "wireguard" {
+			seen[domain] = true
+		}
 		for _, key := range []string{"vnext", "servers", "peers"} {
 			for _, server := range anySlice(settings[key]) {
 				for _, field := range []string{"address", "endpoint"} {

@@ -3,14 +3,12 @@ package main
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -178,7 +176,7 @@ func stageExecutableCopy(src, target string) (string, string, error) {
 
 // Preparation and the mandatory rollback copy precede replacement/restart.
 // A stopped service stays stopped. A failed rollback keeps its backup for recovery.
-func replaceCoreTransaction(target, staged string, keep bool, prepare func() error, activate func() error) (string, error) {
+func replaceCoreTransaction(target, staged string, keep bool, prepare func() error, activate func(rollback bool) error) (string, error) {
 	if err := prepare(); err != nil {
 		return "", err
 	}
@@ -196,7 +194,7 @@ func replaceCoreTransaction(target, staged string, keep bool, prepare func() err
 		_ = os.Remove(backup)
 		return "", err
 	}
-	if err = activate(); err != nil {
+	if err = activate(false); err != nil {
 		// Reuse the prepared copy: rollback must not require extra free disk space.
 		copyErr := os.Chmod(backup, 0755)
 		if copyErr == nil {
@@ -210,7 +208,7 @@ func replaceCoreTransaction(target, staged string, keep bool, prepare func() err
 		}
 		backup = ""
 
-		if rollbackErr := activate(); rollbackErr != nil {
+		if rollbackErr := activate(true); rollbackErr != nil {
 			return backup, fmt.Errorf("%v; прежний бинарник восстановлен в %s, но сервис не прошёл проверку: %w", err, target, rollbackErr)
 		}
 		return backup, fmt.Errorf("%v; выполнен откат к прежнему Xray", err)
@@ -285,26 +283,28 @@ func (s *serverState) installCoreRelease(version string, keepBackup bool) map[st
 		return fail(fmt.Errorf("недопустимый бинарник в архиве Xray"))
 	}
 	defer os.Remove(staged)
-	config, err := os.ReadFile(s.cfg.ActiveConfig)
-	if err != nil {
-		return fail(err)
+	return s.installStagedCore(target, staged, version, assetName, keepBackup, status)
+}
+
+// Called only after the release digest has been verified.
+func (s *serverState) installStagedCore(target, staged, version, assetName string, keepBackup bool, status map[string]any) map[string]any {
+	fail := func(err error) map[string]any { return map[string]any{"ok": false, "stderr": err.Error()} }
+	running := status["running"] == true
+	candidate := runTimeout(5*time.Second, staged, "version")
+	if candidate["ok"] != true {
+		return fail(fmt.Errorf("не удалось проверить версию нового Xray"))
 	}
+	flat := flatCoreVersion(fmt.Sprint(candidate["stdout"]))
+	var migration coreConfigMigration
+	defer migration.cleanup()
 	baseline := s.captureRuntimeHealth(s.runtimeHealthConfig(s.cfg.ActiveConfig))
 	var functional map[string]any
+	// Log maintenance can normalize paths and rewrite the active config.
+	s.logMaintMu.Lock()
+	defer s.logMaintMu.Unlock()
 	prepare := func() error {
-		if err := validateCoreUpdateSniffingConfig(config); err != nil {
+		if err := s.prepareCoreMigration(&migration, staged, flat, false); err != nil {
 			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, staged, "run", "-test", "-config", s.cfg.ActiveConfig)
-		cmd.Env = s.xrayEnv()
-		if output, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("новое ядро не принимает текущий конфиг: %s", strings.TrimSpace(string(output)))
-		}
-		current, err := os.ReadFile(s.cfg.ActiveConfig)
-		if err != nil || !bytes.Equal(config, current) {
-			return fmt.Errorf("конфигурация изменилась во время подготовки; повторите обновление")
 		}
 		latest := s.xrayServiceStatus()
 		if latest["running"] != status["running"] || latest["pid"] != status["pid"] {
@@ -312,7 +312,14 @@ func (s *serverState) installCoreRelease(version string, keepBackup bool) map[st
 		}
 		return nil
 	}
-	activate := func() error {
+	activate := func(rollback bool) error {
+		s.metricsMu.Lock()
+		s.coreVersionCache = nil
+		s.serviceCache = nil
+		s.metricsMu.Unlock()
+		if err := migration.apply(rollback); err != nil {
+			return err
+		}
 		if !running {
 			return nil
 		}
@@ -356,8 +363,9 @@ func (s *serverState) installCoreRelease(version string, keepBackup bool) map[st
 	if err != nil {
 		result := fail(err)
 		result["backup"] = backup
+		result["configBackup"] = migration.backup
 		result["health"] = functional
 		return result
 	}
-	return map[string]any{"ok": true, "stdout": fmt.Sprintf("Установлен %s из %s; SHA-256 и конфигурация проверены", version, assetName), "backup": backup, "backupEnabled": keepBackup, "health": functional}
+	return map[string]any{"ok": true, "stdout": fmt.Sprintf("Установлен %s из %s; SHA-256 и конфигурация проверены", version, assetName), "backup": backup, "backupEnabled": keepBackup, "migratedOutbounds": migration.count, "configBackup": migration.backup, "health": functional}
 }

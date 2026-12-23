@@ -14,6 +14,12 @@ import (
 
 func OutboundSummary(outbound map[string]any) map[string]any {
 	address, portValue := "", any("")
+	switch outbound["protocol"] {
+	case "vless", "vmess", "shadowsocks", "trojan", "socks", "http":
+		if host, ok := getNested(outbound, "settings", "address").(string); ok {
+			address, portValue = host, getNested(outbound, "settings", "port")
+		}
+	}
 	if vnext := asArray(getNested(outbound, "settings", "vnext")); len(vnext) > 0 {
 		if first, ok := vnext[0].(map[string]any); ok {
 			address = fmt.Sprint(first["address"])

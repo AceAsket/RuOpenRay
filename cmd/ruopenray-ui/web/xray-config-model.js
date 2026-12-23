@@ -58,11 +58,11 @@ export function createXrayConfigModel(state) {
     if (isFragmentOutboundTag(outbound?.tag)) return fragmentOutboundDetail(outbound?.tag) || 'фрагментация TLS';
     const protocol = outbound?.protocol;
     if (protocol === 'vless' || protocol === 'vmess') {
-      const vnext = outbound?.settings?.vnext?.[0];
+      const vnext = outbound?.settings?.vnext?.[0] || outbound?.settings;
       return [vnext?.address, vnext?.port].filter(Boolean).join(':') || 'адрес не задан';
     }
-    if (protocol === 'trojan' || protocol === 'shadowsocks') {
-      const server = outbound?.settings?.servers?.[0];
+    if (['trojan', 'shadowsocks', 'http', 'socks'].includes(protocol)) {
+      const server = outbound?.settings?.servers?.[0] || outbound?.settings;
       return [server?.address, server?.port].filter(Boolean).join(':') || 'адрес не задан';
     }
     if (protocol === 'dns') {

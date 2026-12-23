@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,6 +33,10 @@ func (s *serverState) validateConfig(cfg map[string]any) map[string]any {
 
 func (s *serverState) testXrayConfig(ctx context.Context, cfg map[string]any) map[string]any {
 	if err := ctx.Err(); err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
+	cfg = maps.Clone(cfg)
+	if err := s.prepareCoreConfig(cfg); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
 	body, err := json.MarshalIndent(cfg, "", "  ")
