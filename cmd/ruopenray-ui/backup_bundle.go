@@ -271,10 +271,11 @@ func (s *serverState) backupDestination(name string) (string, error) {
 }
 
 type backupContent struct {
-	entry  backupEntry
-	path   string
-	body   []byte
-	remove bool
+	entry    backupEntry
+	path     string
+	body     []byte
+	tempPath string
+	remove   bool
 }
 
 func (s *serverState) fullBackupArchivePath(path string) (string, error) {
@@ -384,26 +385,131 @@ func (s *serverState) readFullBackup(path string) ([]backupContent, backupManife
 	return result, manifest, nil
 }
 
+func (s *serverState) readFullBackupStream(path string) ([]backupContent, backupManifest, string, error) {
+	var manifest backupManifest
+	resolved, err := s.fullBackupArchivePath(path)
+	if err != nil {
+		return nil, manifest, "", err
+	}
+	zr, err := zip.OpenReader(resolved)
+	if err != nil {
+		return nil, manifest, "", err
+	}
+	defer zr.Close()
+	files := map[string]*zip.File{}
+	if len(zr.File) > 2049 {
+		return nil, manifest, "", errors.New("Слишком много файлов в архиве")
+	}
+	for _, file := range zr.File {
+		if _, duplicate := files[file.Name]; duplicate || !file.Mode().IsRegular() {
+			return nil, manifest, "", errors.New("Повторяющийся или необычный файл в архиве")
+		}
+		files[file.Name] = file
+	}
+	meta := files["manifest.json"]
+	if meta == nil {
+		return nil, manifest, "", errors.New("Архив старого формата: нет манифеста; автоматическое полное восстановление недоступно")
+	}
+	rc, err := meta.Open()
+	if err != nil {
+		return nil, manifest, "", err
+	}
+	err = json.NewDecoder(io.LimitReader(rc, 1<<20)).Decode(&manifest)
+	_ = rc.Close()
+	if err != nil || manifest.Format != 1 || len(manifest.Entries)+1 != len(files) {
+		return nil, manifest, "", errors.New("Некорректный манифест резервной копии")
+	}
+	stageDir, err := os.MkdirTemp("", "ruopenray-backup-stage-")
+	if err != nil {
+		return nil, manifest, "", err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
+	result := []backupContent{}
+	var total int64
+	seen := map[string]bool{}
+	destinations := map[string]bool{}
+	for _, entry := range manifest.Entries {
+		file := files[entry.Name]
+		if file == nil || seen[entry.Name] || entry.Name == "manifest.json" || entry.Size < 0 || entry.Size > fullBackupLimit-total {
+			return nil, manifest, "", errors.New("Некорректный состав или размер архива")
+		}
+		seen[entry.Name] = true
+		dstPath, pathErr := s.backupDestination(entry.Name)
+		if pathErr != nil {
+			return nil, manifest, "", pathErr
+		}
+		abs, _ := filepath.Abs(dstPath)
+		if destinations[abs] {
+			return nil, manifest, "", errors.New("Разные файлы архива указывают на одно назначение")
+		}
+		destinations[abs] = true
+		rc, err := file.Open()
+		if err != nil {
+			return nil, manifest, "", err
+		}
+		tmpFile, err := os.CreateTemp(stageDir, "entry-*")
+		if err != nil {
+			_ = rc.Close()
+			return nil, manifest, "", err
+		}
+		tmpPath := tmpFile.Name()
+		hash := sha256.New()
+		n, copyErr := io.Copy(io.MultiWriter(tmpFile, hash), io.LimitReader(rc, entry.Size+1))
+		_ = rc.Close()
+		closeErr := tmpFile.Close()
+		if copyErr != nil {
+			return nil, manifest, "", copyErr
+		}
+		if closeErr != nil {
+			return nil, manifest, "", closeErr
+		}
+		if n != entry.Size || hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
+			return nil, manifest, "", fmt.Errorf("Нарушена целостность файла: %s", entry.Name)
+		}
+		total += entry.Size
+		result = append(result, backupContent{entry: entry, path: dstPath, tempPath: tmpPath})
+	}
+	if !seen["xray/config.json"] {
+		return nil, manifest, "", errors.New("В архиве нет конфигурации Xray")
+	}
+	ok = true
+	return result, manifest, stageDir, nil
+}
+
 func (s *serverState) fullBackupAction(payload map[string]any, restore bool) map[string]any {
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
 	path, _ := payload["path"].(string)
-	content, manifest, err := s.readFullBackup(path)
+	content, manifest, stageDir, err := s.readFullBackupStream(path)
 	fail := func(err error) map[string]any { return map[string]any{"ok": false, "error": err.Error()} }
 	if err != nil {
 		return fail(err)
 	}
+	defer os.RemoveAll(stageDir)
 	files := []string{}
 	for _, file := range content {
 		files = append(files, file.entry.Name)
 		if file.entry.Name == "adguard/AdGuardHome.yaml" {
-			if err := validateBackupAdGuard(file.body); err != nil {
+			body, readErr := os.ReadFile(file.tempPath)
+			if readErr != nil {
+				return fail(readErr)
+			}
+			if err := validateBackupAdGuard(body); err != nil {
 				return fail(err)
 			}
 		}
 		if file.entry.Name == "xray/config.json" {
+			body, readErr := os.ReadFile(file.tempPath)
+			if readErr != nil {
+				return fail(readErr)
+			}
 			var cfg map[string]any
-			if json.Unmarshal(file.body, &cfg) != nil || cfg == nil {
+			if json.Unmarshal(body, &cfg) != nil || cfg == nil {
 				return fail(errors.New("Некорректный JSON Xray в архиве"))
 			}
 			if test := s.validateConfig(cfg); test["ok"] != true {
@@ -444,7 +550,7 @@ func (s *serverState) fullBackupAction(payload map[string]any, restore bool) map
 			content = append(content, backupContent{path: path, remove: true})
 		}
 	}
-	if err := applyBackupContent(content); err != nil {
+	if err := applyBackupContentStream(content); err != nil {
 		return map[string]any{"ok": false, "error": err.Error(), "rollbackBackup": rollback}
 	}
 	s.reloadAuthStateAfterRestore()
@@ -453,10 +559,56 @@ func (s *serverState) fullBackupAction(payload map[string]any, restore bool) map
 	return result
 }
 
+func writeFileAtomicFromFile(srcPath, dstPath string, mode fs.FileMode) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".ruopenray-restore-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := io.Copy(tmp, src); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
 // All archive paths have been mapped to owned files before this transaction.
 // A write failure restores every already modified file, reporting rollback errors.
 func applyBackupContent(content []backupContent) error {
 	return applyBackupContentWithWriter(content, writeFileAtomic)
+}
+
+func applyBackupContentStream(content []backupContent) error {
+	return applyBackupContentWithBackupWriter(content, func(file backupContent, mode fs.FileMode) error {
+		if file.tempPath != "" {
+			return writeFileAtomicFromFile(file.tempPath, file.path, mode)
+		}
+		return writeFileAtomic(file.path, file.body, mode)
+	})
 }
 
 func validateBackupAdGuard(body []byte) error {
@@ -486,6 +638,12 @@ func validateBackupAdGuard(body []byte) error {
 }
 
 func applyBackupContentWithWriter(content []backupContent, write func(string, []byte, fs.FileMode) error) error {
+	return applyBackupContentWithBackupWriter(content, func(file backupContent, mode fs.FileMode) error {
+		return write(file.path, file.body, mode)
+	})
+}
+
+func applyBackupContentWithBackupWriter(content []backupContent, write func(backupContent, fs.FileMode) error) error {
 	previous := map[string]recoveryFile{}
 	defer func() {
 		for _, f := range previous {
@@ -541,7 +699,7 @@ func applyBackupContentWithWriter(content []backupContent, write func(string, []
 		if err := os.MkdirAll(filepath.Dir(file.path), 0700); err != nil {
 			return rollback(err)
 		}
-		if err := write(file.path, file.body, 0600|fs.FileMode(file.entry.Mode)&0100); err != nil {
+		if err := write(file, 0600|fs.FileMode(file.entry.Mode)&0100); err != nil {
 			return rollback(err)
 		}
 		applied = append(applied, file.path)

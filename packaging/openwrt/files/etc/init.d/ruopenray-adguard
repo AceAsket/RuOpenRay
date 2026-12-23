@@ -24,6 +24,7 @@ start_service() {
         config_get relay_mem main relay_memlimit 32MiB
         config_get relay_gc main relay_gc 50
         config_get relay_fd main relay_nofile 2048
+        case "$relay_fd" in ''|*[!0-9]*|0) relay_fd=2048 ;; esac
         procd_set_param env XRAY_LOCATION_ASSET=/usr/share/xray "GOMEMLIMIT=$relay_mem" "GOGC=$relay_gc"
         procd_set_param limits nofile="$relay_fd $relay_fd"
         procd_set_param file /etc/ruopenray-adguard/doh-relay.json

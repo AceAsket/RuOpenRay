@@ -737,6 +737,13 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		res := s.restoreFirewallSnapshot(payload)
 		s.recordAudit(r, "firewall-restore", res["ok"] == true, "")
 		writeJSON(w, 200, res)
+	case path == "/firewall/p2p-guard" && r.Method == http.MethodGet:
+		writeJSON(w, 200, s.p2pUDPGuardReport(s.p2pUDPGuardConfig()))
+	case path == "/firewall/p2p-guard" && r.Method == http.MethodPost:
+		payload, _ := readJSON(w, r)
+		res := s.saveP2PUDPGuardConfig(payload)
+		s.recordAudit(r, "firewall-p2p-guard", res["ok"] == true, "")
+		writeJSON(w, 200, res)
 	case path == "/xray/stats" && r.Method == http.MethodGet:
 		cfg, _ := s.readActiveConfig()
 		writeJSON(w, 200, s.xrayTrafficStats(cfg, false))

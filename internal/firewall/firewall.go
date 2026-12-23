@@ -129,6 +129,34 @@ func CIDRList(value any) []string {
 	return out
 }
 
+func CIDRList6(value any) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, item := range stringList(value) {
+		clean := strings.TrimSpace(item)
+		if clean == "" {
+			continue
+		}
+		if ip := net.ParseIP(clean); ip != nil {
+			if ip.To4() != nil || ip.To16() == nil {
+				continue
+			}
+			clean = ip.String()
+		} else {
+			ip, network, err := net.ParseCIDR(clean)
+			if err != nil || ip.To4() != nil || ip.To16() == nil {
+				continue
+			}
+			clean = network.String()
+		}
+		if !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
 func mergeCIDRLists(lists ...[]string) []string {
 	seen := map[string]bool{}
 	out := []string{}
@@ -394,6 +422,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	dnsIntercept := DNSIntercept(payload)
 	killSwitch := boolPayload(payload, "killSwitch", false)
 	killSwitchIPs := CIDRList(payload["killSwitchIps"])
+	killSwitchIPs6 := CIDRList6(payload["killSwitchIps"])
 	killSwitchDomains := sanitizeMetaDomainList(payload["killSwitchDomains"])
 	killSwitchDomainMode := PayloadString(payload, "killSwitchDomainMode", "dns-block")
 	if killSwitchDomainMode != "nftset" {
@@ -453,11 +482,15 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		chainLines = append(chainLines, "    fib daddr type local return")
 	}
 	redirectKillSwitch6 := false
-	if !killSwitchSelectedModeEmpty && killSwitch && (len(killSwitchIPs) > 0 || (len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset")) {
-		if len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset" {
+	if !killSwitchSelectedModeEmpty && killSwitch && (len(killSwitchIPs) > 0 || len(killSwitchIPs6) > 0 || (len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset")) {
+		if len(killSwitchIPs6) > 0 || (len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset") {
 			// IPv4 device selectors cannot identify a client's SLAAC addresses.
-			// Fail closed on protected AAAA answers for the LAN.
-			setLines = append(setLines, "  set killswitch6 { type ipv6_addr; flags interval; }")
+			// Fail closed on protected IPv6 traffic and AAAA answers for the LAN.
+			if len(killSwitchIPs6) > 0 {
+				setLines = append(setLines, "  set killswitch6 { type ipv6_addr; flags interval; auto-merge; elements = "+NftSet(killSwitchIPs6)+"; }")
+			} else {
+				setLines = append(setLines, "  set killswitch6 { type ipv6_addr; flags interval; }")
+			}
 			if routerMode == "redirect" {
 				// nat chains only inspect the first packet of a flow; drop
 				// protected IPv6 traffic in a filter hook so established flows fail closed too.
@@ -609,6 +642,9 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	}
 	compact := func(key string, expanded []string) string {
 		if orig, ok := payload["geoOriginal"].(map[string][]string); ok {
+			if key == "killSwitchIps" {
+				return strings.Join(mergeCIDRLists(CIDRList(orig[key]), CIDRList6(orig[key])), ",")
+			}
 			if strings.HasSuffix(key, "Ips") {
 				return strings.Join(CIDRList(orig[key]), ",")
 			}
@@ -632,7 +668,7 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		killSwitchDeviceMode,
 		strings.Join(killSwitchDevices, ","),
 		killSwitchDomainMode,
-		compact("killSwitchIps", killSwitchIPs),
+		compact("killSwitchIps", mergeCIDRLists(killSwitchIPs, killSwitchIPs6)),
 		compact("killSwitchDomains", killSwitchDomains),
 		compact("directIps", directIPs),
 		compact("proxyIps", proxyIPs),

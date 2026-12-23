@@ -87,7 +87,7 @@ function devicesPanel() {
               const sources = rule.source.join(', ');
               const lease = leaseByIp(rule.source[0]);
               return `<article class="device-row">
-                <div class="device-ip">${escapeHtml(state.privacyMode ? '••••' : sources)}</div>
+                <div class="device-ip" data-sensitive>${escapeHtml(state.privacyMode ? '••••' : sources)}</div>
                 <div class="device-main" data-sensitive>
                   <strong>${escapeHtml(state.privacyMode ? 'Устройство' : lease?.name || proxyDisplayName(rule.outboundTag || 'не задано', state.serverMeta?.[rule.outboundTag]))}</strong>
                   <span>${escapeHtml(lease ? `${proxyDisplayName(rule.outboundTag, state.serverMeta?.[rule.outboundTag])} · ${lease.mac}` : ((rule.inboundTag || []).join(', ') || 'все входящие'))}</span>

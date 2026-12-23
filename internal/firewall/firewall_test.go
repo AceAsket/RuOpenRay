@@ -51,6 +51,33 @@ func TestCIDRList(t *testing.T) {
 	}
 }
 
+func TestCIDRList6AndKillSwitchIPv6(t *testing.T) {
+	got := CIDRList6([]any{"162.159.140.1", "2001:db8::1", "2001:db8:1::/48", "bad", "2001:db8::1"})
+	want := []string{"2001:db8::1", "2001:db8:1::/48"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("CIDRList6() = %#v, want %#v", got, want)
+	}
+	body, _ := NativeNft(map[string]any{
+		"routerMode":           "redirect",
+		"killSwitch":           true,
+		"killSwitchDomainMode": "nftset",
+		"killSwitchDomains":    []any{"example.org"},
+		"killSwitchIps":        []any{"198.51.100.10", "2001:db8:1::/48"},
+	})
+	if strings.Count(body, "set killswitch6") != 1 {
+		t.Fatalf("expected exactly one killswitch6 set:\n%s", body)
+	}
+	for _, wantText := range []string{
+		"set killswitch6 { type ipv6_addr; flags interval; auto-merge; elements = { 2001:db8:1::/48 }; }",
+		"chain killswitch6 {",
+		"killSwitchIps=198.51.100.10,2001:db8:1::/48",
+	} {
+		if !strings.Contains(body, wantText) {
+			t.Fatalf("missing %q in nft body:\n%s", wantText, body)
+		}
+	}
+}
+
 func TestNativeNftTProxy(t *testing.T) {
 	body, meta := NativeNft(map[string]any{
 		"routerMode":      "tproxy",

@@ -198,3 +198,42 @@ func TestFullBackupMissingRequiredConfigIsAnError(t *testing.T) {
 		t.Fatal("created incomplete archive without Xray config")
 	}
 }
+
+func TestFullBackupStreamReadsAndRestores(t *testing.T) {
+	s := backupTestState(t)
+	path, err := s.backupBundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, manifest, stageDir, err := s.readFullBackupStream(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(stageDir)
+	if manifest.Format != 1 || len(content) != 5 {
+		t.Fatalf("missing backup contents: %#v", manifest)
+	}
+	want := map[string]string{}
+	for _, file := range content {
+		if file.tempPath == "" || len(file.body) != 0 {
+			t.Fatalf("expected streamed temp file for %s", file.entry.Name)
+		}
+		data, readErr := os.ReadFile(file.tempPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		want[file.path] = string(data)
+		if err := os.WriteFile(file.path, []byte("changed"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := applyBackupContentStream(content); err != nil {
+		t.Fatal(err)
+	}
+	for dst, expected := range want {
+		got, err := os.ReadFile(dst)
+		if err != nil || string(got) != expected {
+			t.Fatalf("stream restore failed for %s", dst)
+		}
+	}
+}

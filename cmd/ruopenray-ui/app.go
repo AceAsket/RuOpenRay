@@ -123,6 +123,7 @@ func main() {
 	defer stopSignals()
 	state.stopping = stopCtx.Done()
 	state.startLogMaintenance()
+	state.startP2PUDPGuard()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", state.handleAPI)
 	mux.HandleFunc("/", state.handleStatic)
