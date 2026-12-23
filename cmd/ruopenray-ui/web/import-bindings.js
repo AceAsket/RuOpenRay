@@ -73,6 +73,9 @@ export function bindImportControls({ state, render }) {
   document.querySelector('#subscriptionBalancerTag')?.addEventListener('input', (event) => {
     state.subscriptionBalancerTag = event.target.value;
   });
+  document.querySelector('#subscriptionInitialServer')?.addEventListener('change', (event) => {
+    state.subscriptionInitialServer = Number(event.target.value);
+  });
   document.querySelector('#subscriptionBalancerStrategy')?.addEventListener('change', (event) => {
     state.subscriptionBalancerStrategy = event.target.value;
     render();

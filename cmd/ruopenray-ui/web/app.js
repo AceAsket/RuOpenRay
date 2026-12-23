@@ -3073,6 +3073,9 @@ function bind() {
       importSubscriptionActive: () => importSubscriptionToCurrent(true),
       closeImport: () => {
         state.importDialog = '';
+        state.subscriptionSendHwid = false;
+        state.subscriptionPreview = null;
+        state.subscriptionInitialServer = 0;
         state.importCountry = '';
         state.importCountrySearch = '';
         render();

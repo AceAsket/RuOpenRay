@@ -77,7 +77,15 @@ export function createImportActions({
   }
 
   function suggestedSubscriptionBalancerTag() {
-    return slugTag(state.subscriptionBalancerTag || state.profileName || state.subscriptionPreview?.items?.[0]?.tag || state.subscriptionUrl, 'subscription-auto');
+    if (state.subscriptionBalancerTag?.trim()) return slugTag(state.subscriptionBalancerTag);
+    // The path, user info and query often contain a subscription token.
+    let host = '';
+    try { host = new URL(state.subscriptionUrl).hostname; } catch { /* URL still being entered */ }
+    const base = slugTag(state.profileName || state.subscriptionPreview?.items?.[0]?.tag, slugTag(host));
+    const taken = new Set([...(state.subscriptionPools || []), ...(state.config?.outbounds || [])].map(item => item?.tag));
+    let tag = base;
+    for (let n = 2; taken.has(tag); n++) tag = base.slice(0, 47 - String(n).length) + '-' + n;
+    return tag;
   }
 
   function subscriptionUrlWithAuth() {
@@ -248,8 +256,9 @@ export function createImportActions({
     let stableTag = '';
     if (state.subscriptionAutoBalancer) {
       stableTag = suggestedSubscriptionBalancerTag();
-      const stableOutbound = cloneOutboundWithTag(outbounds[0], stableTag);
-      syncConfig(mergeOutboundsIntoConfig(state.config, [stableOutbound]));
+      const active = state.subscriptionInitialServer ?? 0;
+      if (!Number.isInteger(active) || !outbounds[active]) throw new Error('Проверьте подписку и выберите сервер из списка.');
+      const stableOutbound = cloneOutboundWithTag(outbounds[active], stableTag);
       await request('/api/subscriptions/pool', {
         method: 'POST',
         body: JSON.stringify({
@@ -262,9 +271,10 @@ export function createImportActions({
           userInfo: state.subscriptionPreview?.userInfo || null,
           warnings: state.subscriptionPreview?.warnings || [],
           outbounds,
-          active: 0
+          active
         })
       });
+      syncConfig(mergeOutboundsIntoConfig(state.config, [stableOutbound]));
       await persistInferredServerMeta([stableOutbound]);
     } else {
       const merged = mergeOutboundsIntoConfig(state.config, outbounds);
@@ -313,18 +323,25 @@ export function createImportActions({
     render();
   }
 
+  function subscriptionRequest() {
+    return {
+      url: subscriptionUrlWithAuth(),
+      userAgent: state.subscriptionUserAgent || '',
+      sendHwid: state.subscriptionSendHwid === true,
+    };
+  }
+
   async function previewSubscription() {
-    const result = await request('/api/import/preview', {
-      method: 'POST',
-      body: JSON.stringify({
-        url: subscriptionUrlWithAuth(),
-        userAgent: state.subscriptionUserAgent || '',
-        sendHwid: state.subscriptionSendHwid === true,
-      })
-    });
+    const body = JSON.stringify(subscriptionRequest());
+    const previous = state.subscriptionPreview?.items?.[state.subscriptionInitialServer ?? 0]?.tag;
+    state.subscriptionPreview = null;
+    const result = await request('/api/import/preview', { method: 'POST', body });
+    if (body !== JSON.stringify(subscriptionRequest())) return;
     if (result?.ok === false) throw new Error(result.error || 'Не удалось загрузить подписку');
+    const matching = previous ? result.items?.findIndex(item => item.tag === previous) : -1;
+    state.subscriptionInitialServer = matching >= 0 ? matching : 0;
     state.subscriptionPreview = result;
-    state.message = `Распознано: ${result.report?.accepted ?? result.items?.length ?? 0}; пропущено: ${result.report?.skipped || 0}`;
+    state.message = `Серверов распознано ${result.report?.accepted ?? result.items?.length ?? 0} · пропущено ${result.report?.skipped || 0}`;
     render();
   }
 
@@ -334,9 +351,7 @@ export function createImportActions({
     const result = await request('/api/import/subscription', {
       method: 'POST',
       body: JSON.stringify({
-        url: subscriptionUrlWithAuth(),
-        userAgent: state.subscriptionUserAgent || '',
-        sendHwid: state.subscriptionSendHwid === true,
+        ...subscriptionRequest(),
         profileName: state.profileName
       })
     });

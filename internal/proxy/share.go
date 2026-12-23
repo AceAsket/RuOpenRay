@@ -133,7 +133,10 @@ func ParseShareLink(raw string) (map[string]any, error) {
 		return nil, errors.New("некорректный формат ссылки")
 	}
 	if u.Scheme == "vless" || u.Scheme == "trojan" {
-		q := u.Query()
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return nil, errors.New("некорректная кодировка параметров ссылки")
+		}
 		if u.Hostname() == "" || u.User == nil || u.User.Username() == "" {
 			return nil, errors.New("в ссылке отсутствует сервер или идентификатор подключения")
 		}
@@ -148,7 +151,7 @@ func ParseShareLink(raw string) (map[string]any, error) {
 				}
 			}
 		}
-		for _, key := range []string{"extra", "ech", "echConfigList", "fm", "pcs", "vcn"} {
+		for _, key := range []string{"ech", "echConfigList", "fm", "pcs", "vcn"} {
 			if q.Get(key) != "" {
 				return nil, fmt.Errorf("параметр %s пока не поддерживается импортом; используйте проверенный JSON-конфиг", key)
 			}
@@ -163,12 +166,22 @@ func ParseShareLink(raw string) (map[string]any, error) {
 		default:
 			return nil, errors.New("режим безопасности ссылки пока не поддерживается импортом")
 		}
+		var extra map[string]any
+		if values, ok := q["extra"]; ok {
+			if len(values) != 1 || len(q["type"]) != 1 || (q.Get("type") != "xhttp" && q.Get("type") != "splithttp") {
+				return nil, errors.New("extra допустим только один раз для транспорта XHTTP")
+			}
+			extra, err = parseXHTTPExtra(values[0])
+			if err != nil {
+				return nil, err
+			}
+		}
+		if u.Scheme == "vless" {
+			return parseVless(u, extra), nil
+		}
+		return parseTrojan(u, extra), nil
 	}
 	switch u.Scheme {
-	case "vless":
-		return parseVless(u), nil
-	case "trojan":
-		return parseTrojan(u), nil
 	case "ss":
 		return parseSS(u)
 	case "vmess":
@@ -283,14 +296,14 @@ func applyOutboundCountry(outbound map[string]any, country string) {
 	}
 }
 
-func parseVless(u *url.URL) map[string]any {
+func parseVless(u *url.URL, extra map[string]any) map[string]any {
 	q := u.Query()
 	tag, country := tagAndCountryFromURL(u, "vless-out")
 	user := map[string]any{"id": u.User.Username(), "encryption": firstNonEmpty(q.Get("encryption"), "none")}
 	if flow := q.Get("flow"); flow != "" {
 		user["flow"] = flow
 	}
-	stream := shareStreamSettings(u, "none")
+	stream := shareStreamSettings(u, "none", extra)
 	outbound := map[string]any{
 		"tag": tag, "protocol": "vless",
 		"settings":       map[string]any{"vnext": []any{map[string]any{"address": u.Hostname(), "port": port(u, 443), "users": []any{user}}}},
@@ -310,7 +323,7 @@ func parseVless(u *url.URL) map[string]any {
 }
 
 // shareStreamSettings is shared by VLESS and Trojan subscription imports.
-func shareStreamSettings(u *url.URL, defaultSecurity string) map[string]any {
+func shareStreamSettings(u *url.URL, defaultSecurity string, extra map[string]any) map[string]any {
 	q := u.Query()
 	network := firstNonEmpty(q.Get("type"), "tcp")
 	security := firstNonEmpty(q.Get("security"), defaultSecurity)
@@ -370,6 +383,9 @@ func shareStreamSettings(u *url.URL, defaultSecurity string) map[string]any {
 		if host := q.Get("host"); host != "" {
 			xhttp["host"] = host
 		}
+		if extra != nil {
+			xhttp["extra"] = extra
+		}
 		stream["xhttpSettings"] = xhttp
 	}
 	if fragment := strings.TrimSpace(q.Get("fragment")); fragment != "" {
@@ -417,7 +433,7 @@ func FragmentOutboundFromTag(tag string) (map[string]any, bool) {
 	}, true
 }
 
-func parseTrojan(u *url.URL) map[string]any {
+func parseTrojan(u *url.URL, extra map[string]any) map[string]any {
 	password := u.User.Username()
 	if suffix, ok := u.User.Password(); ok {
 		password += ":" + suffix
@@ -426,7 +442,7 @@ func parseTrojan(u *url.URL) map[string]any {
 	outbound := map[string]any{
 		"tag": tag, "protocol": "trojan",
 		"settings":       map[string]any{"servers": []any{map[string]any{"address": u.Hostname(), "port": port(u, 443), "password": password}}},
-		"streamSettings": shareStreamSettings(u, "tls"),
+		"streamSettings": shareStreamSettings(u, "tls", extra),
 	}
 	applyOutboundCountry(outbound, country)
 	return outbound

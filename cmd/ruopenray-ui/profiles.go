@@ -513,6 +513,28 @@ func deriveRouterHWID() string {
 	return strings.ToUpper(sha256Hex("ruopenray-hwid:" + randomToken())[:16])
 }
 
+// A provider can return HTTP 200 and syntactically valid loopback links as
+// notices. Check the device headers before the body reaches any importer.
+func subscriptionDeviceError(headers http.Header, sentHWID bool) error {
+	flag := func(name string) bool {
+		value := strings.TrimSpace(headers.Get(name))
+		return strings.EqualFold(value, "true") || value == "1"
+	}
+	if flag("X-Hwid-Max-Devices-Reached") {
+		return errors.New("Достигнут лимит устройств подписки. Освободите место в кабинете провайдера и повторите проверку.")
+	}
+	if flag("X-Hwid-Not-Supported") {
+		if sentHWID {
+			return errors.New("Провайдер не принял HWID роутера. Проверьте поддержку роутеров и требования к User-Agent.")
+		}
+		return errors.New("Для этой подписки нужен HWID. Включите «Передавать HWID роутера» и нажмите «Проверить подписку». Это может занять одно место в подписке.")
+	}
+	if flag("X-Hwid-Limit") {
+		return errors.New("Провайдер ограничил доступ по HWID. Проверьте список устройств и лимит подписки.")
+	}
+	return nil
+}
+
 func fetchSubscriptionPayload(rawURL string, opts subscriptionFetchOptions) (subscriptionFetchResult, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if _, err := validateExternalURL(rawURL, false); err != nil {
@@ -553,6 +575,9 @@ func fetchSubscriptionPayload(rawURL string, opts subscriptionFetchOptions) (sub
 		return subscriptionFetchResult{}, fmt.Errorf("не удалось загрузить подписку: проверьте URL, доступность и авторизацию")
 	}
 	defer resp.Body.Close()
+	if err := subscriptionDeviceError(resp.Header, resp.Request.Header.Get("X-Hwid") != ""); err != nil {
+		return subscriptionFetchResult{}, err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return subscriptionFetchResult{}, fmt.Errorf("subscription HTTP %d", resp.StatusCode)
 	}

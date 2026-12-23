@@ -1,3 +1,5 @@
+import { groupControls } from './failover-groups.js';
+
 export function createSettingsView({ state, byteSize, escapeHtml }) {
 function settingsPanel() {
   const logLevels = [
@@ -570,7 +572,8 @@ function settingsPanel() {
         ...(state.failoverSettings || {}),
         ...(state.failoverDraft || {})
       };
-      const foRt = state.failoverRuntime || state.status?.failover || {};
+      const foRt = state.status?.failover?.groups && Object.keys(state.status.failover.groups).length
+        ? state.status.failover : state.failoverRuntime || state.status?.failover || {};
       const nt = {
         enabled: false,
         provider: 'telegram',
@@ -597,7 +600,7 @@ function settingsPanel() {
     <div class="settings-bento-grid">
       <section class="panel settings-section">
         <div class="panel-title">
-          <div><h2>Автопереключение туннеля (Failover Watchdog)</h2><span>Проверка активного узла подписки и переключение на резерв при серии отказов.</span></div>
+          <div><h2>Автопереключение туннеля (Failover Watchdog)</h2><span>${fo.groups?.length ? 'Независимых групп · ' + fo.groups.length : 'Проверка активного узла подписки и переключение на резерв при серии отказов.'}</span></div>
         </div>
         <div class="settings-info-grid">
           <article><span>Состояние</span><strong>${fo.enabled ? 'Включён' : 'Выключен'}</strong></article>
@@ -605,7 +608,7 @@ function settingsPanel() {
           <article><span>Ошибок подряд</span><strong>${escapeHtml(foRt.consecutiveFails ?? 0)}</strong></article>
           <article><span>Последнее</span><strong>${escapeHtml(foRt.lastSwitchAt ? String(foRt.lastSwitchAt).replace('T', ' ').replace('Z', '') : 'не было')}</strong></article>
         </div>
-        ${foRt.lastError ? `<div class="settings-warning compact"><strong>Последняя диагностика watchdog</strong><span>${escapeHtml(foRt.lastError)}</span></div>` : ''}
+        ${foRt.lastError ? `<div class="settings-warning compact"><strong>Последняя диагностика watchdog</strong><span>${escapeHtml(state.privacyMode ? 'Ошибка проверки VPN' : foRt.lastError)}</span></div>` : ''}
         <div class="settings-maintenance">
           <label class="settings-check compact wide ${fo.enabled ? 'active' : ''}">
             <input id="failoverEnabled" type="checkbox" ${fo.enabled ? 'checked' : ''} />
@@ -619,19 +622,20 @@ function settingsPanel() {
             <label>Порог отказов подряд (2–10)</label>
             <input id="failoverFailThreshold" type="number" min="2" max="10" value="${escapeHtml(fo.failThreshold)}" />
           </div>
-          <div class="settings-field">
+          ${fo.groups?.length ? '' : `<div class="settings-field">
             <label>Пауза переключений, сек</label>
             <input id="failoverCooldownSec" type="number" min="60" max="86400" value="${escapeHtml(fo.cooldownSec)}" />
           </div>
           <div class="settings-field">
             <label>Тег подписки (пусто — авто)</label>
             <input id="failoverTargetTag" value="${escapeHtml(fo.targetTag || '')}" placeholder="proxy" />
-          </div>
+          </div>`}
           <div class="settings-field wide">
             <label>Алерт о малом месте на диске, % (0 — выкл.)</label>
             <input id="failoverNotifyLowDiskPct" type="number" min="0" max="50" value="${escapeHtml(fo.notifyLowDiskPct)}" />
           </div>
         </div>
+        ${groupControls(state, fo, foRt, escapeHtml)}
         <div class="toolbar">
           <button class="btn warning ${state.failoverSaving ? 'is-busy' : ''}" data-action="saveFailoverSettings" ${state.failoverSaving ? 'disabled' : ''}>${state.failoverSaving ? 'Сохраняю...' : 'Сохранить Failover'}</button>
         </div>

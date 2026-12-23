@@ -110,6 +110,8 @@ type serverState struct {
 	auditMu                  sync.Mutex
 	auditMemory              []auditEntry
 	failoverMu               sync.Mutex
+	failoverControlMu        sync.Mutex
+	failoverGroups           map[string]groupHealth
 	failoverConsecutiveFails int
 	failoverSwitchesTotal    uint64
 	failoverLastSwitchAt     time.Time

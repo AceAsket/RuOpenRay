@@ -9,6 +9,8 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
     state.installWizardOpen = false;
     state.setupWizardOpen = false;
     state.importDialog = '';
+    state.subscriptionPreview = null;
+    state.subscriptionSendHwid = false;
     state.amneziaImportDialog = false;
     state.serverEditDialog = false;
     state.profileEditorOpen = false;
@@ -107,6 +109,10 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
   });
   document.querySelectorAll('[data-import-dialog]').forEach((button) => {
     button.addEventListener('click', () => {
+      if (button.dataset.importDialog !== 'subscription') {
+        state.subscriptionPreview = null;
+        state.subscriptionSendHwid = false;
+      }
       state.importDialog = button.dataset.importDialog;
       state.message = '';
       render();

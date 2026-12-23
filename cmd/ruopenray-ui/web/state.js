@@ -281,6 +281,7 @@ export function createInitialState() {
   subscriptionUrl: '',
   subscriptionUserAgent: '',
   subscriptionSendHwid: false,
+  subscriptionInitialServer: 0,
   subscriptionAuthEnabled: false,
   subscriptionAuthUser: '',
   subscriptionAuthPassword: '',

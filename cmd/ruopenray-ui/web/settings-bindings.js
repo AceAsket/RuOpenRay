@@ -1,3 +1,5 @@
+import { changeReserve } from './failover-groups.js';
+
 export function bindSettingsControls({
   state,
   render,
@@ -119,6 +121,13 @@ export function bindSettingsControls({
       if (checkbox) render();
     });
   }
+  document.querySelectorAll('[data-vpn-group]').forEach(select => {
+    select.addEventListener('change', () => {
+      const groups = state.failoverDraft?.groups ?? state.failoverSettings?.groups ?? [];
+      state.failoverDraft = { ...state.failoverDraft, groups: changeReserve(groups, select.dataset.vpnGroup, Number(select.dataset.priority), select.value) };
+      render();
+    });
+  });
   const notifyFields = {
     notifyEnabled: ['enabled', true, true],
     notifyProvider: ['provider', false, true],

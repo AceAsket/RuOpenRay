@@ -1705,10 +1705,13 @@ export function createRoutingActions({
     const end = item.index + item.items.length;
     const displayStart = Number.isFinite(Number(item.displayOrderStart)) ? Number(item.displayOrderStart) : start;
     const displayEnd = Number.isFinite(Number(item.displayOrderEnd)) ? Number(item.displayOrderEnd) : end;
-    const icon = routePresetIconView(escapeHtml, item.key, item.preset || {}, 'compact');
+    const icon = routePresetIconView(escapeHtml, item.key, item.preset || {}, 'compact route-row-preset-icon');
     const detail = customGroup ? (item.preset?.detail || 'Пользовательская группа правил') : routePresetDetail(item.key);
     const encodedTargets = [...new Set(item.items.map(({ rule }) => encodedRouteTarget(rule)).filter(Boolean))];
     const selectedTarget = encodedTargets.length === 1 ? encodedTargets[0] : '__mixed__';
+    const category = selectedTarget === '__mixed__' ? 'other' : routeCategoryForRule(item.items[0].rule);
+    const categoryTitle = selectedTarget === '__mixed__' ? 'Разные назначения'
+      : routeSectionDefinitions().find(entry => entry.id === category)?.title || 'Другое';
     const targetOptions = selectedTarget === '__mixed__'
       ? [{ value: '__mixed__', label: 'Разные назначения', disabled: true }, ...options]
       : options.some((option) => option.value === selectedTarget)
@@ -1720,28 +1723,41 @@ export function createRoutingActions({
     const selectionIndexes = item.items.map((child) => child.index).filter((index) => !isRuOpenRayManagedRoute(routeRules()[index]));
     const selectionCount = selectionIndexes.filter((index) => (state.selectedRouteRuleIndexes || []).includes(index)).length;
     return `<details class="route-preset-group-row" draggable="${!displayLocked}" data-details-key="${escapeHtml(detailsKey)}" ${displayLocked ? '' : `data-route-index="${item.index}" data-route-range-start="${item.index}" data-route-range-end="${item.index + item.items.length}"`} data-route-preset-group="${escapeHtml(item.key)}">
-      <summary>
-        <div class="route-preset-group-order">
-          <input class="route-group-select" type="checkbox" data-route-select-group="${selectionIndexes.join(',')}" ${selectionCount === selectionIndexes.length && selectionCount ? 'checked' : ''} ${selectionCount && selectionCount < selectionIndexes.length ? 'data-indeterminate' : ''} aria-label="Выбрать правила группы ${escapeHtml(item.title)}" ${selectionIndexes.length ? '' : 'disabled'} />
+      <summary class="route-row route-preset-summary">
+        <div class="route-order">
+          <label class="route-select-check" title="Выбрать все правила группы">
+            <input class="route-group-select" type="checkbox" data-route-select-group="${selectionIndexes.join(',')}" ${selectionCount === selectionIndexes.length && selectionCount ? 'checked' : ''} ${selectionCount && selectionCount < selectionIndexes.length ? 'data-indeterminate' : ''} aria-label="Выбрать правила группы ${escapeHtml(item.title)}" ${selectionIndexes.length ? '' : 'disabled'} />
+            <span></span>
+          </label>
           <button class="route-drag-handle" type="button" ${displayLocked ? 'disabled' : ''} title="Перетащить подборку" aria-label="Перетащить подборку">${interfaceIcon('grip')}</button>
           <span>${displayStart === displayEnd ? displayStart : `${displayStart}–${displayEnd}`}</span>
         </div>
-        ${icon}
-        <div class="route-preset-group-title">
-          <strong>${escapeHtml(item.title)}</strong>
-          <span>${escapeHtml(detail || 'Подборка правил')} · ${ruleCountLabel(item.items.length)}</span>
+        <div class="route-kind-stack">
+          <span class="route-category route-category-${escapeHtml(category)}">${escapeHtml(categoryTitle)}</span>
+          <span class="route-kind route-group-kind">${customGroup ? 'Группа' : 'Подборка'}</span>
         </div>
+        ${icon}
+        <div class="route-title">
+          <strong title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</strong>
+          <span>${ruleCountLabel(item.items.length)}</span>
+        </div>
+        <div class="route-main route-group-description" title="${escapeHtml(detail || '')}">${escapeHtml(detail || '')}</div>
         <select class="route-outbound route-group-outbound" data-route-group-target data-route-group-target-start="${startIndex}" data-route-group-target-end="${endIndex}" title="Куда отправлять всю подборку">
           ${targetOptions.map((option) => `<option value="${escapeHtml(option.value)}" ${option.disabled ? 'disabled' : ''} ${selectedTarget === option.value ? 'selected' : ''}>${escapeHtml(compactRouteTargetLabel(option.label))}</option>`).join('')}
         </select>
         <div class="route-actions route-preset-group-actions">
-          <button class="icon-btn route-action-btn move-up" type="button" data-route-group-move-start="${startIndex}" data-route-group-move-end="${endIndex}" data-direction="-1" ${displayLocked || startIndex === 0 ? 'disabled' : ''} title="Поднять подборку выше" aria-label="Поднять подборку выше">↑</button>
-          <button class="icon-btn route-action-btn move-down" type="button" data-route-group-move-start="${startIndex}" data-route-group-move-end="${endIndex}" data-direction="1" ${displayLocked || endIndex >= rulesLength ? 'disabled' : ''} title="Опустить подборку ниже" aria-label="Опустить подборку ниже">↓</button>
           ${customGroup
             ? `<button class="icon-btn route-action-btn edit" type="button" data-route-custom-group-edit-key="${escapeHtml(detailsKey)}" data-route-group-title="${escapeHtml(item.title)}" title="Раскрыть и править правила группы" aria-label="Править группу">✎</button>`
             : `<button class="icon-btn route-action-btn edit" type="button" data-route-preset-edit="${escapeHtml(item.key)}" title="Править подборку" aria-label="Править подборку">✎</button>`}
-          <button class="icon-btn route-action-btn disable" type="button" data-route-group-disable-start="${startIndex}" data-route-group-disable-end="${endIndex}" data-route-group-title="${escapeHtml(item.title)}" title="Отключить подборку без удаления" aria-label="Отключить подборку без удаления">⏸</button>
-          <button class="icon-btn route-action-btn danger" type="button" data-route-group-delete-start="${startIndex}" data-route-group-delete-end="${endIndex}" data-route-group-title="${escapeHtml(item.title)}" title="Удалить подборку" aria-label="Удалить подборку">×</button>
+          <details class="row-more-menu">
+            <summary class="icon-btn route-action-btn row-more-trigger" title="Ещё действия" aria-label="Ещё действия с группой">⋯</summary>
+            <div class="row-more-popover" role="menu">
+              <button role="menuitem" class="row-more-item move-up" type="button" data-route-group-move-start="${startIndex}" data-route-group-move-end="${endIndex}" data-direction="-1" ${displayLocked || startIndex === 0 ? 'disabled' : ''} title="Поднять подборку выше" aria-label="Поднять подборку выше"><span aria-hidden="true">↑</span><span>Поднять выше</span></button>
+              <button role="menuitem" class="row-more-item move-down" type="button" data-route-group-move-start="${startIndex}" data-route-group-move-end="${endIndex}" data-direction="1" ${displayLocked || endIndex >= rulesLength ? 'disabled' : ''} title="Опустить подборку ниже" aria-label="Опустить подборку ниже"><span aria-hidden="true">↓</span><span>Опустить ниже</span></button>
+              <button role="menuitem" class="row-more-item disable" type="button" data-route-group-disable-start="${startIndex}" data-route-group-disable-end="${endIndex}" data-route-group-title="${escapeHtml(item.title)}" title="Отключить подборку без удаления" aria-label="Отключить подборку без удаления"><span aria-hidden="true">⏸</span><span>Отключить без удаления</span></button>
+              <button role="menuitem" class="row-more-item danger" type="button" data-route-group-delete-start="${startIndex}" data-route-group-delete-end="${endIndex}" data-route-group-title="${escapeHtml(item.title)}" title="Удалить подборку" aria-label="Удалить подборку"><span aria-hidden="true">×</span><span>Удалить подборку</span></button>
+            </div>
+          </details>
         </div>
       </summary>
       <div class="route-preset-group-children">

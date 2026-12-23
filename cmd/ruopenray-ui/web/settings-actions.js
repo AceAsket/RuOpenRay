@@ -52,6 +52,7 @@ export function clearSensitiveSessionState(state, resetSubscriptionFallback) {
     serverEditJson: '', serverEditError: '', serverEditIndex: -1,
     amneziaConfigLoaded: false, amneziaImportDialog: false, amneziaPreflight: null,
     importLink: '', importPreview: null, importDialog: '', subscriptionUrl: '',
+    subscriptionSendHwid: false, subscriptionUserAgent: '', subscriptionInitialServer: 0,
     subscriptionAuthUser: '', subscriptionAuthPassword: '', subscriptionPreview: null, subscriptionPools: [],
     dnsAuthPassword: '', adguardPassword: '', installPassword: '', deviceRegistry: [], deviceEditorOpen: false,
     dnsSpeedTestResult: null, warpPrivateKey: '', warpPeerPublicKey: '', warpStatus: null,
@@ -573,6 +574,7 @@ export function createSettingsActions({
           failThreshold: Number(merged.failThreshold) || 3,
           cooldownSec: Number(merged.cooldownSec) || 300,
           targetTag: String(merged.targetTag || '').trim(),
+          ...(Array.isArray(merged.groups) ? { groups: merged.groups } : {}),
           notifyLowDiskPct: Number(merged.notifyLowDiskPct ?? 10)
         })
       });

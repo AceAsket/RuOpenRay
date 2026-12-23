@@ -41,6 +41,20 @@ test('imported rules with both targets display and filter the outbound actually 
   assert.deepEqual(rule, before, 'display does not rewrite the imported rule');
 });
 
+test('full groups share the rule layout, styled checkbox and two visible actions', () => {
+  const { actions, options } = fixture();
+  const html = actions.orderedRouteList(actions.visibleRoutingRuleItems(), options, 6, []);
+  const summary = html.split('<summary class="route-row route-preset-summary">')[1].split('route-preset-group-children')[0];
+  for (const name of ['route-order', 'route-select-check', 'route-kind-stack', 'route-row-preset-icon', 'route-title', 'route-main', 'route-group-outbound', 'row-more-menu']) {
+    assert.ok(summary.includes(name), name);
+  }
+  assert.match(summary, /data-route-select-group="1,2,3"/);
+  assert.equal((summary.match(/class="row-more-item /g) || []).length, 4);
+  assert.match(summary, /data-route-group-move-start="1" data-route-group-move-end="4" data-direction="1"/);
+  assert.match(summary, /data-route-group-disable-start="1"/);
+  assert.match(summary, /data-route-group-delete-start="1"/);
+});
+
 test('a filter inside a mixed group returns only matching rules with original indices and no range actions', () => {
   const { state, actions, options } = fixture();
   const before = JSON.stringify([state.config, state.routeNames]);

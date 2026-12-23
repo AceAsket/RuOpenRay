@@ -99,17 +99,19 @@ function importDialog(kind) {
         isSubscription
           ? `
             <div class="form-row">
-              <label>URL подписки (Base64/ссылки, Xray JSON или Clash YAML)</label>
-              <input id="subscriptionUrl" placeholder="https://..." value="${escapeHtml(state.subscriptionUrl)}" />
+              <label for="subscriptionUrl">URL подписки (Base64, ссылки, Xray JSON или Clash YAML)</label>
+              <input id="subscriptionUrl" autocomplete="off" spellcheck="false" placeholder="https://..." value="${escapeHtml(state.subscriptionUrl)}" />
             </div>
             <div class="route-form subscription-headers-fields">
               <div class="form-row">
-                <label>User-Agent (необязательно)</label>
-                <input id="subscriptionUserAgent" placeholder="По умолчанию: RuOpenRay (или happ/2.0, Throne/1.4.6)" value="${escapeHtml(state.subscriptionUserAgent || '')}" />
+                <label for="subscriptionUserAgent">Клиент подписки (User-Agent)</label>
+                <input id="subscriptionUserAgent" list="subscriptionClients" autocomplete="off" placeholder="RuOpenRay по умолчанию" value="${escapeHtml(state.subscriptionUserAgent || '')}" />
+                <datalist id="subscriptionClients"><option value="Happ/3.2.0"></option><option value="Throne/1.4.6"></option></datalist>
+                <small class="muted">Оставьте поле пустым или укажите клиент, который поддерживает провайдер.</small>
               </div>
               <label class="settings-check compact ${state.subscriptionSendHwid === true ? 'active' : ''}">
                 <input id="subscriptionSendHwid" type="checkbox" ${state.subscriptionSendHwid === true ? 'checked' : ''} />
-                <span><strong>Отправлять стабильный HWID</strong><em>Передаёт постоянный x-hwid роутера, чтобы провайдер не плодил дубли устройств.</em></span>
+                <span><strong>Передавать HWID роутера</strong><em>При проверке и обновлении провайдер получит постоянный ID устройства. Роутер может занять одно место в подписке.</em></span>
               </label>
             </div>
             <label class="settings-check compact ${state.subscriptionAuthEnabled ? 'active' : ''}">
@@ -130,14 +132,23 @@ function importDialog(kind) {
             ` : ''}
             <label class="settings-check compact ${state.subscriptionAutoBalancer ? 'active' : ''}">
               <input id="subscriptionAutoBalancer" type="checkbox" ${state.subscriptionAutoBalancer ? 'checked' : ''} />
-              <span><strong>Создать стабильную цель подписки</strong><em>В правилах останется один тег направления, а RuOpenRay сможет менять сервер внутри него при резервном переключении.</em></span>
+              <span><strong>Объединить серверы в одно направление</strong><em>Правила будут ссылаться на подписку. Сервер можно будет сменить без правки правил.</em></span>
             </label>
             ${state.subscriptionAutoBalancer ? `
               <div class="route-form subscription-balancer-options">
-                <div class="form-row route-value">
-                  <label>Имя outbound tag</label>
+                <div class="form-row${state.subscriptionPreview?.items?.length ? '' : ' route-value'}">
+                  <label for="subscriptionBalancerTag">Тег направления</label>
                   <input id="subscriptionBalancerTag" placeholder="${escapeHtml(suggestedSubscriptionBalancerTag())}" value="${escapeHtml(state.subscriptionBalancerTag)}" />
+                  <small class="muted">Уникальное имя для правил маршрутизации.</small>
                 </div>
+                ${state.subscriptionPreview?.items?.length ? `
+                  <div class="form-row">
+                    <label for="subscriptionInitialServer">Начальный сервер</label>
+                    <select id="subscriptionInitialServer">
+                      ${state.subscriptionPreview.items.map((item, index) => `<option value="${index}" ${index === (state.subscriptionInitialServer ?? 0) ? 'selected' : ''}>${index + 1}. ${escapeHtml(item.tag || item.address || 'Сервер')} · ${escapeHtml(item.network || 'tcp')}</option>`).join('')}
+                    </select>
+                    <small class="muted">Остальные серверы останутся в подписке.</small>
+                  </div>` : ''}
               </div>
             ` : ''}
             <div class="import-action-bar">

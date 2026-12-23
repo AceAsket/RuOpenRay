@@ -15,14 +15,15 @@ import (
 )
 
 type failoverSettings struct {
-	Enabled          bool   `json:"enabled"`
-	IntervalSec      int    `json:"intervalSec"`
-	FailThreshold    int    `json:"failThreshold"`
-	CooldownSec      int    `json:"cooldownSec"`
-	TargetTag        string `json:"targetTag,omitempty"`
-	ProbeURL         string `json:"probeUrl,omitempty"`
-	TimeoutMs        int    `json:"timeoutMs"`
-	NotifyLowDiskPct int    `json:"notifyLowDiskPct"`
+	Enabled          bool            `json:"enabled"`
+	IntervalSec      int             `json:"intervalSec"`
+	FailThreshold    int             `json:"failThreshold"`
+	CooldownSec      int             `json:"cooldownSec"`
+	TargetTag        string          `json:"targetTag,omitempty"`
+	ProbeURL         string          `json:"probeUrl,omitempty"`
+	TimeoutMs        int             `json:"timeoutMs"`
+	NotifyLowDiskPct int             `json:"notifyLowDiskPct"`
+	Groups           []failoverGroup `json:"groups,omitempty"`
 }
 
 func defaultFailoverSettings() failoverSettings {
@@ -108,6 +109,8 @@ func (s *serverState) saveFailoverSettings(cfg failoverSettings) error {
 }
 
 func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]any {
+	s.failoverControlMu.Lock()
+	defer s.failoverControlMu.Unlock()
 	prev := s.loadFailoverSettings()
 	next := prev
 	next.Enabled = boolPayload(payload, "enabled", prev.Enabled)
@@ -123,14 +126,57 @@ func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]
 	next.TimeoutMs = number(payload["timeoutMs"], prev.TimeoutMs)
 	next.NotifyLowDiskPct = number(payload["notifyLowDiskPct"], prev.NotifyLowDiskPct)
 	next = normalizeFailoverSettings(next)
+	if raw, ok := payload["groups"]; ok {
+		body, err := json.Marshal(raw)
+		next.Groups = nil
+		if err != nil || raw == nil || json.Unmarshal(body, &next.Groups) != nil {
+			return map[string]any{"ok": false, "error": "Некорректный список групп", "settings": prev}
+		}
+	}
+	if next.Enabled && len(prev.Groups) > 0 && len(next.Groups) == 0 {
+		return map[string]any{"ok": false, "error": "Перед удалением последней группы отключите автопереключение. Иначе начнётся контроль другой подписки.", "settings": prev}
+	}
+	if next.Enabled && len(next.Groups) != 0 {
+		active, err := s.readActiveConfig()
+		if err == nil {
+			err = validateFailoverGroups(active, next.Groups)
+		}
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error(), "settings": prev}
+		}
+		s.failoverMu.Lock()
+		deferCheck := false
+		for tag, h := range s.failoverGroups {
+			if h.Active == "" || h.Active == h.Favorite {
+				continue
+			}
+			kept := false
+			for _, g := range next.Groups {
+				if g.BalancerTag == tag && containsString(g.Reserves, h.Active) {
+					kept = true
+				}
+			}
+			if !kept {
+				deferCheck = true
+				break
+			}
+		}
+		s.failoverMu.Unlock()
+		if deferCheck {
+			return map[string]any{"ok": false, "error": "Дождитесь возврата на фаворита перед удалением активного резерва.", "settings": prev}
+		}
+		next.TargetTag = ""
+	}
 	if _, err := validateExternalURL(next.ProbeURL, false); err != nil {
 		return map[string]any{"ok": false, "error": "некорректный probeUrl: " + err.Error(), "settings": prev}
 	}
 	if err := s.saveFailoverSettings(next); err != nil {
 		return map[string]any{"ok": false, "error": err.Error(), "settings": prev}
 	}
-	if !next.Enabled {
+	if !next.Enabled || !sameFailoverConfig(prev, next) {
 		s.failoverMu.Lock()
+		s.failoverGroups = nil
+		s.failoverLastOK = false
 		s.failoverConsecutiveFails = 0
 		s.failoverLastError = ""
 		s.failoverMu.Unlock()
@@ -149,7 +195,12 @@ func (s *serverState) failoverRuntimeSnapshot() map[string]any {
 	if !s.failoverLastCheckAt.IsZero() {
 		lastCheck = s.failoverLastCheckAt.UTC().Format(time.RFC3339)
 	}
+	groups := make(map[string]groupHealth, len(s.failoverGroups))
+	for key, health := range s.failoverGroups {
+		groups[key] = health
+	}
 	return map[string]any{
+		"groups":           groups,
 		"consecutiveFails": s.failoverConsecutiveFails,
 		"switchesTotal":    s.failoverSwitchesTotal,
 		"lastSwitchAt":     lastSwitch,
@@ -173,6 +224,7 @@ func (s *serverState) failoverSummary() map[string]any {
 	return map[string]any{
 		"enabled":          cfg.Enabled,
 		"targetTag":        cfg.TargetTag,
+		"groups":           rt["groups"],
 		"consecutiveFails": rt["consecutiveFails"],
 		"switchesTotal":    rt["switchesTotal"],
 		"lastOk":           rt["lastOk"],
@@ -204,15 +256,18 @@ func (s *serverState) checkLowDiskAlert(thresholdPct int) {
 }
 
 func (s *serverState) selectFailoverPool(store rsubscription.Store, targetTag string) (int, bool) {
+	hasReserve := func(p rsubscription.Pool) bool {
+		return len(p.Candidates) >= 2 || (p.ActiveMissing && len(p.Candidates) == 1)
+	}
 	if targetTag != "" {
 		idx := rsubscription.FindPoolIndex(store, targetTag)
-		if idx >= 0 && len(store.Pools[idx].Candidates) >= 2 {
+		if idx >= 0 && hasReserve(store.Pools[idx]) {
 			return idx, true
 		}
 		return -1, false
 	}
 	for i, pool := range store.Pools {
-		if len(pool.Candidates) >= 2 {
+		if hasReserve(pool) {
 			return i, true
 		}
 	}
@@ -225,6 +280,9 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	if !cfg.Enabled {
 		return map[string]any{"ok": true, "skipped": true, "reason": "disabled"}
 	}
+	if len(cfg.Groups) > 0 {
+		return s.runGroupChecks(ctx, cfg, probe)
+	}
 	if probe == nil {
 		probe = s.checkSubscriptionCandidateResult
 	}
@@ -234,18 +292,30 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 		s.failoverMu.Lock()
 		s.failoverLastCheckAt = time.Now()
 		s.failoverLastOK = false
-		s.failoverLastError = "нет подписки с резервными кандидатами (>= 2)"
+		s.failoverLastError = "нет подписки с резервными кандидатами"
 		s.failoverMu.Unlock()
 		return map[string]any{"ok": false, "error": "нет подписки с резервными кандидатами"}
 	}
 	pool := store.Pools[poolIndex]
-	activeIdx := rsubscription.NormalizeActive(pool.Active, len(pool.Candidates))
+	activeIdx := pool.Active
+	if pool.ActiveMissing || activeIdx < 0 || activeIdx >= len(pool.Candidates) {
+		activeIdx = -1
+	}
 	activeCfg, err := s.readActiveConfig()
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	outbounds := asArray(activeCfg["outbounds"])
 	currentOutbound := activeOutboundByTag(outbounds, pool.Tag)
+	if currentOutbound == nil {
+		s.failoverMu.Lock()
+		s.failoverLastCheckAt = time.Now()
+		s.failoverLastOK = false
+		s.failoverLastError = "выход подписки отсутствует в активной конфигурации Xray"
+		s.failoverConsecutiveFails = 0
+		s.failoverMu.Unlock()
+		return map[string]any{"ok": false, "skipped": true, "reason": "outbound-missing"}
+	}
 	opts := subscriptionCandidateCheckOptions{
 		mode:      "http",
 		probeURL:  cfg.ProbeURL,
@@ -253,8 +323,9 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 		attempts:  2,
 		robust:    false,
 	}
-	activeCandidate := cloneSubscriptionOutbound(pool.Candidates[activeIdx], currentOutbound, fmt.Sprint(pool.Candidates[activeIdx]["tag"]))
-	checkRes := probe(ctx, activeIdx, activeCandidate, outbounds, opts)
+	// A scheduled refresh changes the pool, but does not apply a new outbound.
+	// Probe the actual configuration, even if the provider removed this entry.
+	checkRes := probe(ctx, activeIdx, currentOutbound, outbounds, opts)
 	now := time.Now()
 	if checkRes["ok"] == true {
 		s.failoverMu.Lock()
@@ -285,11 +356,14 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	}
 
 	selected := -1
-	for step := 1; step < len(pool.Candidates); step++ {
+	for step := 1; step <= len(pool.Candidates); step++ {
 		if ctx.Err() != nil {
 			return map[string]any{"ok": false, "error": ctx.Err().Error()}
 		}
 		idx := (activeIdx + step) % len(pool.Candidates)
+		if idx == activeIdx {
+			break
+		}
 		cand := cloneSubscriptionOutbound(pool.Candidates[idx], currentOutbound, fmt.Sprint(pool.Candidates[idx]["tag"]))
 		res := probe(ctx, idx, cand, outbounds, opts)
 		if res["ok"] == true {
@@ -309,7 +383,7 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	}
 	defer unlock()
 
-	if s.loadFailoverSettings() != cfg || ctx.Err() != nil {
+	if !sameFailoverConfig(s.loadFailoverSettings(), cfg) || ctx.Err() != nil {
 		return map[string]any{"ok": true, "skipped": true, "reason": "settings-changed-or-canceled"}
 	}
 	latestCfg, store, poolIndex, cfgErr := s.checkedSubscriptionState(pool, outbounds)
@@ -412,7 +486,7 @@ func (s *serverState) startFailoverWatchdog(ctx context.Context) {
 					}
 					continue
 				}
-				if !lastRun.IsZero() && now.Sub(lastRun) < time.Duration(cfg.IntervalSec)*time.Second {
+				if !lastRun.IsZero() && now.Sub(lastRun)+time.Second < time.Duration(cfg.IntervalSec)*time.Second {
 					continue
 				}
 				lastRun = now

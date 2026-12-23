@@ -467,13 +467,14 @@ func (s *serverState) subscriptionPayloadFromURL(rawURL string, userAgent string
 	return fetched, nil
 }
 
-func sameSubscriptionCandidate(a map[string]any, b map[string]any) bool {
-	left := rproxy.OutboundSummary(a)
-	right := rproxy.OutboundSummary(b)
-	if fmt.Sprint(left["tag"]) != "" && fmt.Sprint(left["tag"]) == fmt.Sprint(right["tag"]) {
-		return true
-	}
-	return fmt.Sprint(left["address"]) == fmt.Sprint(right["address"]) && fmt.Sprint(left["port"]) == fmt.Sprint(right["port"])
+// Several logical exits can share a host and port. Never let the first
+// matching endpoint override a unique provider tag later in the feed.
+func subscriptionEndpointMatch(left, right map[string]any) bool {
+	a, b := rproxy.OutboundSummary(left), rproxy.OutboundSummary(right)
+	host := stringValue(a["address"])
+	port := number(a["port"], 0)
+	return host != "" && port > 0 && host == stringValue(b["address"]) &&
+		port == number(b["port"], 0) && stringValue(left["protocol"]) == stringValue(right["protocol"])
 }
 
 type subscriptionActivePreserveResult struct {
@@ -483,19 +484,55 @@ type subscriptionActivePreserveResult struct {
 }
 
 func preserveSubscriptionActive(previous rsubscription.Pool, candidates []map[string]any) subscriptionActivePreserveResult {
-	if len(candidates) == 0 {
-		return subscriptionActivePreserveResult{active: -1}
+	active := previous.MissingCandidate
+	if !previous.ActiveMissing && previous.Active >= 0 && previous.Active < len(previous.Candidates) {
+		active = previous.Candidates[previous.Active]
 	}
-	if previous.Active >= 0 && previous.Active < len(previous.Candidates) {
-		active := previous.Candidates[previous.Active]
-		for index, candidate := range candidates {
-			if sameSubscriptionCandidate(active, candidate) {
-				return subscriptionActivePreserveResult{active: index, preserved: true}
+	if active == nil {
+		if previous.ActiveMissing || len(candidates) == 0 {
+			return subscriptionActivePreserveResult{active: -1}
+		}
+		return subscriptionActivePreserveResult{active: rsubscription.NormalizeActive(previous.Active, len(candidates)), preserved: true}
+	}
+
+	missing := subscriptionActivePreserveResult{active: -1, missingCandidate: active}
+	if tag := trimmedPayloadString(active, "tag"); tag != "" {
+		match := -1
+		for i, candidate := range candidates {
+			if trimmedPayloadString(candidate, "tag") == tag {
+				if match >= 0 {
+					return missing
+				}
+				match = i
 			}
 		}
-		return subscriptionActivePreserveResult{active: -1, missingCandidate: active}
+		if match >= 0 {
+			return subscriptionActivePreserveResult{active: match, preserved: true}
+		}
 	}
-	return subscriptionActivePreserveResult{active: rsubscription.NormalizeActive(previous.Active, len(candidates)), preserved: true}
+
+	// Allow a rename only for a one-to-one endpoint in both snapshots.
+	if previous.ActiveMissing {
+		return missing
+	}
+	for i, candidate := range previous.Candidates {
+		if i != previous.Active && subscriptionEndpointMatch(active, candidate) {
+			return missing
+		}
+	}
+	match := -1
+	for i, candidate := range candidates {
+		if subscriptionEndpointMatch(active, candidate) {
+			if match >= 0 {
+				return missing
+			}
+			match = i
+		}
+	}
+	if match < 0 {
+		return missing
+	}
+	return subscriptionActivePreserveResult{active: match, preserved: true}
 }
 
 func (s *serverState) refreshSubscriptionPoolInStore(store rsubscription.Store, poolIndex int, overrideURL string) (rsubscription.Store, map[string]any) {

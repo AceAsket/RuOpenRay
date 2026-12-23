@@ -152,6 +152,12 @@ body[data-theme] :is(.profile-edit-dialog, .server-edit-dialog) .form-row {
 }
 
 /* Import choices are independent form sections, rather than touching labels. */
+body[data-theme] .import-dialog > .subscription-balancer-options {
+  margin-top: 14px;
+  align-items: start;
+}
+
+body[data-theme] .import-dialog > .subscription-headers-fields + .settings-check,
 body[data-theme] .import-dialog > .settings-check + .settings-check,
 body[data-theme] .import-dialog > .subscription-auth-fields + .settings-check,
 body[data-theme] .import-dialog > .import-action-bar + .preview-box {
@@ -1173,3 +1179,11 @@ body[data-theme] .subscription-quota-track.warn i {
 body[data-theme] .subscription-quota-track.bad i {
   background: var(--bad, #dc2626);
 }
+.vpn-groups,.vpn-group{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.vpn-groups{margin:18px 0}
+.vpn-groups :is(h3,h4,p){margin:0}
+.vpn-group{padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.vpn-group-choice{display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;gap:8px}
+.vpn-group-choice select{width:100%;min-width:0;text-overflow:ellipsis}
+.vpn-group small,.vpn-groups p{color:var(--muted)}
+@media(max-width:540px){.vpn-group-choice{grid-template-columns:minmax(0,1fr)}}

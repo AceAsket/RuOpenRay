@@ -252,6 +252,37 @@ curl -s http://192.168.1.1:9090/api/outbounds/check \
 `POST /api/subscriptions/check-candidate`. Автоподбор подписки проверяет трафик
 через Xray перед переключением.
 
+## Резервирование нескольких групп
+
+В `POST /api/settings/failover` параметр `groups` включает управление
+балансировщиками через локальный `RoutingService`. Пример для двух групп
+с общими резервными выходами
+
+```json
+{
+  "enabled": true,
+  "intervalSec": 30,
+  "failThreshold": 3,
+  "groups": [
+    {"balancerTag":"group-a","reserves":["backup-1","backup-2","backup-3"]},
+    {"balancerTag":"group-b","reserves":["backup-1","backup-2","backup-3"]}
+  ]
+}
+```
+
+Фаворит определяется по единственному точному селектору балансировщика
+`random` без `fallbackTag`. Допускается до восьми групп и до восьми
+резервов в каждой. Порядок задаётся массивом `reserves`. После 300 секунд
+успешных проверок фаворита панель снимает временное переназначение.
+`GET /api/settings/failover` возвращает в `runtime.groups` состояние по
+тегам групп, включая `active`, `favorite`, `favoriteOk`, `stableSec`,
+`consecutiveFails`, `switchesTotal`, `checkedAt` и при ошибке `lastError`.
+
+При отсутствии поля `groups` в запросе сохраняется прежний список. Для
+перехода в режим одной подписки отправьте `enabled: false` и `groups: []`,
+затем укажите `targetTag` и включите контроль. Параметр `cooldownSec`
+используется только в режиме одной подписки.
+
 ## Диагностика TLS и обслуживание
 
 `POST /api/diagnostics/tls-stability` принимает HTTPS `target`, существующий
