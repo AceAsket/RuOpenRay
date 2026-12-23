@@ -35,7 +35,7 @@ func (s *serverState) geoSchedule() map[string]any {
 	return saved
 }
 
-func (s *serverState) saveGeoSchedule(payload map[string]any) map[string]any {
+func (s *serverState) buildGeoSchedule(payload map[string]any) (map[string]any, string) {
 	presets := stringList(payload["presets"])
 	if len(presets) == 0 {
 		if preset := strings.TrimSpace(fmt.Sprint(payload["preset"])); preset != "" && preset != "<nil>" {
@@ -73,6 +73,12 @@ func (s *serverState) saveGeoSchedule(payload map[string]any) map[string]any {
 		env := s.maintenanceEnvironment()
 		line = fmt.Sprintf("%d %d * * %s %s %s --geo-update-scheduled >/tmp/ruopenray-geo-update.log 2>&1 %s", minute, hour, dow, env, geodata.ShellQuote(binary), marker)
 	}
+	return schedule, line
+}
+
+func (s *serverState) saveGeoSchedule(payload map[string]any) map[string]any {
+	const marker = "# RuOpenRay geo update"
+	schedule, line := s.buildGeoSchedule(payload)
 	cron := saveCronSchedule(s.geoSchedulePath(), schedule, marker, line)
 	return map[string]any{"ok": cron["ok"], "schedule": s.geoSchedule(), "cron": cron, "status": s.geoStatus(), "stdout": cron["stdout"], "stderr": cron["stderr"]}
 }
