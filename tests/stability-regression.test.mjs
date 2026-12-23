@@ -13,6 +13,7 @@ import { createFirewallModel } from '../cmd/ruopenray-ui/web/firewall-model.js';
 import { createDiagnosticsDomainView } from '../cmd/ruopenray-ui/web/diagnostics-domain-view.js';
 import { maskPrivateView } from '../cmd/ruopenray-ui/web/privacy-view.js';
 import { createSettingsView } from '../cmd/ruopenray-ui/web/settings-view.js';
+import { createGeoView } from '../cmd/ruopenray-ui/web/geo-view.js';
 
 test('explicit UDP requires a stable compatible Xray, bare IPv6 checks use brackets', () => {
   const model = createDnsModel({ state: {} });
@@ -206,4 +207,23 @@ test('routeRuleKey does not mutate legacy routeNames while both rules resolve th
   assert.equal(model.routeRuleName(b), 'LegacyLabel');
   assert.equal(Object.hasOwn(state.routeNames, legacy), true);
   assert.equal(Object.keys(state.routeNames).length, 1);
+});
+
+test('geoPanel renders skipUnusedGeoip toggle state from geoSkipUnusedGeoip', () => {
+  const state = {
+    geoStatus: { presets: [], files: [], disk: {}, storage: {}, audit: {} },
+    geoBasePreset: 'loyalsoldier',
+    geoExtraPresets: [],
+    geoCustomSources: [],
+    geoCustomSourceIds: [],
+    geoUserLists: [],
+    geoScheduleEnabled: true,
+    geoScheduleInterval: 'daily',
+    geoScheduleWeekday: '0',
+    geoScheduleTime: '04:30',
+    geoSkipUnusedGeoip: true
+  };
+  const { geoPanel } = createGeoView({ state, escapeHtml: String, stat: () => '' });
+  const html = geoPanel();
+  assert.match(html, /id="geoSkipUnusedGeoip"[^>]*checked/);
 });

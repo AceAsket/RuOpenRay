@@ -533,6 +533,7 @@ export function createRuntimeController({
           state.geoScheduleWeekday = String(schedule.weekday ?? '0');
           state.geoScheduleTime = schedule.time || '04:20';
           state.geoBackup = schedule.backup !== false;
+          state.geoSkipUnusedGeoip = Boolean(schedule.skipUnusedGeoip);
           const scheduledPresets = Array.isArray(schedule.presets) ? schedule.presets : [schedule.preset || 'loyalsoldier'];
           const presetList = Array.isArray(geo?.presets) ? geo.presets : [];
           const base = scheduledPresets.find((id) => presetList.find((preset) => preset.id === id && !['extra-geosite', 'extra-geoip'].includes(preset.mode))) || 'loyalsoldier';

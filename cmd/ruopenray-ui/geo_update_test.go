@@ -115,6 +115,25 @@ func TestGeoUpdateSkipsUnusedGeoip(t *testing.T) {
 	}
 }
 
+func TestGeoSchedulePreservesSkipUnusedGeoipWhenOmitted(t *testing.T) {
+	s := reliabilityState(t)
+	seed := []byte(`{"enabled":false,"interval":"daily","weekday":"0","time":"04:30","preset":"loyalsoldier","presets":["loyalsoldier"],"customSourceIds":[],"backup":false,"skipUnusedGeoip":true}`)
+	if err := os.WriteFile(s.geoSchedulePath(), seed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := s.saveGeoSchedule(map[string]any{"enabled": false, "interval": "daily", "time": "04:30", "presets": []string{"loyalsoldier"}})
+	if res["ok"] != true {
+		t.Fatalf("saveGeoSchedule failed: %#v", res)
+	}
+	if s.geoSchedule()["skipUnusedGeoip"] != true {
+		t.Fatalf("expected skipUnusedGeoip preserved as true, got %#v", s.geoSchedule()["skipUnusedGeoip"])
+	}
+	resOff := s.saveGeoSchedule(map[string]any{"enabled": false, "interval": "daily", "time": "04:30", "presets": []string{"loyalsoldier"}, "skipUnusedGeoip": false})
+	if resOff["ok"] != true || s.geoSchedule()["skipUnusedGeoip"] != false {
+		t.Fatalf("expected explicit false to clear skipUnusedGeoip, got %#v", s.geoSchedule()["skipUnusedGeoip"])
+	}
+}
+
 func TestExtraGeoPresetUsesSavedDownloadURL(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		name := "current editor"

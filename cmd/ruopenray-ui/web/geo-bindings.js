@@ -181,6 +181,9 @@ export function bindGeoControls({
   document.querySelector('#geoScheduleEnabled')?.addEventListener('change', (event) => {
     state.geoScheduleEnabled = event.target.checked;
   });
+  document.querySelector('#geoSkipUnusedGeoip')?.addEventListener('change', (event) => {
+    state.geoSkipUnusedGeoip = event.target.checked;
+  });
   document.querySelector('#geoScheduleInterval')?.addEventListener('change', (event) => {
     state.geoScheduleInterval = event.target.value;
     render();

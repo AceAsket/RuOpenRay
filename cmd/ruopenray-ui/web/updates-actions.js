@@ -141,7 +141,8 @@ export function createUpdatesActions({
           customSourceIds: state.geoCustomSourceIds,
           geoipUrl: state.geoipUrl,
           geositeUrl: state.geositeUrl,
-          backup: state.geoBackup
+          backup: state.geoBackup,
+          skipUnusedGeoip: Boolean(state.geoSkipUnusedGeoip)
         })
       });
       state.geoUpdate = result;
@@ -191,7 +192,8 @@ export function createUpdatesActions({
         customSourceIds: state.geoCustomSourceIds,
         geoipUrl: state.geoipUrl,
         geositeUrl: state.geositeUrl,
-        backup: state.geoBackup
+        backup: state.geoBackup,
+        skipUnusedGeoip: Boolean(state.geoSkipUnusedGeoip)
       })
     });
     state.geoUpdate = result;

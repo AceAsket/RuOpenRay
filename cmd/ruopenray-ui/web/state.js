@@ -152,6 +152,7 @@ export function createInitialState() {
   geoBasePreset: 'nidelon',
   geoExtraPresets: [],
   geoBackup: false,
+  geoSkipUnusedGeoip: false,
   geoScheduleLoaded: false,
   geoScheduleEnabled: false,
   geoScheduleInterval: 'weekly',

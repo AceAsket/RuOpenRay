@@ -776,6 +776,10 @@ function geoPanel() {
           <input id="geoScheduleEnabled" type="checkbox" ${state.geoScheduleEnabled ? 'checked' : ''} />
           <span>Обновлять выбранные geo-файлы автоматически</span>
         </label>
+        <label class="toggle-row">
+          <input id="geoSkipUnusedGeoip" type="checkbox" ${state.geoSkipUnusedGeoip ? 'checked' : ''} />
+          <span>Пропускать geoip.dat, если в правилах и firewall нет geoip:*</span>
+        </label>
         <div class="geo-schedule-grid">
           <div class="form-row">
             <label>Период</label>
