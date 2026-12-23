@@ -296,7 +296,7 @@ func (s *serverState) runP2PUDPGuardTick(cfg p2pUDPGuardConfig) map[string]any {
 	if len(elems) == 0 {
 		return result
 	}
-	res := runTimeout(5*time.Second, "nft", "add", "element", "inet", "ruopenray", "p2p_udp_bypass4", "{ " + strings.Join(elems, ", ") + " }")
+	res := runTimeout(5*time.Second, "nft", "add", "element", "inet", "ruopenray", "p2p_udp_bypass4", fmt.Sprintf("{ %s }", strings.Join(elems, ", ")))
 	if res["ok"] != true {
 		result["ok"] = false
 		result["error"] = cleanPayloadString(res, "stderr")
