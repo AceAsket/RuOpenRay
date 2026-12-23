@@ -436,3 +436,25 @@ func TestNativeNftSanitizesInterfacePortsIPsAndMetaDomains(t *testing.T) {
 		t.Fatalf("unsanitized values leaked into nft:\n%s", body)
 	}
 }
+
+func TestNativeNftRedirectKillSwitch6UsesFilterChain(t *testing.T) {
+	body, _ := NativeNft(map[string]any{
+		"routerMode":           "redirect",
+		"lanInterface":         "br-lan",
+		"killSwitch":           true,
+		"killSwitchDomainMode": "nftset",
+		"killSwitchDomains":    []any{"example.org"},
+	})
+	preIdx := strings.Index(body, "chain prerouting {")
+	ksIdx := strings.Index(body, "chain killswitch6 {")
+	dropIdx := strings.Index(body, "ip6 daddr @killswitch6 counter drop")
+	if preIdx < 0 || ksIdx <= preIdx || dropIdx <= ksIdx {
+		t.Fatalf("expected killswitch6 drop in dedicated filter chain after nat prerouting:\n%s", body)
+	}
+	if !strings.Contains(body[ksIdx:], "type filter hook prerouting priority mangle - 5; policy accept;") {
+		t.Fatalf("chain killswitch6 must use filter hook:\n%s", body)
+	}
+	if strings.Contains(body[preIdx:ksIdx], "ip6 daddr @killswitch6") {
+		t.Fatalf("nat prerouting must not contain killswitch6 drop:\n%s", body)
+	}
+}

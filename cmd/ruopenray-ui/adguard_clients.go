@@ -582,11 +582,18 @@ func waitDNSPortReady(host string, port int, timeout time.Duration) bool {
 	return false
 }
 
-func reloadFirewallPreservingRuOpenRay() error {
-	hadRuOpenRay := false
-	if commandExists("nft") {
-		hadRuOpenRay = runTimeout(3*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")["ok"] == true
+func hasRuOpenRayNftTable() bool {
+	if !commandExists("nft") {
+		return false
 	}
+	return runTimeout(3*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")["ok"] == true
+}
+
+func reloadFirewallPreservingRuOpenRay() error {
+	return reloadFirewallPreservingRuOpenRayWith(hasRuOpenRayNftTable())
+}
+
+func reloadFirewallPreservingRuOpenRayWith(hadRuOpenRay bool) error {
 	var reloadRes map[string]any
 	if _, err := os.Stat("/etc/init.d/firewall"); err == nil {
 		reloadRes = runTimeout(15*time.Second, "/etc/init.d/firewall", "reload")
@@ -602,7 +609,7 @@ func reloadFirewallPreservingRuOpenRay() error {
 		if runTimeout(3*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")["ok"] != true {
 			if _, err := os.Stat(ruOpenRayFirewallNftPath); err == nil {
 				for _, args := range [][]string{{"-c", "-f", ruOpenRayFirewallNftPath}, {"-f", ruOpenRayFirewallNftPath}} {
-					if r := runTimeout(5*time.Second, "nft", args...); r["ok"] != true {
+					if r := runTimeout(15*time.Second, "nft", args...); r["ok"] != true {
 						return fmt.Errorf("nft: %v", r["stderr"])
 					}
 				}

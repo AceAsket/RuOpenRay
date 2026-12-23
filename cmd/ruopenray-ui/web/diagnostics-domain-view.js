@@ -232,7 +232,7 @@ function diagnosticsDomainView() {
             <span>${item.devices.size || 'нет'} устройств · ${escapeHtml([...item.protocols].join('/') || 'protocol ?')} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
           </div>
           <em>${item.hits} событий</em>
-          <button class="btn secondary" data-domain-to-route="${escapeHtml(state.privacyMode ? 'Домен' : item.host)}">В правило</button>
+          <button class="btn secondary" data-domain-to-route="${escapeHtml(item.host)}">В правило</button>
         </article>`).join('') : rows.map(({ info, index }) => `<article class="diagnostic-row">
           <div>
             <strong>${escapeHtml(info.value)}</strong>
@@ -608,7 +608,7 @@ function domainMonitorRowsHtml(monitored, fallbackRows, rows, eventsList = null)
       <span>${item.devices.size || 'нет'} устройств · ${escapeHtml([...item.protocols].join('/') || 'protocol ?')} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
     </div>
     <em>${item.hits} событий</em>
-    <button class="btn secondary" data-domain-to-route="${escapeHtml(state.privacyMode ? 'Домен' : item.host)}">В правило</button>
+    <button class="btn secondary" data-domain-to-route="${escapeHtml(item.host)}">В правило</button>
   </article>`).join('') : rows.map(({ info, index }) => `<article class="diagnostic-row">
     <div>
       <strong>${escapeHtml(info.value)}</strong>

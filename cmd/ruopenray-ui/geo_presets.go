@@ -123,9 +123,13 @@ func (s *serverState) geoPresets() []map[string]any {
 			}
 		}
 		// Older editors stored the changed URL in "url" and left
-		// "geositeUrl" set to the original value for extra DAT files.
-		if legacyURL, _ := override["url"].(string); merged["mode"] == "extra-geosite" && legacyURL != "" {
-			merged["geositeUrl"] = legacyURL
+		// "geositeUrl"/"geoipUrl" set to the original value for extra DAT files.
+		if legacyURL, _ := override["url"].(string); legacyURL != "" {
+			if merged["mode"] == "extra-geosite" {
+				merged["geositeUrl"] = legacyURL
+			} else if merged["mode"] == "extra-geoip" {
+				merged["geoipUrl"] = legacyURL
+			}
 		}
 		if enabled, ok := override["enabled"].(bool); ok {
 			merged["enabled"] = enabled

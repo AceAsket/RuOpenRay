@@ -400,7 +400,7 @@ func waitManagedXray(cfg map[string]any, budget, poll time.Duration, status func
 			if udp != "" && waiting == "" && !managedDNSUDPReady(pid, udp, udpPort) {
 				waiting = "UDP " + udp
 			}
-			if waiting == "" && time.Now().Before(deadline) {
+			if waiting == "" {
 				return map[string]any{"ok": true, "pid": now["pid"]}
 			}
 		}

@@ -195,7 +195,9 @@ func checkDownloadStorage(dir string, length, limit int64, existing string) erro
 		return fmt.Errorf("размер файла превышает лимит %d байт", limit)
 	}
 	if length < 0 {
-		length = limit
+		// Content-Length is unknown (chunked); require baseline free space and
+		// let io.LimitReader + disk writes enforce the actual upper bound.
+		length = 0
 	}
 	need := uint64(length) + minGeoUpdateFreeBytes
 	if existing != "" {

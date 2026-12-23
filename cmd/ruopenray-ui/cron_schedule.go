@@ -26,6 +26,9 @@ func saveCronSchedule(path string, schedule map[string]any, marker, line string)
 		err = writeFileAtomic(path, data, 0600)
 	} else {
 		err = updateCrontab("/etc/crontabs/root", path, data, marker, line, func() error {
+			if _, statErr := os.Stat("/etc/init.d/cron"); os.IsNotExist(statErr) {
+				return nil
+			}
 			r := runTimeout(10*time.Second, "/etc/init.d/cron", "restart")
 			if r["ok"] != true {
 				return fmt.Errorf("не удалось перезапустить cron: %v", r["stderr"])
@@ -80,7 +83,11 @@ func updateCrontab(tab, path string, data []byte, marker, line string, restart f
 		return errors.Join(err, restore(path, before))
 	}
 	if err := restart(); err != nil {
-		return errors.Join(err, restore(tab, original), restore(path, before), restart())
+		var rbRestartErr error
+		if !errors.Is(err, os.ErrNotExist) {
+			rbRestartErr = restart()
+		}
+		return errors.Join(err, restore(tab, original), restore(path, before), rbRestartErr)
 	}
 	return nil
 }

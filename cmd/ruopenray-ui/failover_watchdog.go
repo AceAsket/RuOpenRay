@@ -146,7 +146,7 @@ func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]
 			return map[string]any{"ok": false, "error": err.Error(), "settings": prev}
 		}
 	}
-	if len(prev.Groups) > 0 {
+	if next.Enabled && len(prev.Groups) > 0 {
 		s.failoverMu.Lock()
 		removesActive := false
 		for tag, h := range s.failoverGroups {

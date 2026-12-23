@@ -165,13 +165,12 @@ func (s *serverState) serverModeAWGRuntimeApply(payload map[string]any) map[stri
 	if conflicts := serverModeAWGRouteConflicts(mode, fmt.Sprint(routes["stdout"]), ownedInterfaces); len(conflicts) > 0 {
 		return map[string]any{"ok": false, "error": "Подсеть AWG конфликтует с существующей сетью роутера.", "errors": conflicts, "plan": plan, "status": s.serverModeAWGRuntimeStatus(mode)}
 	}
-	if err := s.saveServerModeConfig(mode); err != nil {
-		return map[string]any{"ok": false, "error": err.Error(), "plan": plan}
-	}
-
 	backup := s.backupFirewallUCI("server-mode-awg-runtime")
 	if backup["ok"] != true {
 		return map[string]any{"ok": false, "error": firstNonEmpty(trimmedPayloadString(backup, "error"), "Не удалось сохранить копию firewall"), "backup": backup}
+	}
+	if err := s.saveServerModeConfig(mode); err != nil {
+		return map[string]any{"ok": false, "error": err.Error(), "plan": plan, "backup": backup}
 	}
 	steps := []map[string]any{}
 	serviceBody := serverModeAWGServiceScript(s.serverModeAWGRuntimeDir())

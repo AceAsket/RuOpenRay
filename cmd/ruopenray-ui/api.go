@@ -222,6 +222,9 @@ func readJSON(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
 func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if recovered == http.ErrAbortHandler {
+				panic(recovered)
+			}
 			writeJSON(w, 500, map[string]any{"ok": false, "error": fmt.Sprint(recovered)})
 		}
 	}()

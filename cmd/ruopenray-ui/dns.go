@@ -68,7 +68,7 @@ func (s *serverState) lanDNSUpstreamStatus(plan map[string]any) map[string]any {
 	allServers := dnsmasqServerList()
 	var servers []string
 	for _, server := range allServers {
-		if !strings.HasPrefix(server, "/") {
+		if !strings.HasPrefix(server, "/") || strings.HasPrefix(server, "/#/") {
 			servers = append(servers, server)
 		}
 	}
@@ -506,6 +506,7 @@ func parseAdGuardHomeConfig(body string) (string, int, []string) {
 			inDNS = true
 			dnsIndent = indent
 			inUpstreams = false
+			inBindHosts = false
 			continue
 		}
 		if inDNS && indent <= dnsIndent && strings.HasSuffix(trimmed, ":") {
@@ -525,10 +526,13 @@ func parseAdGuardHomeConfig(body string) (string, int, []string) {
 			}
 		}
 		if strings.HasPrefix(trimmed, "bind_host:") {
+			inBindHosts = false
+			inUpstreams = false
 			bindHost = cleanYAMLScalar(strings.TrimPrefix(trimmed, "bind_host:"))
 			continue
 		}
 		if strings.HasPrefix(trimmed, "bind_hosts:") {
+			inUpstreams = false
 			if values, ok := inlineDNSValues(strings.TrimPrefix(trimmed, "bind_hosts:")); ok {
 				if len(values) > 0 {
 					bindHost = values[0]
@@ -541,10 +545,13 @@ func parseAdGuardHomeConfig(body string) (string, int, []string) {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "port:") {
+			inBindHosts = false
+			inUpstreams = false
 			port = number(cleanYAMLScalar(strings.TrimPrefix(trimmed, "port:")), 0)
 			continue
 		}
 		if strings.HasPrefix(trimmed, "upstream_dns:") {
+			inBindHosts = false
 			if values, ok := inlineDNSValues(strings.TrimPrefix(trimmed, "upstream_dns:")); ok {
 				upstreams = append(upstreams, values...)
 				inUpstreams = false
@@ -571,17 +578,7 @@ func parseAdGuardHomeConfig(body string) (string, int, []string) {
 }
 
 func inlineDNSValues(s string) ([]string, bool) {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {
-		return nil, false
-	}
-	var values []string
-	for _, v := range strings.Split(s[1:len(s)-1], ",") {
-		if value := cleanYAMLScalar(v); value != "" {
-			values = append(values, value)
-		}
-	}
-	return values, true
+	return parseYAMLInlineList(s)
 }
 
 func cleanYAMLScalar(value string) string {
@@ -1043,7 +1040,11 @@ func (s *serverState) guardXrayDNSPortBeforeStart() map[string]any {
 	newTarget := fmt.Sprintf("%s#%d", host, nextPort)
 	written, readErr := os.ReadFile(s.cfg.ActiveConfig)
 	if readErr != nil {
-		return map[string]any{"ok": false, "stderr": readErr.Error(), "rollbackError": fmt.Sprint(s.restoreSubscriptionConfig(backup))}
+		resp := map[string]any{"ok": false, "stderr": readErr.Error()}
+		if rbErr := s.restoreSubscriptionConfig(backup); rbErr != nil {
+			resp["rollbackError"] = rbErr.Error()
+		}
+		return resp
 	}
 	dnsmasq := s.repointDnsmasqTarget(oldTarget, newTarget)
 	dnsmasqOK := dnsmasq["ok"] == true

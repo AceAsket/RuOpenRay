@@ -709,7 +709,42 @@ func (s *serverState) rollbackAmneziaPolicy(payload map[string]any) map[string]a
 	}
 	var routeNftsetSteps []map[string]any
 	if firewallResult["skipped"] == true {
-		routeNftsetSteps = applyFirewallDNSMasqProtection(map[string]any{})
+		if body, err := os.ReadFile(ruOpenRayFirewallNftPath); err == nil {
+			saved := s.savedFirewallPayload(string(body))
+			saved["amneziaPolicyIps"] = []string{}
+			saved["amneziaPolicyDomains"] = []string{}
+			saved["amneziaPolicyMark"] = ""
+			routeNftsetSteps = applyFirewallDNSMasqProtection(saved)
+		} else if os.IsNotExist(err) {
+			if path, pathErr := dnsDropinPath(); pathErr == nil {
+				if prev, readErr := os.ReadFile(path); readErr == nil {
+					var keep []string
+					changed := false
+					for _, line := range strings.Split(strings.TrimSuffix(string(prev), "\n"), "\n") {
+						if strings.Contains(line, "#inet#ruopenray#amnezia4") {
+							changed = true
+							continue
+						}
+						if line != "" {
+							keep = append(keep, line)
+						}
+					}
+					if changed {
+						next := ""
+						if len(keep) > 0 {
+							next = strings.Join(keep, "\n") + "\n"
+						}
+						if _, writeErr := writeDNSDropin(next); writeErr != nil {
+							routeNftsetSteps = []map[string]any{{"ok": false, "stderr": writeErr.Error()}}
+						} else if commandExists("uci") {
+							if _, statErr := os.Stat("/etc/init.d/dnsmasq"); statErr == nil {
+								routeNftsetSteps = []map[string]any{runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart")}
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 	s.clearAmneziaCache()
 	status := s.amneziaStatus()

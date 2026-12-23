@@ -81,7 +81,7 @@ func (t *dhcpEdit) command(cmd []string) map[string]any {
 				return option
 			}
 			for _, v := range strings.Fields(fmt.Sprint(option["stdout"])) {
-				if strings.HasPrefix(v, "/") {
+				if strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "/#/") {
 					preserve = append(preserve, v)
 				}
 			}

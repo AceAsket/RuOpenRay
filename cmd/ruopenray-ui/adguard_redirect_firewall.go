@@ -92,7 +92,11 @@ func applyAdGuardClientFirewallRule(enabled bool, lanIP string, port int) (func(
 			name += "_forward"
 		}
 		if enabled {
-			settings := []string{"=rule", ".name=RuOpenRay DNS IPv6", ".src=lan", ".dest_port=53", ".proto=tcp udp", ".target=DROP", ".family=ipv6", ".enabled=1"}
+			target := ".target=REJECT"
+			if forward {
+				target = ".target=DROP"
+			}
+			settings := []string{"=rule", ".name=RuOpenRay DNS IPv6", ".src=lan", ".dest_port=53", ".proto=tcp udp", target, ".family=ipv6", ".enabled=1"}
 			if forward {
 				settings = append(settings, ".dest=*")
 			}
@@ -120,13 +124,14 @@ func applyAdGuardClientFirewallRule(enabled bool, lanIP string, port int) (func(
 	if err = replaceFirewallFile(path, before, next, info.Mode().Perm()); err != nil {
 		return nil, err
 	}
+	hadRuOpenRay := hasRuOpenRayNftTable()
 	undo := func() error {
 		if err := replaceFirewallFile(path, next, before, info.Mode().Perm()); err != nil {
 			return err
 		}
-		return reloadFirewallPreservingRuOpenRay()
+		return reloadFirewallPreservingRuOpenRayWith(hadRuOpenRay)
 	}
-	err = reloadFirewallPreservingRuOpenRay()
+	err = reloadFirewallPreservingRuOpenRayWith(hadRuOpenRay)
 	if err == nil && commandExists("fw4") {
 		active, checkErr := liveAdGuardRedirect()
 		if checkErr != nil {

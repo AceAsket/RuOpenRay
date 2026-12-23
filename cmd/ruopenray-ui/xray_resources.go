@@ -64,10 +64,9 @@ func configureXrayLimits(path string) error {
 		return err
 	}
 	s = strings.Replace(s, asset, `# RuOpenRay resource limits
-	config_load ruopenray-ui
-	config_get xray_mem main xray_memlimit 96MiB
-	config_get xray_gc main xray_gc 60
-	config_get xray_fd main xray_nofile 8192
+	xray_mem="$(uci -q get ruopenray-ui.main.xray_memlimit 2>/dev/null || true)"; case "$xray_mem" in ''|*[[:space:]]*) xray_mem="96MiB" ;; esac
+	xray_gc="$(uci -q get ruopenray-ui.main.xray_gc 2>/dev/null || true)"; case "$xray_gc" in ''|*[[:space:]]*) xray_gc="60" ;; esac
+	xray_fd="$(uci -q get ruopenray-ui.main.xray_nofile 2>/dev/null || true)"; case "$xray_fd" in ''|*[[:space:]]*) xray_fd="8192" ;; esac
 	procd_set_param env XRAY_LOCATION_ASSET="$datadir" "GOMEMLIMIT=$xray_mem" "GOGC=$xray_gc"`, 1)
 	s = strings.Replace(s, limit, `procd_set_param limits nofile="$xray_fd $xray_fd"`, 1)
 	return writeFileAtomic(path, []byte(s), info.Mode().Perm())
@@ -178,7 +177,7 @@ func pressureCheck(m map[string]any) doctorCheck {
 			status = "warn"
 		}
 	}
-	if number(m["udpInUse"], 0) > 4096 || number(m["oomScore"], 0) >= 700 {
+	if number(m["udpInUse"], 0) > 4096 || number(m["udp6InUse"], 0) > 4096 || number(m["oomScore"], 0) >= 700 {
 		status = "warn"
 	}
 	value := func(k string) string {

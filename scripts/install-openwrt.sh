@@ -559,8 +559,12 @@ prune_binary_backups() {
 		newer=0
 		for other in "$INSTALL_DIR/$APP_NAME".backup-*; do
 			[ -f "$other" ] || continue
-			if [ "$other" -nt "$backup" ] || { [ ! "$backup" -nt "$other" ] && [ "$other" \> "$backup" ]; }; then
-				newer=$((newer + 1))
+			if [ "$other" != "$backup" ]; then
+				if [ -n "$(find "$other" -prune -newer "$backup" 2>/dev/null)" ]; then
+					newer=$((newer + 1))
+				elif [ -z "$(find "$backup" -prune -newer "$other" 2>/dev/null)" ] && LC_ALL=C awk -v a="$backup" -v b="$other" 'BEGIN{exit !(b > a)}'; then
+					newer=$((newer + 1))
+				fi
 			fi
 		done
 		[ "$newer" -lt "$KEEP_BINARY_BACKUPS" ] || rm -f "$backup" || true

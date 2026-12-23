@@ -262,7 +262,7 @@ func (s *serverState) serverModeFirewallApply(payload map[string]any) map[string
 	if value, ok := status["count"].(int); ok {
 		appliedCount = value
 	}
-	if !serverModeStepsOK(steps) || status["ok"] == false || !(appliedCount >= len(rules)) {
+	if !serverModeStepsOK(steps) || mapValue(status["uci"])["ok"] == false || !(appliedCount >= len(rules)) {
 		rollback := restoreServerFirewall(backup)
 		return map[string]any{"ok": false, "error": "Ошибка применения firewall", "steps": steps, "backup": backup, "rollback": rollback, "status": s.serverModeFirewallStatus()}
 	}
@@ -343,7 +343,7 @@ func (s *serverState) serverModeFirewallDisable() map[string]any {
 	}
 	steps = commitServerFirewall(steps)
 	status := s.serverModeFirewallStatus()
-	if !serverModeStepsOK(steps) || status["ok"] == false || !(status["active"] != true) {
+	if !serverModeStepsOK(steps) || mapValue(status["uci"])["ok"] == false || !(status["active"] != true) {
 		rollback := restoreServerFirewall(backup)
 		return map[string]any{"ok": false, "error": "Ошибка применения firewall", "steps": steps, "backup": backup, "rollback": rollback, "status": s.serverModeFirewallStatus()}
 	}
@@ -375,7 +375,16 @@ func commitServerFirewall(steps []map[string]any) []map[string]any {
 }
 func restoreServerFirewall(backup map[string]any) []map[string]any {
 	path := trimmedPayloadString(backup, "path")
-	return []map[string]any{runTimeout(15*time.Second, "sh", "-c", serverModeFirewallRestoreCommand(path)), reloadServerFirewall()}
+	var steps []map[string]any
+	if path == "" {
+		steps = append(steps, serverModeFirewallClearStep(), runTimeout(10*time.Second, "uci", "commit", "firewall"))
+	} else {
+		steps = append(steps, runTimeout(15*time.Second, "sh", "-c", serverModeFirewallRestoreCommand(path)))
+	}
+	if !serverModeStepsOK(steps) {
+		return steps
+	}
+	return append(steps, reloadServerFirewall())
 }
 func serverModeStepsOK(steps []map[string]any) bool {
 	for _, step := range steps {

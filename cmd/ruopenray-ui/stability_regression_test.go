@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -235,7 +237,7 @@ func TestStockXrayLimitsIdempotent(t *testing.T) {
 	}
 	original, _ := os.ReadFile(path + ".ruopenray-original")
 	body, _ := os.ReadFile(path)
-	if string(original) != stock || strings.Count(string(body), "GOMEMLIMIT=") != 1 || !strings.Contains(string(body), "xray_nofile 8192") {
+	if string(original) != stock || strings.Count(string(body), "GOMEMLIMIT=") != 1 || strings.Contains(string(body), "config_load ruopenray-ui") || !strings.Contains(string(body), `xray_fd="8192"`) {
 		t.Fatal(string(body))
 	}
 }
@@ -277,5 +279,64 @@ func TestServerModeTLSUsesValidatedFiles(t *testing.T) {
 	pair := mapValue(asArray(mapValue(stream["tlsSettings"])["certificates"])[0])
 	if pair["keyFile"] != key || pair["certificateFile"] != cert || firstServerModeSNI(inbound) != inbound.TLSServerName {
 		t.Fatal(pair)
+	}
+}
+
+type abortResponseWriter struct {
+	*httptest.ResponseRecorder
+}
+
+func (w abortResponseWriter) Write([]byte) (int, error) {
+	panic(http.ErrAbortHandler)
+}
+
+func TestHandleAPIRepanicErrAbortHandler(t *testing.T) {
+	s := reliabilityState(t)
+	defer func() {
+		if got := recover(); got != http.ErrAbortHandler {
+			t.Fatalf("recover() = %#v, want http.ErrAbortHandler", got)
+		}
+	}()
+	s.handleAPI(abortResponseWriter{ResponseRecorder: httptest.NewRecorder()}, httptest.NewRequest(http.MethodGet, "/api/version", nil))
+}
+
+func TestParseAdGuardHomeConfigInlineCommentAndStateReset(t *testing.T) {
+	body := strings.Join([]string{
+		"dns:",
+		"  bind_hosts: [127.0.0.1] # loopback",
+		"  upstream_dns: [1.1.1.1, 8.8.8.8] # public",
+		"  port: 5353",
+		"  - 9.9.9.9",
+		"  - 1.0.0.1",
+	}, "\n")
+	host, port, upstreams := parseAdGuardHomeConfig(body)
+	if host != "127.0.0.1" || port != 5353 || strings.Join(upstreams, ",") != "1.1.1.1,8.8.8.8" {
+		t.Fatalf("got host=%q port=%d upstreams=%v", host, port, upstreams)
+	}
+}
+
+func TestGeoPresetOverridesLegacyExtraGeoIPURL(t *testing.T) {
+	s := reliabilityState(t)
+	if err := os.MkdirAll(filepath.Dir(s.geoPresetOverridesPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = `{"runetfreedom-ip":{"url":"https://example.org/custom-geoip.dat"}}`
+	if err := os.WriteFile(s.geoPresetOverridesPath(), []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range s.geoPresets() {
+		if p["id"] == "runetfreedom-ip" {
+			if p["geoipUrl"] != "https://example.org/custom-geoip.dat" {
+				t.Fatalf("geoipUrl = %#v", p["geoipUrl"])
+			}
+			return
+		}
+	}
+	t.Fatal("runetfreedom-ip preset missing")
+}
+
+func TestCheckDownloadStorageUnknownLength(t *testing.T) {
+	if err := checkDownloadStorage(t.TempDir(), -1, 1<<50, ""); err != nil {
+		t.Fatalf("chunked download rejected against full cap: %v", err)
 	}
 }

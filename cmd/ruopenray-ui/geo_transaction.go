@@ -304,7 +304,8 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		return map[string]any{"ok": false, "stderr": "Xray не принимает конфигурацию с новыми geo-базами; рабочие файлы сохранены", "test": test}
 	}
 	// The full Xray test covered all referenced DATs, including unchanged links.
-	result["audit"] = stage.geoAuditForConfig(cfg)
+	auditRes := stage.checkGeoAuditInternal(cfg, "active", true)
+	result["audit"] = auditRes["audit"]
 	journalReady := false
 	var backup string
 	if keep {

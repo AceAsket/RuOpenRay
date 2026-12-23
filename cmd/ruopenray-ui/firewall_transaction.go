@@ -320,11 +320,15 @@ func (t *firewallTransaction) rollback() map[string]any {
 		}
 	}
 	// Prepared backups can be renamed even when the filesystem is full.
+	filesOK := true
 	for _, f := range t.files {
-		add(restoreRecoveryFile(recoveryFile{Path: f.path, Backup: f.backup, Existed: f.exists, Mode: f.mode, SHA256: f.sha256}))
+		if restoreErr := restoreRecoveryFile(recoveryFile{Path: f.path, Backup: f.backup, Existed: f.exists, Mode: f.mode, SHA256: f.sha256}); restoreErr != nil {
+			filesOK = false
+			add(restoreErr)
+		}
 	}
 	var err error
-	if t.restoreDNS != nil {
+	if filesOK && t.restoreDNS != nil {
 		add(t.restoreDNS())
 	}
 	tables, tableErr := t.command("nft", "list", "tables")

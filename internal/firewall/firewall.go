@@ -452,12 +452,19 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	if killSwitch {
 		chainLines = append(chainLines, "    fib daddr type local return")
 	}
+	redirectKillSwitch6 := false
 	if !killSwitchSelectedModeEmpty && killSwitch && (len(killSwitchIPs) > 0 || (len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset")) {
 		if len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset" {
 			// IPv4 device selectors cannot identify a client's SLAAC addresses.
 			// Fail closed on protected AAAA answers for the LAN.
 			setLines = append(setLines, "  set killswitch6 { type ipv6_addr; flags interval; }")
-			chainLines = append(chainLines, "    ip6 daddr @killswitch6 counter drop comment \"RuOpenRay Kill Switch IPv6\"")
+			if routerMode == "redirect" {
+				// nat chains only inspect the first packet of a flow; drop
+				// protected IPv6 traffic in a filter hook so established flows fail closed too.
+				redirectKillSwitch6 = true
+			} else {
+				chainLines = append(chainLines, "    ip6 daddr @killswitch6 counter drop comment \"RuOpenRay Kill Switch IPv6\"")
+			}
 		}
 		if len(killSwitchIPs) > 0 {
 			setLines = append(setLines, "  set killswitch4 { type ipv4_addr; flags interval; auto-merge; elements = "+NftSet(killSwitchIPs)+"; }")
@@ -552,6 +559,16 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		}
 	}
 	chainLines = append(chainLines, "  }")
+	if redirectKillSwitch6 {
+		chainLines = append(chainLines,
+			"  chain killswitch6 {",
+			"    type filter hook prerouting priority mangle - 5; policy accept;",
+			fmt.Sprintf("    iifname != %q return", lanInterface),
+			"    fib daddr type local return",
+			"    ip6 daddr @killswitch6 counter drop comment \"RuOpenRay Kill Switch IPv6\"",
+			"  }",
+		)
+	}
 	if ipv6Policy == "block-lan-ipv6" {
 		chainLines = append(chainLines,
 			"  chain forward {",

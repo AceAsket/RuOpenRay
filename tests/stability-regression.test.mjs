@@ -9,6 +9,10 @@ import { createSettingsActions } from '../cmd/ruopenray-ui/web/settings-actions.
 import { createImportDialogView } from '../cmd/ruopenray-ui/web/import-dialog-view.js';
 import { warpPanelView } from '../cmd/ruopenray-ui/web/warp-view.js';
 import { isAuthError } from '../cmd/ruopenray-ui/web/refresh.js';
+import { createFirewallModel } from '../cmd/ruopenray-ui/web/firewall-model.js';
+import { createDiagnosticsDomainView } from '../cmd/ruopenray-ui/web/diagnostics-domain-view.js';
+import { maskPrivateView } from '../cmd/ruopenray-ui/web/privacy-view.js';
+import { createSettingsView } from '../cmd/ruopenray-ui/web/settings-view.js';
 
 test('explicit UDP requires a stable compatible Xray, bare IPv6 checks use brackets', () => {
   const model = createDnsModel({ state: {} });
@@ -64,4 +68,130 @@ test('privacy hides the WARP endpoint and subscription preview addresses', () =>
   assert.doesNotMatch(warpPanelView(deps), /secret\.example/);
   const view = createImportDialogView(deps);
   assert.doesNotMatch(view.previewBox({ tag: 'hidden-name', address: 'secret.example.org', port: 443 }), /secret\.example|hidden-name/);
+});
+
+test('firewallPendingReasons reports P2P UDP bypass drift instead of returning false', () => {
+  const state = {
+    firewallRouterMode: 'tproxy',
+    firewallBypassMode: 'off',
+    firewallDeviceMode: 'all',
+    firewallPortMode: 'custom',
+    firewallPorts: ['80', '443'],
+    firewallDnsIntercept: true,
+    firewallBlockQuic: false,
+    firewallKillSwitchEnabled: false,
+    firewallP2PUdp: ['192.168.1.50'],
+    firewallStatus: {
+      active: true,
+      persistent: true,
+      routerMode: 'tproxy',
+      ipRule: true,
+      ipRoute: true,
+      hotplug: true,
+      bypassMode: 'off',
+      deviceMode: 'all',
+      devices: [],
+      portMode: 'custom',
+      ports: ['80', '443'],
+      serviceBypass: [],
+      dnsIntercept: true,
+      blockQuic: false,
+      killSwitch: false,
+      p2pUdpBypass: []
+    }
+  };
+  const model = createFirewallModel({
+    state,
+    configInbounds: () => [],
+    configOutbounds: () => [],
+    routeRules: () => [],
+    splitRouteValues: () => [],
+    deviceRules: () => [],
+    routeRuleName: () => '',
+    describeRouteRule: () => ''
+  });
+  assert.equal(model.firewallReadyStatus(state.firewallStatus), false);
+  const reasons = model.firewallPendingReasons(state.firewallStatus);
+  assert.ok(Array.isArray(reasons));
+  assert.ok(reasons.some((item) => item.includes('P2P UDP')));
+});
+
+test('diagnosticsDomainView keeps data-domain-to-route intact in privacyMode', () => {
+  const state = { privacyMode: true, logs: '' };
+  const view = createDiagnosticsDomainView({
+    state,
+    escapeHtml: String,
+    accessLogRows: () => [],
+    accessLogTable: () => '',
+    aggregateLogDomains: () => [{ host: 'youtube.com', devices: new Set(['192.168.1.2']), protocols: new Set(['tcp']), outbound: new Set(['proxy']) }],
+    domainDiagnosticRows: () => [],
+    proxyOutbounds: () => []
+  });
+  const html = view.diagnosticsDomainView();
+  assert.match(html, /<strong>Домен<\/strong>/);
+  assert.match(html, /data-domain-to-route="youtube\.com"/);
+});
+
+test('maskPrivateView preserves timestamps, filenames and paths while redacting secrets and IPs', () => {
+  const textNode = {
+    nodeType: 3,
+    data: '04:30:12 config.json geoip.dat /etc/ruopenray-ui/profiles/default.json 192.168.50.1 fe80::1 youtube.com AbCdEf1234567890GhIjKl1234567890',
+    parentElement: { tagName: 'DIV', closest: () => null, hasAttribute: () => false }
+  };
+  const optionText = {
+    nodeType: 3,
+    data: 'youtube.com',
+    attrs: new Map(),
+    parentElement: {
+      tagName: 'OPTION',
+      textContent: 'youtube.com',
+      closest: () => null,
+      hasAttribute(name) { return optionText.attrs.has(name); },
+      setAttribute(name, value) { optionText.attrs.set(name, value); }
+    }
+  };
+  const inputNode = {
+    value: '192.168.50.1',
+    id: 'plain',
+    type: 'text',
+    autocomplete: '',
+    getAttribute: () => null,
+    closest: () => null,
+    matches: (selector) => selector.includes('input'),
+    querySelectorAll: () => [],
+    ownerDocument: {
+      createTreeWalker: () => {
+        const nodes = [textNode, optionText];
+        let idx = 0;
+        return {
+          get currentNode() { return nodes[idx - 1]; },
+          nextNode() { return idx++ < nodes.length; }
+        };
+      }
+    }
+  };
+  maskPrivateView(inputNode);
+  assert.equal(inputNode.type, 'password');
+  assert.equal(optionText.attrs.get('value'), 'youtube.com');
+  assert.equal(optionText.data, '••••');
+  assert.match(textNode.data, /04:30:12/);
+  assert.match(textNode.data, /config\.json/);
+  assert.match(textNode.data, /geoip\.dat/);
+  assert.match(textNode.data, /\/etc\/ruopenray-ui\/profiles\/default\.json/);
+  assert.doesNotMatch(textNode.data, /192\.168\.50\.1|fe80::1|youtube\.com|AbCdEf1234567890/);
+});
+
+test('settingsPanel prefers state.status.failover over stale state.failoverRuntime', () => {
+  const state = {
+    settingsView: 'service',
+    status: { failover: { switchesTotal: 7, consecutiveFails: 2, lastError: 'fresh-err' } },
+    failoverRuntime: { switchesTotal: 1, consecutiveFails: 0, lastError: 'stale-err' },
+    failoverSettings: { enabled: true },
+    notifySettings: { events: {} }
+  };
+  const { settingsPanel } = createSettingsView({ state, byteSize: () => '0 B', escapeHtml: String });
+  const html = settingsPanel();
+  assert.match(html, /fresh-err/);
+  assert.doesNotMatch(html, /stale-err/);
+  assert.match(html, /<strong>7<\/strong>/);
 });

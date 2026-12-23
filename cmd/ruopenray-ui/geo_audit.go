@@ -149,8 +149,8 @@ func (s *serverState) checkGeoAuditInternal(cfg map[string]any, source string, f
 	audit := s.geoAuditForConfig(cfg)
 	items, _ := audit["items"].([]map[string]any)
 	var test map[string]any
+	var rules []any
 	if !fullConfigValidated && runtime.GOOS != "windows" {
-		var rules []any
 		var probe map[string]any
 		for _, item := range items {
 			if item["severity"] == "danger" {
@@ -182,7 +182,7 @@ func (s *serverState) checkGeoAuditInternal(cfg map[string]any, source string, f
 			item["message"] = "Подтверждено общей проверкой Xray (xray -test)."
 			continue
 		}
-		if len(items) == 1 {
+		if len(rules) == 1 {
 			item["test"] = test
 		}
 		if test["ok"] == true {
@@ -195,7 +195,7 @@ func (s *serverState) checkGeoAuditInternal(cfg map[string]any, source string, f
 		item["status"] = "missing-code"
 		item["severity"] = "danger"
 		item["message"] = geoProbeErrorMessage(fmt.Sprint(item["kind"]), fmt.Sprint(item["code"]), test)
-		if len(items) > 1 {
+		if len(rules) > 1 {
 			item["status"] = "unverified"
 			item["message"] = "Общая проверка категорий Xray не прошла. Проверьте вывод теста."
 		}

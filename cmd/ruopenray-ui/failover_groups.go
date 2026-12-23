@@ -381,9 +381,18 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 		}()
 	}
 	wg.Wait()
+	notifySwitches := func() {
+		for _, r := range results {
+			if r.detail != "" {
+				s.recordAudit(nil, "failover-switch", true, r.detail)
+				_ = s.sendNotification("failover", "RuOpenRay — переключение VPN", r.detail)
+			}
+		}
+	}
 	s.failoverControlMu.Lock()
 	if !sameFailoverConfig(cfg, s.loadFailoverSettings()) {
 		s.failoverControlMu.Unlock()
+		notifySwitches()
 		return map[string]any{"ok": false, "skipped": true}
 	}
 	groups := make(map[string]groupHealth, len(results))
@@ -405,11 +414,6 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 	s.failoverLastOK = ok && s.failoverConsecutiveFails == 0
 	s.failoverMu.Unlock()
 	s.failoverControlMu.Unlock()
-	for _, r := range results {
-		if r.detail != "" {
-			s.recordAudit(nil, "failover-switch", true, r.detail)
-			_ = s.sendNotification("failover", "RuOpenRay — переключение VPN", r.detail)
-		}
-	}
+	notifySwitches()
 	return map[string]any{"ok": ok, "groups": groups}
 }

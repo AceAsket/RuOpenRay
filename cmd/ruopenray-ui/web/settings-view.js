@@ -572,7 +572,7 @@ function settingsPanel() {
         ...(state.failoverSettings || {}),
         ...(state.failoverDraft || {})
       };
-      const foRt = state.failoverRuntime || state.status?.failover || {};
+      const foRt = state.status?.failover || state.failoverRuntime || {};
       const nt = {
         enabled: false,
         provider: 'telegram',
