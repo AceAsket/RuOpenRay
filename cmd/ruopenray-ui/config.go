@@ -99,7 +99,7 @@ type serverState struct {
 	flightEvents           []flightEvent
 	flightEventsLoaded     bool
 	flightLastRAMSpike     time.Time
-	sessionsMu             sync.Mutex
+	conntrackSessionsMu    sync.Mutex
 	sessionsPrevActive     map[string]sessionEntry
 	sessionsClosed         []sessionEntry
 	domainMonitorCache1000 integrationStatusCache

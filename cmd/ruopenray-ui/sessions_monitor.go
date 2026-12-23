@@ -141,7 +141,7 @@ func (s *serverState) readConntrackSessions() ([]sessionEntry, bool) {
 	for _, item := range items {
 		currentMap[item.ID] = item
 	}
-	s.sessionsMu.Lock()
+	s.conntrackSessionsMu.Lock()
 	for id, prev := range s.sessionsPrevActive {
 		if _, still := currentMap[id]; !still {
 			prev.Status = "closed"
@@ -153,7 +153,7 @@ func (s *serverState) readConntrackSessions() ([]sessionEntry, bool) {
 		s.sessionsClosed = s.sessionsClosed[len(s.sessionsClosed)-sessionsClosedLimit:]
 	}
 	s.sessionsPrevActive = currentMap
-	s.sessionsMu.Unlock()
+	s.conntrackSessionsMu.Unlock()
 	return items, true
 }
 
@@ -245,12 +245,12 @@ func (s *serverState) sessionsReport(tab, device, route, query string) map[strin
 	activeAll, conntrackOK := s.readConntrackSessions()
 	xrayClosed, xrayBlocked := s.xraySessionSnapshots()
 
-	s.sessionsMu.Lock()
+	s.conntrackSessionsMu.Lock()
 	closedAll := make([]sessionEntry, 0, len(s.sessionsClosed)+len(xrayClosed))
 	for i := len(s.sessionsClosed) - 1; i >= 0; i-- {
 		closedAll = append(closedAll, s.sessionsClosed[i])
 	}
-	s.sessionsMu.Unlock()
+	s.conntrackSessionsMu.Unlock()
 	closedAll = append(closedAll, xrayClosed...)
 
 	deviceSet := map[string]bool{}
