@@ -301,7 +301,7 @@ function settingsPanel() {
         </div>
         ${state.readOnlyTokenPlain ? `<div class="form-row">
           <label>Новый read-only токен (показывается один раз)</label>
-          <input id="readOnlyTokenValue" type="text" readonly value="${escapeHtml(state.readOnlyTokenPlain)}" />
+          <input id="readOnlyTokenValue" type="text" readonly value="${escapeHtml(state.privacyMode ? '••••••••' : state.readOnlyTokenPlain)}" />
         </div>` : ''}
         <div class="toolbar">
           <button class="btn secondary" data-action="generateReadOnlyToken" ${state.readOnlyTokenSaving ? 'disabled' : ''}>${state.readOnlyTokenSaving ? 'Создаю...' : (roEnabled ? 'Перевыпустить токен' : 'Создать read-only токен')}</button>
@@ -318,8 +318,8 @@ function settingsPanel() {
         ${sessions.length ? `<div class="session-list">
           ${sessions.map((item) => `<article class="session-row ${item.current ? 'current' : ''}">
             <div>
-              <strong>${escapeHtml(item.remoteIp || 'неизвестный IP')}${item.current ? ' <span class="badge ok">Текущая</span>' : ''}${item.remember ? ' <span class="badge">Запомнен</span>' : ''}</strong>
-              <small>${escapeHtml(item.userAgent || 'браузер / API-клиент')}</small>
+              <strong>${escapeHtml(state.privacyMode ? 'Скрыто' : item.remoteIp || 'неизвестный IP')}${item.current ? ' <span class="badge ok">Текущая</span>' : ''}${item.remember ? ' <span class="badge">Запомнен</span>' : ''}</strong>
+              <small>${escapeHtml(state.privacyMode ? 'Клиент' : item.userAgent || 'браузер / API-клиент')}</small>
             </div>
             <span class="muted">${escapeHtml((item.lastSeen || item.createdAt || '').replace('T', ' ').replace('Z', ''))}</span>
           </article>`).join('')}
@@ -342,9 +342,9 @@ function settingsPanel() {
           ${auditEntries.slice(0, 30).map((entry) => `<tr>
             <td>${escapeHtml(String(entry.at || '').replace('T', ' ').replace('Z', ''))}</td>
             <td><code>${escapeHtml(entry.action || '')}</code></td>
-            <td>${escapeHtml(entry.actorIp || entry.remoteIp || 'system')}</td>
+            <td>${escapeHtml(state.privacyMode ? 'Скрыто' : entry.actorIp || entry.remoteIp || 'system')}</td>
             <td><span class="badge ${entry.ok ? 'ok' : 'danger'}">${entry.ok ? 'OK' : 'Ошибка'}</span></td>
-            <td>${escapeHtml(entry.detail || '—')}</td>
+            <td>${escapeHtml(state.privacyMode ? '—' : entry.detail || '—')}</td>
           </tr>`).join('')}
         </tbody>
       </table></div>` : '<p class="muted">Записей в журнале действий пока нет.</p>'}
@@ -572,8 +572,7 @@ function settingsPanel() {
         ...(state.failoverSettings || {}),
         ...(state.failoverDraft || {})
       };
-      const foRt = state.status?.failover?.groups && Object.keys(state.status.failover.groups).length
-        ? state.status.failover : state.failoverRuntime || state.status?.failover || {};
+      const foRt = state.failoverRuntime || state.status?.failover || {};
       const nt = {
         enabled: false,
         provider: 'telegram',

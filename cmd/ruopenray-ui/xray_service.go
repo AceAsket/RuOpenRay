@@ -40,6 +40,7 @@ func (s *serverState) writeActiveConfigRaw(cfg map[string]any) error {
 	s.b4ControlMu.Lock()
 	defer s.b4ControlMu.Unlock()
 	ensureFragmentOutboundsInConfig(cfg)
+	applyIdleDefault(cfg)
 	if err := s.prepareCoreConfig(cfg); err != nil {
 		return err
 	}
@@ -62,7 +63,7 @@ func (s *serverState) writeActiveConfigRaw(cfg map[string]any) error {
 }
 
 func (s *serverState) xrayEnv() []string {
-	env := os.Environ()
+	env := append(os.Environ(), "GOMEMLIMIT="+getenv([]string{"RUOPENRAY_PROBE_MEMLIMIT"}, "32MiB"), "GOGC="+getenv([]string{"RUOPENRAY_PROBE_GOGC"}, "50"))
 	if strings.TrimSpace(s.cfg.GeoDir) != "" {
 		env = append(env, "XRAY_LOCATION_ASSET="+s.cfg.GeoDir, "V2RAY_LOCATION_ASSET="+s.cfg.GeoDir)
 	}
@@ -224,28 +225,41 @@ func (s *serverState) enableXrayServiceConfig() map[string]any {
 	}
 	steps := []map[string]any{}
 	if commandExists("uci") {
+		dirty := runTimeout(5*time.Second, "uci", "changes", "xray")
+		if dirty["ok"] != true || strings.TrimSpace(fmt.Sprint(dirty["stdout"])) != "" {
+			return map[string]any{"ok": false, "stderr": "Проверьте несохранённые изменения UCI xray"}
+		}
 		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.enabled=xray"))
 		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config=xray"))
 		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.enabled.enabled=1"))
 		if strings.TrimSpace(s.cfg.ActiveConfig) != "" {
 			steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config.conffiles="+s.cfg.ActiveConfig))
-			deleteConfdir := runTimeout(5*time.Second, "uci", "-q", "delete", "xray.config.confdir")
-			// Missing confdir is the desired state. OpenWrt uci returns 1 when
-			// deleting a non-existing option, so keep the operation quiet.
-			if deleteConfdir["ok"] != true {
-				deleteConfdir["ok"] = true
-				deleteConfdir["stderr"] = ""
-				deleteConfdir["message"] = ""
+			option := runTimeout(5*time.Second, "uci", "-q", "get", "xray.config.confdir")
+			if option["ok"] == true {
+				steps = append(steps, runTimeout(5*time.Second, "uci", "-q", "delete", "xray.config.confdir"))
+			} else if option["code"] != 1 {
+				steps = append(steps, option)
 			}
-			steps = append(steps, deleteConfdir)
 		}
 		if strings.TrimSpace(s.cfg.GeoDir) != "" {
 			steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config.datadir="+s.cfg.GeoDir))
 		}
 		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "xray.config.format=json"))
-		steps = append(steps, runTimeout(5*time.Second, "uci", "commit", "xray"))
+		for _, step := range steps {
+			if step["ok"] != true {
+				return map[string]any{"ok": false, "steps": steps, "revert": runTimeout(5*time.Second, "uci", "revert", "xray")}
+			}
+		}
+		commit := runTimeout(5*time.Second, "uci", "commit", "xray")
+		steps = append(steps, commit)
+		if commit["ok"] != true {
+			return map[string]any{"ok": false, "steps": steps, "revert": runTimeout(5*time.Second, "uci", "revert", "xray")}
+		}
 	}
 	if _, err := os.Stat("/etc/init.d/xray"); err == nil {
+		if err := configureXrayLimits("/etc/init.d/xray"); err != nil {
+			return map[string]any{"ok": false, "stderr": err.Error()}
+		}
 		steps = append(steps, runTimeout(10*time.Second, "/etc/init.d/xray", "enable"))
 	}
 	ok := true
@@ -294,6 +308,7 @@ func (s *serverState) applyConfigWithProgress(w http.ResponseWriter, r *http.Req
 	defer s.finishConfigApplyProgress(operationID, false, "failed")
 	respondApply := func(code int, response map[string]any) {
 		outcome := s.configApplyOutcome(operationID, response)
+		s.recordAudit(r, "config-apply", response["ok"] == true, outcome)
 		s.finishConfigApplyProgress(operationID, response["ok"] == true, outcome)
 		response["operationId"] = operationID
 		if snapshot, found := s.configApplyProgressSnapshot(operationID); found {

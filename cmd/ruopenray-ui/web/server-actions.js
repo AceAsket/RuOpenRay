@@ -425,7 +425,10 @@ export function createServerActions({
       ? `Проверяю туннели кандидатов по очереди: до ${total}`
       : 'Проверяю туннели подписки';
     render();
+    let polling = false;
     subscriptionFallbackTimer = setInterval(() => {
+      if (!current() || polling) return;
+      polling = true;
       state.subscriptionFallbackTick += 1;
       request(`/api/subscriptions/fallback-progress?tag=${encodeURIComponent(tag)}`, { signal: controller.signal })
         .then((progress) => {
@@ -437,8 +440,8 @@ export function createServerActions({
             .join(' ');
           render();
         })
-        .catch(() => {});
-      render();
+        .catch(() => {})
+        .finally(() => { polling = false; });
     }, 1000);
     try {
       const result = await request('/api/subscriptions/fallback', {

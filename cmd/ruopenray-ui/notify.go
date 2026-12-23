@@ -70,11 +70,15 @@ func (s *serverState) loadNotifySettings() notifySettings {
 	if cfg.TelegramBotToken != "" {
 		if plain, decErr := s.decryptSecret(cfg.TelegramBotToken); decErr == nil {
 			cfg.TelegramBotToken = plain
+		} else {
+			return defaultNotifySettings()
 		}
 	}
 	if cfg.WebhookToken != "" {
 		if plain, decErr := s.decryptSecret(cfg.WebhookToken); decErr == nil {
 			cfg.WebhookToken = plain
+		} else {
+			return defaultNotifySettings()
 		}
 	}
 	cfg.Provider = normalizeNotifyProvider(cfg.Provider)
@@ -96,11 +100,15 @@ func (s *serverState) saveNotifySettings(cfg notifySettings) error {
 	if stored.TelegramBotToken != "" {
 		if enc, err := s.encryptSecret(stored.TelegramBotToken); err == nil {
 			stored.TelegramBotToken = enc
+		} else {
+			return err
 		}
 	}
 	if stored.WebhookToken != "" {
 		if enc, err := s.encryptSecret(stored.WebhookToken); err == nil {
 			stored.WebhookToken = enc
+		} else {
+			return err
 		}
 	}
 	body, err := json.MarshalIndent(stored, "", "  ")

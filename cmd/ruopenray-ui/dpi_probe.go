@@ -207,7 +207,7 @@ func dpiTLSProbe(host string, port string, version uint16, timeoutMs int) map[st
 	}
 	address := net.JoinHostPort(host, port)
 	started := time.Now()
-	conn, err := dialTCPPreferIPv4(address, time.Duration(timeoutMs)*time.Millisecond)
+	conn, err := safeProbeDial("tcp", address, timeoutMs)
 	if err != nil {
 		return dpiAnnotate("tls", map[string]any{"ok": false, "address": address, "version": tlsVersionName(version), "latencyMs": time.Since(started).Milliseconds(), "error": err.Error()})
 	}
@@ -257,12 +257,10 @@ func dpiHTTPReadProbe(rawURL string, timeoutMs int, readLimit int64) map[string]
 	if readLimit < 1 {
 		readLimit = dpiLargeReadBytes
 	}
-	client := &http.Client{
-		Timeout: time.Duration(timeoutMs) * time.Millisecond,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		}},
-	}
+	client, cleanup := newSafeExternalHTTPClient(time.Duration(timeoutMs)*time.Millisecond, false, nil)
+	defer cleanup()
+	client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+
 	return dpiHTTPReadWithClient(client, rawURL, readLimit)
 }
 
@@ -337,12 +335,10 @@ func dpiHTTPReadProbeSet(rawURL string, timeoutMs int) map[string]any {
 	if timeoutMs > 15000 {
 		timeoutMs = 15000
 	}
-	client := &http.Client{
-		Timeout: time.Duration(timeoutMs) * time.Millisecond,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		}},
-	}
+	client, cleanup := newSafeExternalHTTPClient(time.Duration(timeoutMs)*time.Millisecond, false, nil)
+	defer cleanup()
+	client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+
 	return dpiReadProbeSet(func(size int64) map[string]any {
 		return dpiHTTPReadWithClient(client, rawURL, size)
 	})
@@ -365,15 +361,10 @@ func dpiRedirectProbe(rawURL string, timeoutMs int) map[string]any {
 	if timeoutMs > 15000 {
 		timeoutMs = 15000
 	}
-	client := &http.Client{
-		Timeout: time.Duration(timeoutMs) * time.Millisecond,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		}},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client, cleanup := newSafeExternalHTTPClient(time.Duration(timeoutMs)*time.Millisecond, false, nil)
+	defer cleanup()
+	client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return dpiRedirectProbeWithClient(client, rawURL)
 }
 
@@ -411,6 +402,9 @@ func dpiRedirectProbeWithClient(client *http.Client, rawURL string) map[string]a
 		}
 		base, _ := url.Parse(current)
 		next = base.ResolveReference(next)
+		if _, err := validateExternalURL(next.String(), base.Scheme == "https"); err != nil || next.User != nil {
+			return map[string]any{"ok": false, "error": "Недопустимый адрес перенаправления"}
+		}
 		if startURL != nil && !dpiSameOrSubdomain(next.Hostname(), startURL.Hostname()) {
 			suspicious = true
 		}
@@ -452,7 +446,7 @@ func dpiUDP443Probe(host string, timeoutMs int) map[string]any {
 	}
 	address := net.JoinHostPort(host, "443")
 	started := time.Now()
-	conn, err := net.DialTimeout("udp4", address, time.Duration(timeoutMs)*time.Millisecond)
+	conn, err := safeProbeDial("udp4", address, timeoutMs)
 	if err != nil {
 		return dpiAnnotate("udp", map[string]any{"ok": false, "address": address, "latencyMs": time.Since(started).Milliseconds(), "error": err.Error()})
 	}
@@ -624,6 +618,9 @@ func (s *serverState) dpiProbe(payload map[string]any) map[string]any {
 		attempts = 4
 	}
 
+	if _, err := externalProbeIP(host, timeoutMs); err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
 	dns := dpiDNSProbe(host, timeoutMs)
 	dnsDoh := dpiDoHProbe(host, timeoutMs)
 	dnsCompare := dpiCompareDNS(dns, dnsDoh)

@@ -1,3 +1,5 @@
+import { bindRowMenusAndFoldableHelp } from './row-menus.js';
+import { protectPrivateView } from './privacy-view.js';
 import { hiddenBuiltinRoutePresetKeys, labels, managedRouteTags, nav, routeBundles, routeKinds, routePlaceholders, routePresets, tabTitles } from './presets.js';
 import { createAmneziaActions } from './amnezia-actions.js';
 import { createAmneziaView } from './amnezia-view.js';
@@ -256,8 +258,8 @@ function scheduleServerDraftSave(config) {
   state.serverDraftSaving = true;
   state.serverDraftError = '';
   serverDraftSaveTimer = setTimeout(() => { serverDraftSaveQueue = serverDraftSaveQueue.catch(() => {}).then(async () => {
-    if (seq !== serverDraftSaveSeq || state.serverDraftConflict) return;
     try {
+      if (seq !== serverDraftSaveSeq || state.serverDraftConflict) return;
       const sendDraft = () => request('/api/config/draft', {
         method: 'POST',
         body: JSON.stringify({ config, expectedRevision: state.serverDraftRevision || '' })
@@ -281,6 +283,7 @@ function scheduleServerDraftSave(config) {
       state.serverDraftSavedAt = result.updatedAt || '';
       state.serverDraftError = result.error || '';
     } catch (error) {
+      if (seq !== serverDraftSaveSeq) return;
       if (error?.payload?.busy !== true && (error?.payload?.conflict === true || error?.status === 409 || /другой вкладке|Черновик изменился/.test(error.message || ''))) {
         state.serverDraftConflict = true;
       }
@@ -2484,7 +2487,9 @@ function executeCommandPaletteItem(item) {
     const fn = directMap[item.action];
     if (typeof fn === 'function') {
       render();
-      void Promise.resolve(fn()).catch((error) => {
+      const token = state.token;
+      void Promise.resolve().then(() => fn()).catch((error) => {
+        if (token !== state.token) return;
         state.message = error?.message || String(error);
         render();
       });
@@ -2500,7 +2505,10 @@ function render() {
   applyUiTheme();
   applyPrivacyMode();
   applySidebarState();
-  if (!state.token) return loginView();
+  if (!state.token) {
+    protectPrivateView(app, false);
+    return loginView();
+  }
   document.body.classList.remove('is-login-page');
   const statusLoaded = Boolean(state.status);
   const running = state.status?.service?.running;
@@ -2560,7 +2568,7 @@ function render() {
   const serviceButtons = `${serviceModeButton}${serviceModeButton && xrayServiceButtons ? '<span class="service-controls-divider" aria-hidden="true"></span>' : ''}${xrayServiceButtons ? `<span class="service-secondary-actions">${xrayServiceButtons}</span>` : ''}`;
   const navEntries = visibleNavItems();
   const paletteItems = state.commandPaletteOpen ? currentCommandPaletteItems() : [];
-  const hostLabel = globalThis.location?.host || 'OpenWrt';
+  const hostLabel = state.privacyMode ? 'OpenWrt' : globalThis.location?.host || 'OpenWrt';
   const groupLabel = navGroupForTab(state.tab);
   const pageTitle = tabTitles[state.tab] || state.tab;
   app.innerHTML = `
@@ -2643,6 +2651,7 @@ function render() {
     ${routePresetDialog()}
   `;
   enhanceFormAccessibility();
+  protectPrivateView(app, state.privacyMode);
   bind();
   bindDetailsPersistence();
   bindRowMenusAndFoldableHelp();
@@ -2658,55 +2667,6 @@ function bindDetailsPersistence() {
     if (!key) return;
     node.addEventListener('toggle', () => {
       state.openDetails = { ...(state.openDetails || {}), [key]: node.open };
-    });
-  });
-}
-
-function bindRowMenusAndFoldableHelp() {
-  if (typeof document === 'undefined' || !document.querySelectorAll) return;
-  const menus = [...document.querySelectorAll('details.row-more-menu')];
-  menus.forEach((menu) => {
-    menu.addEventListener('toggle', () => {
-      if (!menu.open) return;
-      const panel = menu.querySelector('.row-more-popover');
-      if (panel) {
-        const rect = menu.getBoundingClientRect();
-        menu.classList.toggle('opens-up', window.innerHeight - rect.bottom < panel.offsetHeight + 8 && rect.top > window.innerHeight - rect.bottom);
-      }
-      menus.forEach((other) => {
-        if (other !== menu && other.open) other.open = false;
-      });
-    });
-    menu.querySelectorAll('.row-more-item').forEach((btn) => {
-      btn.addEventListener('click', () => { menu.open = false; });
-    });
-  });
-  if (!document.__ruopenrayRowMenuDismissBound && typeof document.addEventListener === 'function') {
-    document.__ruopenrayRowMenuDismissBound = true;
-    document.addEventListener('click', (event) => {
-      const inside = event.target?.closest?.('details.row-more-menu');
-      document.querySelectorAll('details.row-more-menu[open]').forEach((openMenu) => {
-        if (openMenu !== inside) openMenu.open = false;
-      });
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      document.querySelectorAll('details.row-more-menu[open]').forEach((openMenu) => {
-        openMenu.open = false;
-        openMenu.querySelector("summary")?.focus();
-      });
-    });
-  }
-  document.querySelectorAll('[data-help-fold="1"], .field-hint, .settings-note, .panel-note, .form-note').forEach((node) => {
-    const explicit = node.dataset.helpFold === '1';
-    const text = String(node.textContent || '').trim();
-    if ((!explicit && text.length < 130) || node.dataset.helpFoldBound) return;
-    node.dataset.helpFoldBound = '1';
-    node.dataset.helpFold = '1';
-    node.title = 'Нажмите, чтобы развернуть описание';
-    node.addEventListener('click', () => {
-      const expanded = node.dataset.helpExpanded === '1';
-      node.dataset.helpExpanded = expanded ? '0' : '1';
     });
   });
 }

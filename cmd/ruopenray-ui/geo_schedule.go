@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"time"
 
 	"github.com/AceAsket/RuOpenRay/internal/geodata"
 )
@@ -55,31 +53,8 @@ func (s *serverState) saveGeoSchedule(payload map[string]any) map[string]any {
 		"preset": presets[0], "customSourceIds": stringList(payload["customSourceIds"]), "backup": boolPayload(payload, "backup", false),
 		"geoipUrl": trimmedPayloadString(payload, "geoipUrl"), "geositeUrl": trimmedPayloadString(payload, "geositeUrl"),
 	}
-	body, _ := json.MarshalIndent(schedule, "", "  ")
-	if err := writeFileAtomic(s.geoSchedulePath(), body, 0o600); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error(), "schedule": s.geoSchedule()}
-	}
-	cron := s.installGeoCron(schedule)
-	return map[string]any{"ok": cron["ok"], "schedule": schedule, "cron": cron, "status": s.geoStatus(), "stdout": cron["stdout"], "stderr": cron["stderr"]}
-}
-
-func (s *serverState) installGeoCron(schedule map[string]any) map[string]any {
-	if runtime.GOOS == "windows" {
-		return map[string]any{"ok": true, "stdout": "dev-mode: расписание сохранено без установки cron"}
-	}
 	const marker = "# RuOpenRay geo update"
-	rootCrontab := "/etc/crontabs/root"
-	body, err := os.ReadFile(rootCrontab)
-	if err != nil && !os.IsNotExist(err) {
-		return map[string]any{"ok": false, "stderr": "Не удалось прочитать crontab: " + err.Error()}
-	}
-	var lines []string
-	for _, line := range strings.Split(string(body), "\n") {
-		if strings.Contains(line, marker) || strings.TrimSpace(line) == "" {
-			continue
-		}
-		lines = append(lines, line)
-	}
+	line := ""
 	if schedule["enabled"] == true {
 		hour, minute := geodata.CleanScheduleTime(fmt.Sprint(schedule["time"]))
 		weekday := geodata.CleanWeekday(fmt.Sprint(schedule["weekday"]))
@@ -92,23 +67,10 @@ func (s *serverState) installGeoCron(schedule map[string]any) map[string]any {
 			binary = "/usr/bin/ruopenray-ui"
 		}
 		env := s.maintenanceEnvironment()
-		lines = append(lines, fmt.Sprintf("%d %d * * %s %s %s --geo-update-scheduled >/tmp/ruopenray-geo-update.log 2>&1 %s", minute, hour, dow, env, geodata.ShellQuote(binary), marker))
+		line = fmt.Sprintf("%d %d * * %s %s %s --geo-update-scheduled >/tmp/ruopenray-geo-update.log 2>&1 %s", minute, hour, dow, env, geodata.ShellQuote(binary), marker)
 	}
-	content := strings.Join(lines, "\n")
-	if strings.TrimSpace(content) != "" {
-		content += "\n"
-	}
-	if err := os.MkdirAll(filepath.Dir(rootCrontab), 0o755); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error()}
-	}
-	if err := writeFileAtomic(rootCrontab, []byte(content), 0o600); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error()}
-	}
-	restart := runTimeout(10*time.Second, "/etc/init.d/cron", "restart")
-	if restart["ok"] != true {
-		return map[string]any{"ok": false, "stderr": "Расписание записано. Не удалось перезапустить cron: " + fmt.Sprint(restart["stderr"])}
-	}
-	return map[string]any{"ok": true, "stdout": "Расписание geo обновлено"}
+	cron := saveCronSchedule(s.geoSchedulePath(), schedule, marker, line)
+	return map[string]any{"ok": cron["ok"], "schedule": s.geoSchedule(), "cron": cron, "status": s.geoStatus(), "stdout": cron["stdout"], "stderr": cron["stderr"]}
 }
 
 func (s *serverState) runScheduledGeoUpdate() map[string]any {

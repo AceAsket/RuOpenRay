@@ -119,6 +119,7 @@ func probeDNSCandidate(ctx context.Context, c dnsSpeedCandidate, domain string) 
 			return res
 		}
 		defer conn.Close()
+		defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 		_ = conn.SetDeadline(time.Now().Add(2500 * time.Millisecond))
 		if _, err := conn.Write(query); err != nil {
 			res.Error = err.Error()
@@ -133,15 +134,17 @@ func probeDNSCandidate(ctx context.Context, c dnsSpeedCandidate, domain string) 
 		resp = buf[:n]
 	case "dot":
 		d := &net.Dialer{Timeout: 2500 * time.Millisecond}
-		conn, err := tls.DialWithDialer(d, "tcp", c.Target, &tls.Config{
+		dialer := tls.Dialer{NetDialer: d, Config: &tls.Config{
 			ServerName: c.Host,
 			MinVersion: tls.VersionTLS12,
-		})
+		}}
+		conn, err := dialer.DialContext(ctx, "tcp", c.Target)
 		if err != nil {
 			res.Error = err.Error()
 			return res
 		}
 		defer conn.Close()
+		defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 		_ = conn.SetDeadline(time.Now().Add(2500 * time.Millisecond))
 		framed := make([]byte, 2+len(query))
 		binary.BigEndian.PutUint16(framed[0:2], uint16(len(query)))

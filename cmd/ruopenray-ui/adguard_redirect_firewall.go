@@ -84,6 +84,29 @@ func applyAdGuardClientFirewallRule(enabled bool, lanIP string, port int) (func(
 	} else if err = uci("show", pkg); err != nil {
 		return nil, err
 	}
+	// The relay listens on IPv4. Deny both router-bound and forwarded
+	// IPv6 DNS while client redirection is enabled.
+	for _, forward := range []bool{false, true} {
+		name := section + "_dns6"
+		if forward {
+			name += "_forward"
+		}
+		if enabled {
+			settings := []string{"=rule", ".name=RuOpenRay DNS IPv6", ".src=lan", ".dest_port=53", ".proto=tcp udp", ".target=DROP", ".family=ipv6", ".enabled=1"}
+			if forward {
+				settings = append(settings, ".dest=*")
+			}
+			for _, opt := range settings {
+				if e := uci("set", name+opt); e != nil {
+					return nil, e
+				}
+			}
+		} else if uci("get", name) == nil {
+			if e := uci("delete", name); e != nil {
+				return nil, e
+			}
+		}
+	}
 	if err = uci("commit", pkg); err != nil {
 		return nil, err
 	}

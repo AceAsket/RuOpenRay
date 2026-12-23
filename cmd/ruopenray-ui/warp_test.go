@@ -194,10 +194,26 @@ func TestWarpOutboundDraftReturnsErrorOnSaveFailureAndSyncsOnSuccess(t *testing.
 		t.Fatal(err)
 	}
 
-	// Block atomic write by placing a directory at warp.json.tmp
-	tmpBlocker := s.warpStatePath() + ".tmp"
-	if err := os.MkdirAll(tmpBlocker, 0o700); err != nil {
-		t.Fatal(err)
+	// A legacy plaintext profile must remain untouched if encryption fails.
+	data, err := os.ReadFile(s.warpStatePath())
+	if err != nil || strings.Contains(string(data), priv) || !strings.Contains(string(data), secretBoxPrefix) {
+		t.Fatal("WARP private key not encrypted")
+	}
+	acc, e := s.loadWarpAccount()
+	if e != nil {
+		t.Fatal(e)
+	}
+	legacy, _ := json.Marshal(acc)
+	if e = os.WriteFile(s.warpStatePath(), legacy, 0600); e != nil {
+		t.Fatal(e)
+	}
+	keyFile := filepath.Join(dir, "auth-signing-key")
+	original, e := os.ReadFile(keyFile)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(keyFile, []byte("corrupt"), 0600); e != nil {
+		t.Fatal(e)
 	}
 	reqFail := httptest.NewRequest(http.MethodPost, "/api/warp/outbound-draft", strings.NewReader(`{"dialerProxy":"proxy-new"}`))
 	recFail := httptest.NewRecorder()
@@ -215,8 +231,9 @@ func TestWarpOutboundDraftReturnsErrorOnSaveFailureAndSyncsOnSuccess(t *testing.
 		t.Fatalf("expected old dialerProxy preserved on disk, got %q", stillOld.DialerProxy)
 	}
 
-	// Remove blocker -> save succeeds and both disk profile and outbound draft match proxy-new
-	_ = os.RemoveAll(tmpBlocker)
+	if err := os.WriteFile(keyFile, original, 0600); err != nil {
+		t.Fatal(err)
+	}
 	reqOK := httptest.NewRequest(http.MethodPost, "/api/warp/outbound-draft", strings.NewReader(`{"dialerProxy":"proxy-new"}`))
 	recOK := httptest.NewRecorder()
 	s.handleWarpAPI(recOK, reqOK, "/outbound-draft")

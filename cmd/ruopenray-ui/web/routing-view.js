@@ -1,3 +1,4 @@
+import { isBlockOutbound } from './outbound-tags.js';
 import { routingListTargetPicker } from './routing-dsl.js';
 import { routeExplanationView } from './routing-insights.js';
 import { routePresetIconView } from './route-visuals.js';
@@ -446,7 +447,7 @@ function routingBalancersPanel() {
                 <span class="server-chip ${observer.tone}">${escapeHtml(observer.label)}</span>
               </div>
               <strong>${escapeHtml(proxyDisplayName(balancer.tag || 'без имени'))}</strong>
-              <span>${isFailoverBalancer(balancer, state.config) ? 'Основной → резервный' : escapeHtml(balancerStrategyLabel(strategy))} · выбор: ${escapeHtml(selectors ? (state.privacyMode ? `${(balancer.selector || []).length} серверов` : (balancer.selector || []).map((tag) => proxyDisplayName(tag, state.serverMeta?.[tag])).join(', ')) : 'не задан')} · правил: ${used}${archived ? ` · отключено: ${archived}` : ''}${balancer.fallbackTag ? ` · при отказе: ${escapeHtml(state.privacyMode && !/^(direct|block|blackhole)$/i.test(balancer.fallbackTag) ? 'Сервер' : proxyDisplayName(balancer.fallbackTag, state.serverMeta?.[balancer.fallbackTag]))}` : ''}</span>
+              <span>${isFailoverBalancer(balancer, state.config) ? 'Основной → резервный' : escapeHtml(balancerStrategyLabel(strategy))} · выбор: ${escapeHtml(selectors ? (state.privacyMode ? `${(balancer.selector || []).length} серверов` : (balancer.selector || []).map((tag) => proxyDisplayName(tag, state.serverMeta?.[tag])).join(', ')) : 'не задан')} · правил: ${used}${archived ? ` · отключено: ${archived}` : ''}${balancer.fallbackTag ? ` · при отказе: ${escapeHtml(isBlockOutbound(state.config?.outbounds?.find((ob) => ob.tag === balancer.fallbackTag)) ? 'Блокировка' : state.privacyMode && !/^(direct|block|blackhole)$/i.test(balancer.fallbackTag) ? 'Сервер' : proxyDisplayName(balancer.fallbackTag, state.serverMeta?.[balancer.fallbackTag]))}` : ''}</span>
               ${balancerMembersView(matched)}
               ${balancerHistoryView(matched)}
             </div>
@@ -741,6 +742,13 @@ function firewallPanel() {
           <span><strong>Перехватывать DNS</strong><em>UDP/TCP 53 отправляется в Xray DNS, даже если основные порты только 80/443.</em></span>
         </label>
         <div class="intercept-setting-card wide">
+          ${state.firewallRouterMode === 'tproxy' ? `
+          <details data-details-key="p2p-udp">
+            <summary>UDP напрямую для P2P · ${(state.firewallP2PUdp || []).length}</summary>
+            <small>Для выбранных устройств весь UDP, кроме портов 53 и 443 и целей Kill Switch, пойдёт вне VPN. Правила TCP сохранятся.</small>
+            ${[...new Set([...deviceChoices.map((d) => d.ip), ...(state.firewallP2PUdp || [])])].map((ip) => `
+              <label class="settings-check compact"><input type="checkbox" data-p2p-udp="${escapeHtml(ip)}" ${(state.firewallP2PUdp || []).includes(ip) ? 'checked' : ''}><span class="sensitive">${escapeHtml(ip)}</span></label>`).join('') || '<small>Нет устройств LAN</small>'}
+          </details>` : ''}
           <span class="intercept-label">Исключения локальных служб (мимо перехвата)</span>
           <textarea id="firewallServiceBypass" rows="3" spellcheck="false" placeholder="192.168.50.50/tcp/8090&#10;tcp/8090&#10;192.168.50.50/udp/20000-20199">${escapeHtml(state.firewallServiceBypass || '')}</textarea>
           <small>По одной записи на строку: <code>IP/proto/порт</code> или <code>proto/порт</code>. Пробросы DNAT из OpenWrt добавляются автоматически.</small>

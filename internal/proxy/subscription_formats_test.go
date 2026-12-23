@@ -130,3 +130,19 @@ func TestParseSubscriptionUserInfoAndProfileTitle(t *testing.T) {
 		t.Fatalf("DecodeProfileTitle = %q, want CloudOne Sub", got)
 	}
 }
+
+func TestSubscriptionRejectsInsecureAndRewritesCrossReferences(t *testing.T) {
+	res := ParseSubscriptionPayload(`[
+ {"outbounds":[{"protocol":"trojan","tag":"node"}]},
+ {"outbounds":[{"protocol":"trojan","tag":"node"},
+ {"protocol":"vless","tag":"via","streamSettings":{"sockopt":{"dialerProxy":"node"}}},
+ {"protocol":"trojan","tag":"unsafe","streamSettings":{"tlsSettings":{"allowInsecure":true}}}],
+ "routing":{"balancers":[{"tag":"group","selector":["node"],"fallbackTag":"late-direct"}]}},
+ {"protocol":"freedom","tag":"late-direct"}]`)
+	if res.Report.Skipped != 1 || len(res.Outbounds) != 3 || len(res.Balancers) != 1 {
+		t.Fatal(res)
+	}
+	if res.Balancers[0]["fallbackTag"] != "block" || asArray(res.Balancers[0]["selector"])[0] != "node-2" || getNested(res.Outbounds[2], "streamSettings", "sockopt", "dialerProxy") != "node-2" {
+		t.Fatal(res)
+	}
+}

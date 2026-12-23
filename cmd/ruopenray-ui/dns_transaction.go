@@ -69,14 +69,31 @@ func (t *dhcpEdit) command(cmd []string) map[string]any {
 		return t.run(15*time.Second, cmd[0], cmd[1:]...)
 	}
 	args := []string{"-c", t.dir, "-t", filepath.Join(t.dir, "delta")}
+	var preserve []string
 	if len(cmd) == 4 && cmd[1] == "-q" && cmd[2] == "delete" {
 		// Absent list/option is a normal case. Failure to read the section itself is not.
 		option := t.run(5*time.Second, "uci", append(args, "-q", "get", cmd[3])...)
 		if option["ok"] != true && option["code"] == 1 && t.run(5*time.Second, "uci", append(args, "get", "dhcp.@dnsmasq[0]")...)["ok"] == true {
 			return map[string]any{"ok": true, "skipped": true}
 		}
+		if cmd[3] == "dhcp.@dnsmasq[0].server" {
+			if option["ok"] != true {
+				return option
+			}
+			for _, v := range strings.Fields(fmt.Sprint(option["stdout"])) {
+				if strings.HasPrefix(v, "/") {
+					preserve = append(preserve, v)
+				}
+			}
+		}
 	}
 	step := t.run(10*time.Second, "uci", append(args, cmd[1:]...)...)
+	for _, v := range preserve {
+		if step["ok"] != true {
+			return step
+		}
+		step = t.run(10*time.Second, "uci", append(args, "add_list", cmd[3]+"="+v)...)
+	}
 	if step["ok"] == true && cmd[1] == "commit" {
 		candidate, err := os.ReadFile(filepath.Join(t.dir, "dhcp"))
 		if err == nil && len(candidate) == 0 {

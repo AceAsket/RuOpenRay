@@ -509,6 +509,9 @@ func TestFirewallNftablesSyntaxWithNft(t *testing.T) {
 		payload map[string]any
 	}{
 		{
+			name:    "kill-switch-dual-stack",
+			payload: map[string]any{"routerMode": "tproxy", "killSwitch": true, "killSwitchDomains": []string{"example.org"}, "killSwitchDomainMode": "nftset", "serviceBypass": []string{"tcp/8080"}, "p2pUdpBypass": []string{"192.0.2.18"}, "directIps": []string{"10.0.0.1/32", "10.0.0.0/8"}},
+		}, {
 			name: "tproxy-default",
 			payload: map[string]any{
 				"routerMode":   "tproxy",

@@ -74,7 +74,7 @@ func (s *serverState) statusPayload() (map[string]any, error) {
 			"scheme":          s.serverScheme(),
 			"defaultPassword": s.isDefaultPassword(),
 		},
-		"service": service,
+		"service": service, "xrayResources": s.xrayPressure(service),
 		"core": map[string]any{
 			"available": version["ok"],
 			"version":   firstLine(version["stdout"].(string), "xray не найден"),
@@ -140,10 +140,13 @@ func (s *serverState) cachedXrayServiceStatus() map[string]any {
 }
 
 func (s *serverState) xrayServiceStatus() map[string]any {
+	return s.xrayServiceStatusWithTimeout(5 * time.Second)
+}
+func (s *serverState) xrayServiceStatusWithTimeout(timeout time.Duration) map[string]any {
 	if runtime.GOOS == "windows" {
 		return map[string]any{"running": true, "detail": "dev-mode: имитация сервиса"}
 	}
-	result := runTimeout(5*time.Second, "/etc/init.d/"+s.cfg.ServiceName, "status")
+	result := runTimeout(timeout, "/etc/init.d/"+s.cfg.ServiceName, "status")
 	text := result["stdout"].(string) + " " + result["stderr"].(string)
 	normalized := strings.ToLower(text)
 	managed := result["ok"].(bool) && !strings.Contains(normalized, "no instances") && serviceRunningPattern.MatchString(text)

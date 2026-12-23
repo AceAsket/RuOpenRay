@@ -39,7 +39,7 @@ func (s *serverState) geoAuditForConfig(cfg map[string]any) map[string]any {
 			if !fileExists(filepath.Join(s.cfg.GeoDir, file)) {
 				status, severity, message = "missing-file", "danger", "Не найден geosite.dat."
 			}
-		case "ext":
+		case "ext", "ext-ip":
 			file = extDatFile(code)
 			if file == "" {
 				status, severity, message = "bad-ext", "danger", "ext-правило указано без имени .dat файла."
@@ -79,6 +79,9 @@ func (s *serverState) geoAuditForConfig(cfg map[string]any) map[string]any {
 		}
 		for _, value := range asArray(rule["ip"]) {
 			ref := strings.TrimSpace(fmt.Sprint(value))
+			if strings.HasPrefix(ref, "ext:") {
+				add("ext-ip", ref, source)
+			}
 			if strings.HasPrefix(ref, "geoip:") {
 				add("geoip", strings.TrimPrefix(ref, "geoip:"), source)
 			}
@@ -145,6 +148,22 @@ func (s *serverState) checkGeoAuditInternal(cfg map[string]any, source string, f
 	}
 	audit := s.geoAuditForConfig(cfg)
 	items, _ := audit["items"].([]map[string]any)
+	var test map[string]any
+	if !fullConfigValidated && runtime.GOOS != "windows" {
+		var rules []any
+		var probe map[string]any
+		for _, item := range items {
+			if item["severity"] == "danger" {
+				continue
+			}
+			probe = s.geoProbeConfig(fmt.Sprint(item["kind"]), fmt.Sprint(item["code"]))
+			rules = append(rules, asArray(mapValue(probe["routing"])["rules"])...)
+		}
+		if len(rules) > 0 {
+			mapValue(probe["routing"])["rules"] = rules
+			test = s.validateConfig(probe)
+		}
+	}
 	missing := 0
 	for _, item := range items {
 		if fmt.Sprint(item["severity"]) == "danger" {
@@ -163,8 +182,9 @@ func (s *serverState) checkGeoAuditInternal(cfg map[string]any, source string, f
 			item["message"] = "Подтверждено общей проверкой Xray (xray -test)."
 			continue
 		}
-		test := s.validateConfig(s.geoProbeConfig(fmt.Sprint(item["kind"]), fmt.Sprint(item["code"])))
-		item["test"] = test
+		if len(items) == 1 {
+			item["test"] = test
+		}
 		if test["ok"] == true {
 			item["status"] = "ok"
 			item["severity"] = "ok"
@@ -175,8 +195,15 @@ func (s *serverState) checkGeoAuditInternal(cfg map[string]any, source string, f
 		item["status"] = "missing-code"
 		item["severity"] = "danger"
 		item["message"] = geoProbeErrorMessage(fmt.Sprint(item["kind"]), fmt.Sprint(item["code"]), test)
+		if len(items) > 1 {
+			item["status"] = "unverified"
+			item["message"] = "Общая проверка категорий Xray не прошла. Проверьте вывод теста."
+		}
 	}
 	audit["ok"] = missing == 0
+	if test != nil {
+		audit["test"] = test
+	}
 	audit["checkedAt"] = time.Now().Format(time.RFC3339)
 	audit["summary"] = map[string]any{"total": len(items), "missing": missing}
 	return map[string]any{
@@ -203,6 +230,8 @@ func (s *serverState) geoProbeConfig(kind, code string) map[string]any {
 		rule["domain"] = []any{"geosite:" + code}
 	case "ext":
 		rule["domain"] = []any{code}
+	case "ext-ip":
+		rule["ip"] = []any{code}
 	}
 	return map[string]any{
 		"log":      map[string]any{"loglevel": "warning"},
@@ -223,7 +252,7 @@ func geoProbeErrorMessage(kind, code string, result map[string]any) string {
 			return fmt.Sprintf("В geoip.dat не найден список %s.", code)
 		case "geosite":
 			return fmt.Sprintf("В geosite.dat не найден список %s.", code)
-		case "ext":
+		case "ext", "ext-ip":
 			return "Xray не смог прочитать ext-список из дополнительного dat-файла."
 		}
 	}

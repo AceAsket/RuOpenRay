@@ -201,6 +201,9 @@ func serverModeClientURI(inbound serverModeXrayInbound, client serverModeClient,
 }
 
 func firstServerModeSNI(inbound serverModeXrayInbound) string {
+	if strings.EqualFold(inbound.Security, "tls") {
+		return firstNonEmpty(inbound.TLSServerName, inbound.PublicHost)
+	}
 	for _, value := range inbound.Reality.ServerNames {
 		if clean := strings.TrimSpace(value); clean != "" {
 			return clean

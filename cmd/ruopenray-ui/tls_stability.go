@@ -265,6 +265,8 @@ func (s *serverState) tlsStabilityProbe(parent context.Context, payload map[stri
 					transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{MinVersion: version, MaxVersion: version, NextProtos: []string{"http/1.1"}}}
 					if proxy != nil {
 						transport.Proxy = http.ProxyURL(proxy)
+					} else {
+						transport.DialContext = safeExternalDialContext(nil, time.Duration(timeout)*time.Millisecond)
 					}
 					client := &http.Client{Timeout: time.Duration(timeout) * time.Millisecond, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 					samples := []map[string]any{}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -62,10 +61,24 @@ func sanitizeKillSwitchDomains(value any) []string {
 }
 
 func killSwitchNftsetEntry(domain string) string {
-	return "/" + domain + "/4#inet#ruopenray#killswitch4"
+	return "/" + domain + "/4#inet#ruopenray#killswitch4,6#inet#ruopenray#killswitch6"
 }
 
 func dnsmasqNftsetValues() []string {
+	values := legacyNftsets()
+	if file, e := dnsDropinPath(); e == nil {
+		if data, e := os.ReadFile(file); e == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				if v, ok := strings.CutPrefix(line, "nftset="); ok {
+					values = append(values, v)
+				}
+			}
+		}
+	}
+	return values
+}
+
+func legacyNftsets() []string {
 	if runtime.GOOS == "windows" || !commandExists("uci") {
 		return []string{}
 	}
@@ -180,178 +193,6 @@ func killSwitchDNSBlockStatus() map[string]any {
 	}
 }
 
-func commitDHCPAndRestartDnsmasq() []map[string]any {
-	steps := []map[string]any{
-		runTimeout(5*time.Second, "uci", "commit", "dhcp"),
-	}
-	if rfw.AllStepsOK(steps) && commandExists("/etc/init.d/dnsmasq") {
-		steps = append(steps, runTimeout(15*time.Second, "/etc/init.d/dnsmasq", "restart"))
-	}
-	return steps
-}
-
-func stageKillSwitchDNSBlock(domains []string, enabled bool) ([]map[string]any, bool) {
-	if runtime.GOOS == "windows" || !commandExists("uci") {
-		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}, false
-	}
-	steps := []map[string]any{}
-	previousDomains := readKillSwitchDNSBlockDomains()
-	previousEntries := killSwitchDNSBlockEntries(previousDomains)
-	nextDomains := []string{}
-	if enabled {
-		nextDomains = sanitizeKillSwitchDomains(domains)
-	}
-	nextEntries := killSwitchDNSBlockEntries(nextDomains)
-	if sameStringSet(previousEntries, nextEntries) {
-		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq DNS block already matches"}}, false
-	}
-	step := stageDNSList("address", previousEntries, nextEntries)
-	steps = append(steps, step)
-	if step["ok"] != true {
-		return steps, false
-	}
-	if len(nextDomains) > 0 {
-		if err := os.MkdirAll(filepath.Dir(ruOpenRayKillSwitchDNSPath), 0o755); err != nil {
-			return append(steps, map[string]any{"ok": false, "stderr": err.Error()}), false
-		}
-		if err := writeFileAtomic(ruOpenRayKillSwitchDNSPath, []byte(strings.Join(nextDomains, "\n")+"\n"), 0o644); err != nil {
-			return append(steps, map[string]any{"ok": false, "stderr": err.Error()}), false
-		}
-	} else {
-		if err := os.Remove(ruOpenRayKillSwitchDNSPath); err != nil && !os.IsNotExist(err) {
-			return append(steps, map[string]any{"ok": false, "stderr": err.Error()}), false
-		}
-	}
-	return steps, true
-}
-
-func applyKillSwitchDNSBlock(domains []string, enabled bool) []map[string]any {
-	steps, changed := stageKillSwitchDNSBlock(domains, enabled)
-	if (changed) && rfw.AllStepsOK(steps) {
-		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
-	}
-	return steps
-}
-
-func applyKillSwitchDomainProtection(domains []string, enabled bool, mode string) []map[string]any {
-	var steps []map[string]any
-	var changed1, changed2 bool
-	if mode == "nftset" {
-		steps, changed1 = stageKillSwitchDNSBlock(nil, false)
-		s2, c2 := stageKillSwitchNftsets(domains, enabled)
-		steps = append(steps, s2...)
-		changed2 = c2
-	} else {
-		steps, changed1 = stageKillSwitchNftsets(nil, false)
-		s2, c2 := stageKillSwitchDNSBlock(domains, enabled)
-		steps = append(steps, s2...)
-		changed2 = c2
-	}
-	if (changed1 || changed2) && rfw.AllStepsOK(steps) {
-		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
-	}
-	return steps
-}
-
-func stageKillSwitchNftsets(domains []string, enabled bool) ([]map[string]any, bool) {
-	if runtime.GOOS == "windows" || !commandExists("uci") {
-		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}, false
-	}
-	steps := []map[string]any{}
-	existing := killSwitchNftsetValues()
-	desired := []string{}
-	if enabled {
-		for _, domain := range sanitizeKillSwitchDomains(domains) {
-			desired = append(desired, killSwitchNftsetEntry(domain))
-		}
-	}
-	if sameStringSet(existing, desired) {
-		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq nftset already matches"}}, false
-	}
-	step := stageDNSList("nftset", existing, desired)
-	return append(steps, step), step["ok"] == true
-}
-
-func applyKillSwitchNftsets(domains []string, enabled bool) []map[string]any {
-	steps, changed := stageKillSwitchNftsets(domains, enabled)
-	if (changed) && rfw.AllStepsOK(steps) {
-		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
-	}
-	return steps
-}
-
-func stageRouteNftsets(setName string, domains []string, enabled bool) ([]map[string]any, bool) {
-	if runtime.GOOS == "windows" || !commandExists("uci") {
-		return []map[string]any{{"ok": true, "skipped": true, "message": "uci unavailable"}}, false
-	}
-	steps := []map[string]any{}
-	existing := dnsmasqNftsetValuesForSet(setName)
-	desired := []string{}
-	if enabled {
-		for _, domain := range sanitizeKillSwitchDomains(domains) {
-			desired = append(desired, routeNftsetEntry(domain, setName))
-		}
-	}
-	if sameStringSet(existing, desired) {
-		return []map[string]any{{"ok": true, "unchanged": true, "message": "dnsmasq route nftset already matches"}}, false
-	}
-	step := stageDNSList("nftset", existing, desired)
-	return append(steps, step), step["ok"] == true
-}
-
-func applyRouteNftsets(setName string, domains []string, enabled bool) []map[string]any {
-	steps, changed := stageRouteNftsets(setName, domains, enabled)
-	if (changed) && rfw.AllStepsOK(steps) {
-		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
-	}
-	return steps
-}
-
-func applyRouteDomainNftsets(payload map[string]any, bypassMode string) []map[string]any {
-	steps, changed := stageRouteDomainNftsets(payload, bypassMode)
-	if (changed) && rfw.AllStepsOK(steps) {
-		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
-	}
-	return steps
-}
-
-func stageRouteDomainNftsets(payload map[string]any, bypassMode string) ([]map[string]any, bool) {
-	steps := []map[string]any{}
-	s1, c1 := stageRouteNftsets("bypass4", stringList(payload["directDomains"]), bypassMode == "bypass")
-	s2, c2 := stageRouteNftsets("proxy4", stringList(payload["proxyDomains"]), bypassMode == "redirect")
-	s3, c3 := stageRouteNftsets("amnezia4", stringList(payload["amneziaPolicyDomains"]), rfw.PayloadString(payload, "amneziaPolicyMark", "") != "")
-	steps = append(steps, s1...)
-	steps = append(steps, s2...)
-	steps = append(steps, s3...)
-	return steps, c1 || c2 || c3
-}
-
-func applyFirewallDNSMasqProtection(payload map[string]any) []map[string]any {
-	domains := stringList(payload["killSwitchDomains"])
-	enabled := boolPayload(payload, "killSwitch", false)
-	mode := cleanPayloadString(payload, "killSwitchDomainMode")
-	bypassMode := cleanPayloadString(payload, "bypassMode")
-	var steps []map[string]any
-	var c1, c2 bool
-	if mode == "nftset" {
-		steps, c1 = stageKillSwitchDNSBlock(nil, false)
-		s2, ch2 := stageKillSwitchNftsets(domains, enabled)
-		steps = append(steps, s2...)
-		c2 = ch2
-	} else {
-		steps, c1 = stageKillSwitchNftsets(nil, false)
-		s2, ch2 := stageKillSwitchDNSBlock(domains, enabled)
-		steps = append(steps, s2...)
-		c2 = ch2
-	}
-	s3, c3 := stageRouteDomainNftsets(payload, bypassMode)
-	steps = append(steps, s3...)
-	if (c1 || c2 || c3) && rfw.AllStepsOK(steps) {
-		steps = append(steps, commitDHCPAndRestartDnsmasq()...)
-	}
-	return steps
-}
-
 func sameStringSet(left, right []string) bool {
 	if len(left) != len(right) {
 		return false
@@ -384,7 +225,7 @@ func (s *serverState) firewallStatus() map[string]any {
 	if _, err := os.Stat(ruOpenRayFirewallHotplugPath); err == nil {
 		hotplugExists = true
 	}
-	nftActive := runTimeout(5*time.Second, "nft", "list", "table", "inet", "ruopenray")
+	nftActive := runTimeout(5*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")
 	activeNftBody := fmt.Sprint(nftActive["stdout"])
 	statusBody := nftBody
 	if strings.TrimSpace(statusBody) == "" && strings.TrimSpace(activeNftBody) != "" {
@@ -393,7 +234,13 @@ func (s *serverState) firewallStatus() map[string]any {
 	ipRules := runTimeout(5*time.Second, "ip", "rule", "show")
 	ipRoutes := runTimeout(5*time.Second, "ip", "route", "show", "table", "100")
 	ipRulesText := fmt.Sprint(ipRules["stdout"])
-	ipRuleActive := (strings.Contains(ipRulesText, "fwmark 0x1/0x1") || strings.Contains(ipRulesText, "fwmark 0x1 ")) && strings.Contains(ipRulesText, "lookup 100")
+	ipRuleActive := false
+	for _, line := range strings.Split(ipRulesText, "\n") {
+		if ownedFirewallRule(line) {
+			ipRuleActive = true
+			break
+		}
+	}
 	ipRouteActive := strings.Contains(fmt.Sprint(ipRoutes["stdout"]), "local") && strings.Contains(fmt.Sprint(ipRoutes["stdout"]), "dev lo")
 	routerMode := "unknown"
 	if strings.Contains(statusBody, " tproxy ") {
@@ -465,7 +312,7 @@ func parseFirewallStatusMeta(nftBody string) map[string]any {
 				if port, err := strconv.Atoi(value); err == nil {
 					meta[key] = port
 				}
-			case "ports", "devices", "killSwitchDevices", "killSwitchIps", "directIps", "proxyIps", "amneziaPolicyIps", "amneziaPolicyDomains", "routerBypassIps", "dnatReplyBypass", "serviceBypass", "directDomains", "proxyDomains":
+			case "killSwitchGeoip", "killSwitchGeosite", "killSwitchExt", "proxyGeosite", "proxyGeoip", "proxyExt", "directGeosite", "directGeoip", "directExt", "ports", "p2pUdpBypass", "devices", "killSwitchDevices", "killSwitchIps", "directIps", "proxyIps", "amneziaPolicyIps", "amneziaPolicyDomains", "routerBypassIps", "dnatReplyBypass", "serviceBypass", "directDomains", "proxyDomains":
 				if value == "" {
 					meta[key] = []string{}
 				} else {
@@ -489,7 +336,7 @@ func parseFirewallStatusMeta(nftBody string) map[string]any {
 					value = "all"
 				}
 				meta[key] = value
-			default:
+			case "routerMode", "bypassMode", "deviceMode", "portMode", "lanInterface", "ipv6Policy":
 				meta[key] = value
 			}
 		}
@@ -666,7 +513,7 @@ func (s *serverState) restoreFirewallSnapshot(payload map[string]any) map[string
 		return s.disableFirewall()
 	}
 	// Imported hotplug scripts are never executed: regenerate the managed hook.
-	return s.firewallCommit(nftBody, rfw.HotplugScript(), parseFirewallStatusMeta(nftBody))
+	return s.commitSavedFirewall(nftBody)
 }
 
 func (s *serverState) disableFirewall() map[string]any {
@@ -681,5 +528,5 @@ func (s *serverState) reloadFirewall() map[string]any {
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	return s.firewallCommit(string(body), rfw.HotplugScript(), parseFirewallStatusMeta(string(body)))
+	return s.commitSavedFirewall(string(body))
 }

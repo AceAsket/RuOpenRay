@@ -80,6 +80,10 @@ func migrateFirewall(out, settings map[string]any, level coreFormat) error {
 	if level != coreModern && source == "firewall" && restoreBlackhole(out, settings, rules) {
 		return nil
 	}
+	if level == coreOlder && source == "firewall" && len(rules) == 0 {
+		delete(settings, source)
+		return nil
+	}
 	if level == coreOlder && source == "firewall" && len(rules) > 0 {
 		return fmt.Errorf("для переноса firewall требуется проверенная поддержка finalRules (Xray 26.11.9)")
 	}
@@ -127,7 +131,7 @@ func migrateFreedomStrategy(out, settings map[string]any) error {
 			return fmt.Errorf("неверный тип %s", field.key)
 		}
 		if strategy != "" && !strings.EqualFold(strategy, "AsIs") {
-			if (value != "" && !strings.EqualFold(strategy, value)) || (sock["domainStrategy"] != nil && !strings.EqualFold(strategy, stringValue(sock["domainStrategy"]))) {
+			if (value != "" && !strings.EqualFold(strategy, value)) || (stringValue(sock["domainStrategy"]) != "" && !strings.EqualFold(stringValue(sock["domainStrategy"]), "AsIs") && !strings.EqualFold(strategy, stringValue(sock["domainStrategy"]))) {
 				return fmt.Errorf("разные стратегии разрешения домена в freedom и sockopt")
 			}
 			value = strategy

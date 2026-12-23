@@ -16,10 +16,10 @@ func TestServiceBypassRulesAndMeta(t *testing.T) {
 		},
 	})
 	wantSnippets := []string{
-		`iifname "br-lan" ip saddr 192.168.50.50 tcp sport 8090 return comment "RuOpenRay service bypass"`,
-		`iifname "br-lan" udp sport 51820 return comment "RuOpenRay service bypass"`,
-		`iifname "br-lan" ip saddr 192.168.50.50 tcp sport 20000-20199 return comment "RuOpenRay service bypass"`,
-		`iifname "br-lan" ip saddr 192.168.50.50 udp sport 20000-20199 return comment "RuOpenRay service bypass"`,
+		`iifname "br-lan" ip saddr 192.168.50.50 tcp sport 8090 ct direction reply ct state established,related return comment "RuOpenRay service bypass"`,
+		`iifname "br-lan" udp sport 51820 ct direction reply ct state established,related return comment "RuOpenRay service bypass"`,
+		`iifname "br-lan" ip saddr 192.168.50.50 tcp sport 20000-20199 ct direction reply ct state established,related return comment "RuOpenRay service bypass"`,
+		`iifname "br-lan" ip saddr 192.168.50.50 udp sport 20000-20199 ct direction reply ct state established,related return comment "RuOpenRay service bypass"`,
 		`serviceBypass=192.168.50.50/tcp/8090,udp/51820,192.168.50.50/tcp/20000-20199,192.168.50.50/udp/20000-20199`,
 	}
 	for _, snippet := range wantSnippets {

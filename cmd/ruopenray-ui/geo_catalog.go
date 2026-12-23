@@ -81,7 +81,7 @@ func (s *serverState) saveGeoCatalogCategory(payload map[string]any) map[string]
 	var replaced bool
 	result := s.runGeoTransaction(backup, true, func(stage *serverState) map[string]any {
 		target := filepath.Join(stage.cfg.GeoDir, file)
-		body, readErr := os.ReadFile(target)
+		body, readErr := os.ReadFile(filepath.Join(s.cfg.GeoDir, file))
 		if readErr != nil {
 			return map[string]any{"ok": false, "stderr": readErr.Error(), "status": s.geoStatus()}
 		}

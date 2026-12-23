@@ -53,7 +53,7 @@ export function warpPanelView({ state, proxyOutbounds = [], escapeHtml }) {
       <article class="warp-kpi">
         <span>Endpoint / MTU</span>
         <strong>${escapeHtml(privacy ? 'скрыто' : endpoint)}</strong>
-        <small>MTU ${escapeHtml(mtu)}${Array.isArray(status.reserved) && status.reserved.length === 3 ? ` · reserved [${status.reserved.join(', ')}]` : ''}</small>
+        <small>MTU ${escapeHtml(mtu)}${!privacy && Array.isArray(status.reserved) && status.reserved.length === 3 ? ` · reserved [${status.reserved.join(', ')}]` : ''}</small>
       </article>
     </div>
 
@@ -76,12 +76,12 @@ export function warpPanelView({ state, proxyOutbounds = [], escapeHtml }) {
       </div>` : ''}
     </div>
 
-    <details class="warp-manual-box" ${state?.warpManualOpen ? 'open' : ''}>
+    <details class="warp-manual-box" data-details-key="warpManual" ${state?.openDetails?.warpManual ? 'open' : ''}>
       <summary><span><strong>Ручной импорт / настройка параметров WARP</strong><em>Для собственных ключей WARP+, Zero Trust или смены endpoint/MTU</em></span><b>Открыть</b></summary>
       <div class="warp-manual-grid">
         <div class="form-row">
           <label for="warpEndpoint">Endpoint (host:port)</label>
-          <input id="warpEndpoint" value="${escapeHtml(endpoint)}" placeholder="engage.cloudflareclient.com:2408" />
+          <input id="warpEndpoint" value="${privacy ? '' : escapeHtml(endpoint)}" ${privacy ? 'disabled' : ''} placeholder="engage.cloudflareclient.com:2408" />
         </div>
         <div class="form-row">
           <label for="warpMtu">MTU</label>

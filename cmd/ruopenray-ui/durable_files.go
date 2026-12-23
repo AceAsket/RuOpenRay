@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,6 +48,7 @@ func removeDurable(path string) error {
 }
 
 type recoveryFile struct {
+	Symlink bool        `json:"symlink,omitempty"`
 	Path    string      `json:"path"`
 	Backup  string      `json:"backup"`
 	Existed bool        `json:"existed"`
@@ -74,27 +76,66 @@ func prepareRecoveryFile(path, prefix string) (recoveryFile, error) {
 	if err != nil {
 		return f, err
 	}
-	if !info.Mode().IsRegular() {
+	f.Existed, f.Mode = true, info.Mode().Perm()
+	f.Symlink = info.Mode()&os.ModeSymlink != 0 && prefix == ".ruopenray-geo-rollback-"
+	if !f.Symlink && !info.Mode().IsRegular() {
 		return f, fmt.Errorf("необычный файл %s", path)
 	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return f, err
-	}
-	f.Existed, f.Mode = true, info.Mode().Perm()
-	sum := sha256.Sum256(body)
-	f.SHA256 = hex.EncodeToString(sum[:])
 	backup, err := os.CreateTemp(filepath.Dir(path), prefix)
 	if err != nil {
 		return f, err
 	}
 	f.Backup = backup.Name()
-	backup.Close()
-	if err = writeFileAtomic(f.Backup, body, f.Mode); err != nil {
+	hash := sha256.New()
+	if f.Symlink {
+		backup.Close()
+		if err = os.Remove(f.Backup); err != nil {
+			return f, err
+		}
+		target, e := os.Readlink(path)
+		if e != nil {
+			return f, e
+		}
+		hash.Write([]byte(target))
+		if err = os.Symlink(target, f.Backup); err != nil {
+			return f, err
+		}
+	} else {
+		src, e := os.Open(path)
+		if e == nil {
+			_, e = io.Copy(io.MultiWriter(backup, hash), src)
+			src.Close()
+		}
+		if e == nil {
+			e = backup.Sync()
+		}
+		closeErr := backup.Close()
+		if e == nil {
+			e = closeErr
+		}
+		if e != nil {
+			os.Remove(f.Backup)
+			return f, e
+		}
+	}
+	f.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	if err = syncDirectory(filepath.Dir(path)); err != nil {
 		os.Remove(f.Backup)
 		return f, err
 	}
 	return f, nil
+}
+
+func (f recoveryFile) digest(path string) (string, error) {
+	if !f.Symlink {
+		return regularFileSHA(path)
+	}
+	target, err := os.Readlink(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(target))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // Restoring may itself be interrupted after consuming a same-filesystem backup.
@@ -108,9 +149,9 @@ func checkRecoveryFile(f recoveryFile) error {
 		}
 		return nil
 	}
-	actual, err := regularFileSHA(f.Backup)
+	actual, err := f.digest(f.Backup)
 	if os.IsNotExist(err) {
-		actual, err = regularFileSHA(f.Path)
+		actual, err = f.digest(f.Path)
 		if err == nil && actual == f.SHA256 {
 			return nil
 		}
@@ -118,6 +159,11 @@ func checkRecoveryFile(f recoveryFile) error {
 	}
 	if err != nil {
 		return err
+	}
+	if f.Symlink && actual == f.SHA256 {
+		if existing, e := f.digest(f.Path); e == nil && existing == actual {
+			return nil
+		}
 	}
 	if actual != f.SHA256 {
 		return fmt.Errorf("SHA-256 резервной копии не совпадает: %s", f.Path)
@@ -139,6 +185,9 @@ func restoreRecoveryFile(f recoveryFile) error {
 	}
 	if _, err := os.Lstat(f.Backup); os.IsNotExist(err) {
 		return nil // A prior recovery pass already restored and verified the target.
+	}
+	if f.Symlink {
+		return renameDurable(f.Backup, f.Path)
 	}
 	if err := os.Chmod(f.Backup, f.Mode.Perm()); err != nil {
 		return err

@@ -22,6 +22,9 @@ func (s *serverState) domainMonitor(w http.ResponseWriter, r *http.Request) {
 func (s *serverState) invalidateDomainMonitorCaches() {
 	s.domainMonitorCache1000.invalidate()
 	s.domainMonitorCache1200.invalidate()
+	s.monitorMu.Lock()
+	s.monitorOther = nil
+	s.monitorMu.Unlock()
 }
 
 func (s *serverState) domainMonitorPayload(limit int) map[string]any {
@@ -41,7 +44,17 @@ func (s *serverState) domainMonitorPayload(limit int) map[string]any {
 			return s.buildDomainMonitorPayload(1200)
 		})
 	default:
-		return s.buildDomainMonitorPayload(limit)
+		s.monitorMu.Lock()
+		c := s.monitorOther[limit]
+		if c == nil {
+			if s.monitorOther == nil || len(s.monitorOther) >= 3 {
+				s.monitorOther = map[int]*integrationStatusCache{}
+			}
+			c = &integrationStatusCache{}
+			s.monitorOther[limit] = c
+		}
+		s.monitorMu.Unlock()
+		return c.get(2500*time.Millisecond, func() map[string]any { return s.buildDomainMonitorPayload(limit) })
 	}
 }
 
@@ -117,7 +130,7 @@ func (s *serverState) adGuardMonitorEvents(devices map[string]string, limit int)
 	s.adguardQueryLogMu.Lock()
 	cachedRaw := s.adguardQueryLogRaw
 	cachedErr := s.adguardQueryLogErr
-	cacheFresh := s.adguardQueryLogURL == cfg.URL && time.Since(s.adguardQueryLogAt) < 3*time.Second
+	cacheFresh := s.adguardQueryLogURL == fmt.Sprintf("%s/%d", cfg.URL, fetchLimit) && time.Since(s.adguardQueryLogAt) < 3*time.Second
 	s.adguardQueryLogMu.Unlock()
 
 	var raw map[string]any
@@ -134,7 +147,7 @@ func (s *serverState) adGuardMonitorEvents(devices map[string]string, limit int)
 			raw = fetched
 		}
 		s.adguardQueryLogMu.Lock()
-		s.adguardQueryLogURL = cfg.URL
+		s.adguardQueryLogURL = fmt.Sprintf("%s/%d", cfg.URL, fetchLimit)
 		s.adguardQueryLogAt = time.Now()
 		s.adguardQueryLogRaw = raw
 		s.adguardQueryLogErr = fetchErr

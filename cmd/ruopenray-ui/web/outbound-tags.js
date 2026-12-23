@@ -11,7 +11,7 @@ export function isBuiltinOutboundTag(tag) {
 export function isServiceOutbound(outbound) {
   const tag = String(outbound?.tag || '');
   if (isBuiltinOutboundTag(tag)) return true;
-  return ['freedom', 'blackhole', 'dns'].includes(String(outbound?.protocol || ''));
+  return ['freedom', 'blackhole', 'dns'].includes(String(outbound?.protocol || '').trim().toLowerCase());
 }
 
 function decodeRawUrlBase64(value) {
@@ -36,15 +36,16 @@ export function fragmentOutboundDetail(tag) {
 }
 
 export function isBlockOutbound(outbound) {
-  if (['blackhole', 'block'].includes(outbound?.protocol)) return true;
-  if (!['freedom', 'direct'].includes(outbound?.protocol) || outbound.streamSettings?.sockopt?.dialerProxy) return false;
+  const protocol = String(outbound?.protocol || '').trim().toLowerCase();
+  if (['blackhole', 'block'].includes(protocol)) return true;
+  if (!['freedom', 'direct'].includes(protocol) || outbound.streamSettings?.sockopt?.dialerProxy) return false;
   const first = (outbound.settings?.firewall ?? outbound.settings?.finalRules)?.[0];
   return first?.action === 'block' && first.ip == null && first.port == null && first.network == null;
 }
 
 export function serviceOutboundLabel(outbound) {
   const tag = String(outbound?.tag || '');
-  const protocol = String(outbound?.protocol || '');
+  const protocol = String(outbound?.protocol || '').trim().toLowerCase();
   if (isFragmentOutboundTag(tag)) return 'Фрагментация TLS';
   if (isBlockOutbound(outbound)) return 'Блокировка';
   if (tag === 'direct' || protocol === 'freedom') return 'Напрямую';

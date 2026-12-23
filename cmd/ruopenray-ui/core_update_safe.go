@@ -37,10 +37,10 @@ func boundedDownload(address string, limit int64) ([]byte, error) {
 }
 
 func boundedDownloadWithTimeout(address string, limit int64, timeout time.Duration) ([]byte, error) {
-	if _, err := validateExternalURL(address, false); err != nil {
+	if _, err := validateExternalURL(address, true); err != nil {
 		return nil, err
 	}
-	client, cleanup := newSafeExternalHTTPClient(timeout, false, nil)
+	client, cleanup := newSafeExternalHTTPClient(timeout, true, nil)
 	defer cleanup()
 	resp, err := client.Get(address)
 	if err != nil {
@@ -60,11 +60,11 @@ func boundedDownloadWithTimeout(address string, limit int64, timeout time.Durati
 	return body, nil
 }
 
-func downloadToTempFileWithSHA(address string, limit int64, timeout time.Duration) (string, string, error) {
-	if _, err := validateExternalURL(address, false); err != nil {
+func downloadToTempFileWithSHA(dir, address string, limit int64, timeout time.Duration) (string, string, error) {
+	if _, err := validateExternalURL(address, true); err != nil {
 		return "", "", err
 	}
-	client, cleanup := newSafeExternalHTTPClient(timeout, false, nil)
+	client, cleanup := newSafeExternalHTTPClient(timeout, true, nil)
 	defer cleanup()
 	resp, err := client.Get(address)
 	if err != nil {
@@ -74,7 +74,10 @@ func downloadToTempFileWithSHA(address string, limit int64, timeout time.Duratio
 	if resp.StatusCode != http.StatusOK {
 		return "", "", fmt.Errorf("download HTTP %d", resp.StatusCode)
 	}
-	f, err := os.CreateTemp("", "ruopenray-core-*.zip")
+	if err := checkDownloadStorage(dir, resp.ContentLength, limit, ""); err != nil {
+		return "", "", err
+	}
+	f, err := os.CreateTemp(dir, ".ruopenray-core-*.zip")
 	if err != nil {
 		return "", "", err
 	}
@@ -239,7 +242,7 @@ func (s *serverState) installCoreRelease(version string, keepBackup bool) map[st
 	if err != nil {
 		return fail(err)
 	}
-	zipPath, zipSHA, err := downloadToTempFileWithSHA(s.mirrorURL(assetURL), 128<<20, 90*time.Second)
+	zipPath, zipSHA, err := downloadToTempFileWithSHA(filepath.Dir(target), s.mirrorURL(assetURL), 128<<20, 90*time.Second)
 	if err != nil {
 		return fail(err)
 	}
@@ -261,6 +264,14 @@ func (s *serverState) installCoreRelease(version string, keepBackup bool) map[st
 	for _, file := range zr.File {
 		if file.Name != "xray" {
 			continue
+		}
+		if file.UncompressedSize64 > 256<<20 {
+			_ = zr.Close()
+			return fail(fmt.Errorf("слишком большой файл xray"))
+		}
+		if err := checkDownloadStorage(filepath.Dir(target), int64(file.UncompressedSize64), 256<<20, target); err != nil {
+			_ = zr.Close()
+			return fail(err)
 		}
 		rc, openErr := file.Open()
 		if openErr != nil {
@@ -320,7 +331,10 @@ func (s *serverState) installStagedCore(target, staged, version, assetName strin
 		s.coreVersionCache = nil
 		s.serviceCache = nil
 		s.metricsMu.Unlock()
-		if err := migration.apply(rollback); err != nil {
+		s.b4ControlMu.Lock()
+		err := migration.apply(rollback)
+		s.b4ControlMu.Unlock()
+		if err != nil {
 			return err
 		}
 		if !running {

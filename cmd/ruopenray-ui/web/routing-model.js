@@ -208,15 +208,21 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
   
   function routeRuleKey(rule) {
     if (rule?.ruleTag && (rule.ruleTag.startsWith('ruopenray-rule:') || state.routeNames?.[`@group:${rule.ruleTag}`])) return `@rule:${rule.ruleTag}`;
-    const target = routeTarget(rule || {});
-    return JSON.stringify({
-      type: rule?.type || 'field',
-      outboundTag: rule?.outboundTag || '',
-      balancerTag: rule?.balancerTag || '',
-      network: rule?.network || '',
-      kind: target.kind,
-      values: target.values
+    const key = JSON.stringify(rule || {}, (_, value) => {
+      if (!value || Array.isArray(value) || typeof value !== 'object') return value;
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
     });
+    // Older drafts stored the first condition only. Carry the label forward.
+    if (state.routeNames && !Object.hasOwn(state.routeNames, key)) {
+      const { kind, values } = routeTarget(rule || {});
+      const legacy = JSON.stringify({ type: rule?.type || 'field', outboundTag: rule?.outboundTag || '',
+        balancerTag: rule?.balancerTag || '', network: rule?.network || '', kind, values });
+      if (state.routeNames[legacy]) {
+        state.routeNames[key] = state.routeNames[legacy];
+        delete state.routeNames[legacy];
+      }
+    }
+    return key;
   }
   
   function saveRouteNames() {

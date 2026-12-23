@@ -119,6 +119,9 @@ func main() {
 	}
 	state.migratePlaintextPasswordToHash()
 	cleanupOrphanedFirewallCandidates(cfg.DataDir, time.Hour)
+	stopCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	state.stopping = stopCtx.Done()
 	state.startLogMaintenance()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", state.handleAPI)
@@ -144,8 +147,7 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}
-	stopCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
+
 	go state.maintainB4Direct(stopCtx)
 	state.startFailoverWatchdog(stopCtx)
 	go func() {

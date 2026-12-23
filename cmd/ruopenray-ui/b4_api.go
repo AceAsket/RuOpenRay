@@ -35,9 +35,7 @@ func (s *serverState) loadB4Settings() (b4Settings, error) {
 	}
 	err = json.Unmarshal(body, &cfg)
 	if err == nil && cfg.Password != "" {
-		if plain, decErr := s.decryptSecret(cfg.Password); decErr == nil {
-			cfg.Password = plain
-		}
+		cfg.Password, err = s.decryptSecret(cfg.Password)
 	}
 	return cfg, err
 }
@@ -250,7 +248,9 @@ func (s *serverState) b4APIAction(payload map[string]any) map[string]any {
 		}
 		if tok != origTok || !loginAfter.Equal(origAfter) || loginKey != origKey {
 			s.b4Mu.Lock()
-			s.b4Token, s.b4LoginAfter, s.b4LoginKey = tok, loginAfter, loginKey
+			if s.b4Token == origTok && s.b4LoginAfter.Equal(origAfter) && s.b4LoginKey == origKey {
+				s.b4Token, s.b4LoginAfter, s.b4LoginKey = tok, loginAfter, loginKey
+			}
 			s.b4Mu.Unlock()
 		}
 		return out

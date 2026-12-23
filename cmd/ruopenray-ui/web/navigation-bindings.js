@@ -10,6 +10,7 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
     state.setupWizardOpen = false;
     state.importDialog = '';
     state.subscriptionPreview = null;
+    state.subscriptionInitialServer = 0;
     state.subscriptionSendHwid = false;
     state.amneziaImportDialog = false;
     state.serverEditDialog = false;
@@ -48,12 +49,16 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
       if (!hasOpenModalDialog()) return;
       closeDialogsForNavigation();
       render();
+      return true;
     };
     if (!document.__ruopenrayEscapeModalBound) {
       document.__ruopenrayEscapeModalBound = true;
       document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
-        document.__ruopenrayEscapeCloseModal?.();
+        if (document.__ruopenrayEscapeCloseModal?.()) {
+          event.preventDefault?.();
+          event.stopPropagation?.();
+        }
       });
     }
   }
@@ -111,6 +116,7 @@ export function bindNavigationControls({ state, render, configureLogTimer, onTab
     button.addEventListener('click', () => {
       if (button.dataset.importDialog !== 'subscription') {
         state.subscriptionPreview = null;
+    state.subscriptionInitialServer = 0;
         state.subscriptionSendHwid = false;
       }
       state.importDialog = button.dataset.importDialog;
@@ -205,7 +211,7 @@ function installModalFocusTrap() {
   modalFocusTrapInstalled = true;
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab') return;
-    const modal = document.querySelector?.('[data-modal]');
+    const modal = [...(document.querySelectorAll?.('[data-modal]') || [])].at(-1);
     if (!modal) return;
     const items = focusableInside(modal);
     if (!items.length) return;

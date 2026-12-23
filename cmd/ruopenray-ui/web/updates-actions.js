@@ -372,8 +372,8 @@ export function createUpdatesActions({
     await changeGeoSources(async () => {
       if (presetEditingId) {
         const override = { name: source.name, mode, enabled: true };
-        if (mode === 'extra-geosite') {
-          override.geositeUrl = source.url;
+        if (['extra-geosite', 'extra-geoip'].includes(mode)) {
+          override[mode === 'extra-geoip' ? 'geoipUrl' : 'geositeUrl'] = source.url;
           override.target = source.target;
         } else {
           override.geoipUrl = source.geoipUrl;
@@ -392,7 +392,7 @@ export function createUpdatesActions({
   }
 
   function sourceMode(kind, presetMode) {
-    if (kind === 'extra') return 'extra-geosite';
+    if (kind === 'extra') return presetMode === 'extra-geoip' ? presetMode : 'extra-geosite';
     if (kind === 'separate') return 'separate';
     return presetMode === 'geoip-only' ? 'geoip-only' : 'replace';
   }
@@ -402,16 +402,16 @@ export function createUpdatesActions({
     if (source.kind !== 'base' && !source.target) {
       return source.kind === 'extra' ? 'Укажите имя DAT-файла' : 'Задайте короткое имя источника, например runet';
     }
-    const urls = mode === 'extra-geosite' ? [source.url] : [source.geoipUrl];
+    const urls = ['extra-geosite', 'extra-geoip'].includes(mode) ? [source.url] : [source.geoipUrl];
     if (mode === 'separate' || mode === 'replace') urls.push(source.geositeUrl);
     if (!urls.every(validGeoSourceURL)) {
-      return 'Укажите прямые HTTP(S)-ссылки на DAT-файлы';
+      return 'Укажите прямые HTTPS-ссылки на DAT-файлы';
     }
     return '';
   }
 
   function validGeoSourceURL(value) {
-    if (!/^https?:\/\//i.test(value)) return false;
+    if (!/^https:\/\//i.test(value)) return false;
     try {
       return Boolean(new URL(value).hostname);
     } catch {
@@ -455,10 +455,10 @@ export function createUpdatesActions({
     resetGeoSourceForm();
     state.geoPresetEditingId = preset.id;
     state.geoSourceName = preset.name || '';
-    state.geoSourceKind = preset.mode === 'extra-geosite' ? 'extra' : preset.mode === 'separate' ? 'separate' : 'base';
+    state.geoSourceKind = ['extra-geosite', 'extra-geoip'].includes(preset.mode) ? 'extra' : preset.mode === 'separate' ? 'separate' : 'base';
     state.geoSourceGeoipUrl = preset.geoipUrl || '';
     state.geoSourceGeositeUrl = preset.geositeUrl || '';
-    state.geoSourceUrl = preset.mode === 'extra-geosite' ? preset.geositeUrl || '' : '';
+    state.geoSourceUrl = ['extra-geosite', 'extra-geoip'].includes(preset.mode) ? (preset.mode === 'extra-geoip' ? preset.geoipUrl : preset.geositeUrl) || '' : '';
     state.geoSourceTarget = preset.target || '';
     render();
   }

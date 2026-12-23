@@ -46,12 +46,21 @@ func (s *serverState) secretBoxKey() ([]byte, error) {
 }
 
 func (s *serverState) encryptSecret(plain string) (string, error) {
-	if plain == "" || strings.HasPrefix(plain, secretBoxPrefix) {
+	if strings.HasPrefix(plain, secretBoxPrefix) {
+		if _, err := s.decryptSecret(plain); err != nil {
+			return "", err
+		}
+		return plain, nil
+	}
+	if plain == "" {
 		return plain, nil
 	}
 	key, err := s.secretBoxKey()
 	if err != nil || len(key) == 0 {
-		return plain, err
+		if err == nil {
+			err = fmt.Errorf("ключ шифрования недоступен")
+		}
+		return "", err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {

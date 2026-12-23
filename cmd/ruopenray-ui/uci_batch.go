@@ -29,7 +29,7 @@ func dnsListDelta(option string, before, after []string) (string, error) {
 				return errors.New("недопустимая запись dnsmasq")
 			}
 			for _, c := range v {
-				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("/.:#_-*", c)) {
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("/.:#_-*,", c)) {
 					return errors.New("недопустимый символ в списке dnsmasq")
 				}
 			}
@@ -49,19 +49,19 @@ func dnsListDelta(option string, before, after []string) (string, error) {
 	return buf.String(), nil
 }
 
-func stageDNSList(option string, before, after []string) map[string]any {
+func (t *dhcpEdit) stageDNSList(option string, before, after []string) map[string]any {
 	script, err := dnsListDelta(option, before, after)
 	if err == nil && script != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "uci", "batch")
+		cmd := exec.CommandContext(ctx, "uci", "-c", t.dir, "-t", t.dir+"/delta", "batch")
 		cmd.Stdin = strings.NewReader(script)
 		prepareTimeoutCommand(cmd)
 		_, err = boundedOutput(cmd)
 		if err == nil {
 			// Some UCI versions report a successful batch even if one command failed.
-			r := runTimeout(5*time.Second, "uci", "-q", "get", "dhcp.@dnsmasq[0]."+option)
-			if r["ok"] != true && (len(after) > 0 || r["code"] != 1 || runTimeout(5*time.Second, "uci", "get", "dhcp.@dnsmasq[0]")["ok"] != true) {
+			r := t.command([]string{"uci", "-q", "get", "dhcp.@dnsmasq[0]." + option})
+			if r["ok"] != true && (len(after) > 0 || r["code"] != 1 || t.command([]string{"uci", "get", "dhcp.@dnsmasq[0]"})["ok"] != true) {
 				err = errors.New("не удалось проверить список dnsmasq")
 			}
 			present := map[string]bool{}

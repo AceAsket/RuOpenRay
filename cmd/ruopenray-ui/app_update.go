@@ -333,10 +333,10 @@ func (s *serverState) updateApp(version string, keepBackup bool, channels ...str
 	}
 	exe, _ = filepath.Abs(exe)
 	downloadURL := s.mirrorURL(assetURL)
-	if _, err := validateExternalURL(downloadURL, false); err != nil {
+	if _, err := validateExternalURL(downloadURL, true); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
-	client, closeClient := newSafeExternalHTTPClient(70*time.Second, false, nil)
+	client, closeClient := newSafeExternalHTTPClient(70*time.Second, true, nil)
 	defer closeClient()
 	resp, err := client.Get(downloadURL)
 	if err != nil {
@@ -346,7 +346,10 @@ func (s *serverState) updateApp(version string, keepBackup bool, channels ...str
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return map[string]any{"ok": false, "stderr": fmt.Sprintf("download HTTP %d", resp.StatusCode), "url": downloadURL, "release": release}
 	}
-	out, err := os.CreateTemp(os.TempDir(), "ruopenray-ui-*.new")
+	if err := checkDownloadStorage(filepath.Dir(exe), resp.ContentLength, 64<<20, exe); err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
+	out, err := os.CreateTemp(filepath.Dir(exe), ".ruopenray-ui-*.new")
 	if err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error(), "release": release}
 	}

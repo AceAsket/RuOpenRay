@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,8 @@ func (s *serverState) geoPresetOverrides() map[string]map[string]any {
 		return map[string]map[string]any{}
 	}
 	var raw map[string]map[string]any
-	if json.Unmarshal(body, &raw) != nil {
+	if err := json.Unmarshal(body, &raw); err != nil {
+		log.Print("geo_preset_overrides: invalid JSON data")
 		return map[string]map[string]any{}
 	}
 	return normalizeGeoPresetOverrides(raw)
@@ -54,8 +56,13 @@ func normalizeGeoPresetOverrides(raw map[string]map[string]any) map[string]map[s
 			}
 			if key == "mode" {
 				switch value {
-				case "base", "separate", "extra-geosite", "geoip-only":
+				case "base", "separate", "extra-geosite", "extra-geoip", "geoip-only":
 				default:
+					continue
+				}
+			}
+			if strings.HasSuffix(key, "Url") || key == "url" {
+				if _, err := validateExternalURL(value, geoRequireHTTPS(value)); err != nil {
 					continue
 				}
 			}
@@ -79,6 +86,13 @@ func (s *serverState) saveGeoPresetOverrides(payload map[string]any) map[string]
 	raw := map[string]map[string]any{}
 	for id, value := range values {
 		if item, ok := value.(map[string]any); ok {
+			for _, key := range []string{"url", "geoipUrl", "geositeUrl"} {
+				if v := trimmedPayloadString(item, key); v != "" {
+					if _, err := validateExternalURL(v, geoRequireHTTPS(v)); err != nil {
+						return map[string]any{"ok": false, "stderr": err.Error()}
+					}
+				}
+			}
 			raw[id] = item
 		}
 	}

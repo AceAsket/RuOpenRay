@@ -153,7 +153,7 @@ function fixture({ existing = true, failure = '', overrides = {}, disabled = fal
   }
   // One pass is essential on Linux: target itself is under /tmp and must not
   // be rewritten a second time when replacing the installer's /tmp paths.
-  const rewritten = source.replace(/\/(?:etc|usr|www|tmp|proc)\//g, (prefix) => `${target}${prefix}`);
+  const rewritten = source.replace(/\/(?:etc|usr|www|tmp|proc|var)\//g, (prefix) => `${target}${prefix}`);
   // Keep the command PATH first even when the parent's Windows PATH is converted
   // by MSYS. The installer itself stays byte-for-byte apart from root rewriting.
   put('install.sh', `export PATH=${quote(`${target}/mocks`)}:"$PATH"\n${rewritten}`);

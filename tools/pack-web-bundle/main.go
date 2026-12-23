@@ -2,8 +2,12 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"compress/flate"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +18,40 @@ import (
 
 	"github.com/AceAsket/RuOpenRay/internal/webcss"
 )
+
+// Only the embedded bundle needs a small brand mark. Keep the original
+// asset available for future layouts and downsample in premultiplied RGBA.
+func panelIcon(data []byte) ([]byte, error) {
+	src, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	const n = 96
+	b := src.Bounds()
+	if b.Dx() <= n || b.Dy() <= n {
+		return data, nil
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, n, n))
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			var r, g, blue, a, count uint64
+			for j := y * b.Dy() / n; j < (y+1)*b.Dy()/n; j++ {
+				for i := x * b.Dx() / n; i < (x+1)*b.Dx()/n; i++ {
+					rr, gg, bb, aa := src.At(b.Min.X+i, b.Min.Y+j).RGBA()
+					r += uint64(rr)
+					g += uint64(gg)
+					blue += uint64(bb)
+					a += uint64(aa)
+					count++
+				}
+			}
+			dst.SetRGBA(x, y, color.RGBA{R: uint8(r / count >> 8), G: uint8(g / count >> 8), B: uint8(blue / count >> 8), A: uint8(a / count >> 8)})
+		}
+	}
+	var buf bytes.Buffer
+	err = png.Encode(&buf, dst)
+	return buf.Bytes(), err
+}
 
 func packWebBundle(srcRoot string, outPath string) (int, int64, int64, error) {
 	var files []string
@@ -63,6 +101,9 @@ func packWebBundle(srcRoot string, outPath string) (int, int64, int64, error) {
 		} else {
 			full := filepath.Join(srcRoot, filepath.FromSlash(rel))
 			data, err = os.ReadFile(full)
+			if err == nil && rel == "assets/ruopenray-icon-512.png" {
+				data, err = panelIcon(data)
+			}
 			if err != nil {
 				_ = zw.Close()
 				_ = f.Close()

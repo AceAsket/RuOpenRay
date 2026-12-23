@@ -250,10 +250,6 @@ export function bindActionControls({ state, render, handlers, buttons = document
         if (busyStarted === null) return;
         await handler(button, event);
       } catch (error) {
-        state.configTesting = false;
-        state.configApplying = false;
-        state.serverChecking = false;
-        state.serverCheckingTags = [];
         const rawMessage = String(error?.message || error || 'Неизвестная ошибка');
         const message = userFacingError(error, state.busyLabel);
         if (state.messageDetails?.forMessage === rawMessage && message !== rawMessage) {

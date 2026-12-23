@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -78,6 +79,9 @@ func TestGeoUploadRejectsPlaintextAndStreamsValidDatabase(t *testing.T) {
 		result := s.uploadGeoFile(req)
 		after, _ := os.ReadFile(filepath.Join(s.cfg.GeoDir, "geosite.dat"))
 		if valid {
+			if info, e := os.Stat(filepath.Join(s.cfg.GeoDir, "geosite.dat")); e != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0644 {
+				t.Fatalf("mode %v %v", info, e)
+			}
 			if result["ok"] != true || !bytes.Equal(body, after) {
 				t.Fatal(result)
 			}

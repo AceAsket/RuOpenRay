@@ -1,8 +1,8 @@
 export function explicitUdpSupported(version) {
-  const match = String(version || '').match(/\b(?:v)?(\d+)\.(\d+)\.(\d+)\b/i);
+  const match = String(version || '').match(/\b(?:v)?(\d+)\.(\d+)\.(\d+)\b(-[0-9a-z.-]+)?/i);
   if (!match) return false;
   const [major, minor, patch] = match.slice(1).map(Number);
-  return major > 26 || (major === 26 && (minor > 12 || (minor === 12 && patch >= 22)));
+  return major > 26 || (major === 26 && (minor > 12 || (minor === 12 && (patch > 22 || (patch === 22 && !match[4])))));
 }
 
 export function createDnsModel({ state }) {
@@ -71,7 +71,7 @@ export function createDnsModel({ state }) {
     if (scheme) {
       const unsupported = (error) => ({ raw, config: '', check: '', unsupported: true, error });
       const version = state.status?.core?.version;
-      if (scheme.startsWith('udp') && version && !explicitUdpSupported(version)) {
+      if (scheme.startsWith('udp') && !explicitUdpSupported(version)) {
         return unsupported('Для udp:// и udp+local:// нужен Xray 26.12.22 или новее. Для обычного UDP укажите IP без схемы.');
       }
       const target = raw.slice(scheme.length);
@@ -86,7 +86,7 @@ export function createDnsModel({ state }) {
     return {
       raw,
       config: { address: raw, port: 53 },
-      check: `${raw}:53`
+      check: raw.includes(':') && !raw.startsWith('[') ? `[${raw}]:53` : `${raw}:53`
     };
   }
 

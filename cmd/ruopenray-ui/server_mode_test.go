@@ -62,7 +62,7 @@ func TestServerModePatchAddsInboundAndClientPolicies(t *testing.T) {
 	if len(rules) < 3 {
 		t.Fatalf("expected managed rules at head, got %#v", rules)
 	}
-	if mapValue(rules[0])["outboundTag"] != serverModeBlockTag || mapValue(rules[0])["port"] != "53" {
+	if mapValue(rules[0])["outboundTag"] != serverModeBlockTag || mapValue(rules[0])["port"] != "53,853" {
 		t.Fatalf("first rule should block DNS, got %#v", rules[0])
 	}
 	if mapValue(rules[1])["outboundTag"] != serverModeBlockTag {
@@ -189,10 +189,13 @@ func TestServerModeAllowDNSDirectsOnlyRouterDNSBeforePrivateBlock(t *testing.T) 
 func TestServerModeAllowLANUsesDirectBeforeProxyEgress(t *testing.T) {
 	client := serverModeClient{Email: "lan@example", EgressTag: "proxy", AllowLAN: true, AllowDNS: true}
 	rules, needsBlock := serverModeClientRoutingRules("public", client, []string{"192.168.50.117"})
-	if needsBlock || len(rules) != 2 {
+	if !needsBlock || len(rules) != 4 {
 		t.Fatalf("expected direct private and proxy egress rules, got %#v", rules)
 	}
-	lanRule := mapValue(rules[0])
+	if mapValue(rules[1])["outboundTag"] != serverModeBlockTag || len(anySlice(mapValue(rules[1])["ip"])) != 3 {
+		t.Fatal("router and loopback must be blocked before LAN")
+	}
+	lanRule := mapValue(rules[2])
 	if lanRule["outboundTag"] != "direct" {
 		t.Fatalf("private LAN must go direct, got %#v", lanRule)
 	}
@@ -213,7 +216,7 @@ func TestServerModeAllowLANUsesDirectBeforeProxyEgress(t *testing.T) {
 			t.Fatalf("direct rule does not cover %s: %#v", cidr, lanRule)
 		}
 	}
-	if mapValue(rules[1])["outboundTag"] != "proxy" {
+	if mapValue(rules[3])["outboundTag"] != "proxy" {
 		t.Fatalf("public traffic must retain selected egress, got %#v", rules[1])
 	}
 }
@@ -228,14 +231,14 @@ func TestServerModeLimitedLANPrecedesPrivateBlock(t *testing.T) {
 		LANProtocol:     "tcp",
 	}
 	rules, needsBlock := serverModeClientRoutingRules("public", client, []string{"192.168.50.117"})
-	if !needsBlock || len(rules) != 4 {
+	if !needsBlock || len(rules) != 5 {
 		t.Fatalf("expected limited LAN, router DNS, private block and egress, got %#v", rules)
 	}
-	limited := mapValue(rules[0])
+	limited := mapValue(rules[2])
 	if limited["outboundTag"] != "direct" || limited["port"] != "22" || limited["network"] != "tcp" {
 		t.Fatalf("limited LAN rule is invalid: %#v", limited)
 	}
-	if mapValue(rules[2])["outboundTag"] != serverModeBlockTag {
+	if mapValue(rules[3])["outboundTag"] != serverModeBlockTag {
 		t.Fatalf("private block must follow explicit exceptions: %#v", rules)
 	}
 }

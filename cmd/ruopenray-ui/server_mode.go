@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	rxraystats "github.com/AceAsket/RuOpenRay/internal/xraystats"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,19 +48,22 @@ type serverModeConfig struct {
 }
 
 type serverModeXrayInbound struct {
-	ID           string             `json:"id"`
-	Name         string             `json:"name"`
-	Enabled      bool               `json:"enabled"`
-	Listen       string             `json:"listen"`
-	PublicHost   string             `json:"publicHost,omitempty"`
-	Port         int                `json:"port"`
-	Protocol     string             `json:"protocol"`
-	Network      string             `json:"network"`
-	Security     string             `json:"security"`
-	Reality      serverModeReality  `json:"reality"`
-	Clients      []serverModeClient `json:"clients"`
-	Sniffing     bool               `json:"sniffing"`
-	OpenFirewall bool               `json:"openFirewall"`
+	ID                 string             `json:"id"`
+	Name               string             `json:"name"`
+	Enabled            bool               `json:"enabled"`
+	Listen             string             `json:"listen"`
+	PublicHost         string             `json:"publicHost,omitempty"`
+	Port               int                `json:"port"`
+	Protocol           string             `json:"protocol"`
+	Network            string             `json:"network"`
+	Security           string             `json:"security"`
+	TLSCertificateFile string             `json:"tlsCertificateFile,omitempty"`
+	TLSKeyFile         string             `json:"tlsKeyFile,omitempty"`
+	TLSServerName      string             `json:"tlsServerName,omitempty"`
+	Reality            serverModeReality  `json:"reality"`
+	Clients            []serverModeClient `json:"clients"`
+	Sniffing           bool               `json:"sniffing"`
+	OpenFirewall       bool               `json:"openFirewall"`
 }
 
 type serverModeReality struct {
@@ -196,6 +200,9 @@ func normalizeServerModeConfig(cfg serverModeConfig) serverModeConfig {
 		in.Protocol = strings.ToLower(strings.TrimSpace(firstNonEmpty(in.Protocol, "vless")))
 		in.Network = strings.ToLower(strings.TrimSpace(firstNonEmpty(in.Network, "tcp")))
 		in.Security = strings.ToLower(strings.TrimSpace(firstNonEmpty(in.Security, "reality")))
+		in.TLSCertificateFile = strings.TrimSpace(in.TLSCertificateFile)
+		in.TLSKeyFile = strings.TrimSpace(in.TLSKeyFile)
+		in.TLSServerName = strings.TrimSpace(in.TLSServerName)
 		in.Reality.Dest = strings.TrimSpace(in.Reality.Dest)
 		in.Reality.PrivateKey = strings.TrimSpace(in.Reality.PrivateKey)
 		in.Reality.PublicKey = strings.TrimSpace(in.Reality.PublicKey)
@@ -705,6 +712,7 @@ func serverModePatchConfig(active map[string]any, mode serverModeConfig) map[str
 			}
 		case "tls":
 			stream["security"] = "tls"
+			stream["tlsSettings"] = map[string]any{"certificates": []any{map[string]any{"certificateFile": inbound.TLSCertificateFile, "keyFile": inbound.TLSKeyFile}}}
 		default:
 			stream["security"] = "none"
 		}
@@ -747,34 +755,65 @@ func serverModeClientRoutingRules(inboundID string, client serverModeClient, rou
 	inboundTag := []any{serverModeInboundTag(inboundID)}
 	rules := []any{}
 	needsBlock := false
+	add := func(tag, port string, ips []string) {
+		rule := map[string]any{"type": "field", "inboundTag": inboundTag, "user": user, "outboundTag": tag}
+		if port != "" {
+			rule["port"] = port
+		}
+		if len(ips) > 0 {
+			rule["ip"] = stringsToAny(ips)
+		}
+		if tag == serverModeBlockTag {
+			needsBlock = true
+		}
+		rules = append(rules, rule)
+	}
 	if !client.AllowDNS {
-		needsBlock = true
-		rules = append(rules, map[string]any{"type": "field", "inboundTag": inboundTag, "user": user, "port": "53", "outboundTag": serverModeBlockTag})
+		add(serverModeBlockTag, "53,853", nil)
+	}
+	limited, hasLimited := serverModeLimitedLANXrayRule(inboundTag, user, client.LANAllowedIPs, client.LANAllowedPorts, client.LANProtocol)
+	private := serverModePrivateNetworkCIDRs
+	if client.AllowRouter {
+		if len(routerIPs) > 0 {
+			add("direct", "", routerIPs)
+		}
+	} else {
+		if client.AllowDNS && len(routerIPs) > 0 {
+			add("direct", "53", routerIPs)
+		}
+		local := append([]string{"127.0.0.0/8", "::1/128"}, routerIPs...)
+		if client.AllowLAN || hasLimited {
+			add(serverModeBlockTag, "", local)
+		} else {
+			private = append(local, private...)
+		}
 	}
 	if client.AllowLAN {
-		rules = append(rules, map[string]any{"type": "field", "inboundTag": inboundTag, "user": user, "ip": stringsToAny(serverModePrivateNetworkCIDRs), "outboundTag": "direct"})
+		add("direct", "", private)
 	} else {
-		if limitedRule, ok := serverModeLimitedLANXrayRule(inboundTag, user, client.LANAllowedIPs, client.LANAllowedPorts, client.LANProtocol); ok {
-			rules = append(rules, limitedRule)
+		if hasLimited {
+			rules = append(rules, limited)
 		}
-		if client.AllowRouter && len(routerIPs) > 0 {
-			rules = append(rules, map[string]any{"type": "field", "inboundTag": inboundTag, "user": user, "ip": stringsToAny(routerIPs), "outboundTag": "direct"})
-		} else if client.AllowDNS && len(routerIPs) > 0 {
-			rules = append(rules, map[string]any{"type": "field", "inboundTag": inboundTag, "user": user, "ip": stringsToAny(routerIPs), "port": "53", "outboundTag": "direct"})
-		}
-		needsBlock = true
-		rules = append(rules, map[string]any{"type": "field", "inboundTag": inboundTag, "user": user, "ip": stringsToAny(serverModePrivateNetworkCIDRs), "outboundTag": serverModeBlockTag})
+		add(serverModeBlockTag, "", private)
 	}
 	rules = append(rules, map[string]any{"type": "field", "inboundTag": inboundTag, "user": user, "outboundTag": client.EgressTag})
 	return rules, needsBlock
 }
 
 func serverModeRouterIPs() []string {
-	router := strings.TrimSpace(routerLANAddress())
-	if router == "" || router == "<nil>" {
-		return nil
+	ips := []string{}
+	if router := net.ParseIP(strings.TrimSpace(routerLANAddress())); router != nil {
+		ips = append(ips, router.String())
 	}
-	return []string{router}
+	if addresses, err := net.InterfaceAddrs(); err == nil {
+		for _, address := range addresses {
+			if ip, _, err := net.ParseCIDR(address.String()); err == nil && !ip.IsLoopback() && !ip.IsUnspecified() {
+				ips = append(ips, ip.String())
+			}
+		}
+	}
+	sort.Strings(ips)
+	return ips
 }
 
 func cloneJSONMap(value map[string]any) map[string]any {
@@ -852,6 +891,19 @@ func serverModeRuleManaged(rule map[string]any) bool {
 	return false
 }
 
+func serverModeCertificatePair(inbound serverModeXrayInbound) bool {
+	for _, path := range []string{inbound.TLSCertificateFile, inbound.TLSKeyFile} {
+		if !filepath.IsAbs(path) {
+			return false
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 1<<20 {
+			return false
+		}
+	}
+	return validLocalTLSPair(inbound.TLSCertificateFile, inbound.TLSKeyFile)
+}
+
 func serverModePreflight(mode serverModeConfig, active map[string]any) map[string]any {
 	mode = normalizeServerModeConfig(mode)
 	errors := []serverModeIssue{}
@@ -916,7 +968,9 @@ func serverModePreflight(mode serverModeConfig, active map[string]any) map[strin
 				errors = append(errors, serverModeIssue{Severity: "error", Title: "Reality serverName не задан", Detail: "Добавьте хотя бы одно имя, которое соответствует выбранному dest.", Source: source})
 			}
 		case "tls":
-			warnings = append(warnings, serverModeIssue{Severity: "warning", Title: "TLS-вход требует сертификатов", Detail: "RuOpenRay пока не выпускает и не подключает сертификат автоматически.", Source: source})
+			if !serverModeCertificatePair(inbound) {
+				errors = append(errors, serverModeIssue{Severity: "error", Title: "TLS-вход требует сертификат и ключ", Detail: "Укажите абсолютные пути к соответствующим друг другу PEM-файлам на роутере.", Source: source})
+			}
 		case "none":
 			if serverModeExposedListen(inbound.Listen) {
 				errors = append(errors, serverModeIssue{Severity: "error", Title: "Незашифрованный вход нельзя открывать наружу", Detail: "Для WAN используйте Reality/TLS. None допустим только для локальных тестов.", Source: source})

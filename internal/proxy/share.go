@@ -14,7 +14,7 @@ import (
 
 func OutboundSummary(outbound map[string]any) map[string]any {
 	address, portValue := "", any("")
-	switch outbound["protocol"] {
+	switch strings.ToLower(strings.TrimSpace(fmt.Sprint(outbound["protocol"]))) {
 	case "vless", "vmess", "shadowsocks", "trojan", "socks", "http":
 		if host, ok := getNested(outbound, "settings", "address").(string); ok {
 			address, portValue = host, getNested(outbound, "settings", "port")
@@ -171,7 +171,9 @@ func ParseShareLink(raw string) (map[string]any, error) {
 			if len(values) != 1 || len(q["type"]) != 1 || (q.Get("type") != "xhttp" && q.Get("type") != "splithttp") {
 				return nil, errors.New("extra допустим только один раз для транспорта XHTTP")
 			}
-			extra, err = parseXHTTPExtra(values[0])
+			if strings.TrimSpace(values[0]) != "" {
+				extra, err = parseXHTTPExtra(values[0])
+			}
 			if err != nil {
 				return nil, err
 			}

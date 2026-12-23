@@ -44,8 +44,8 @@ function devicesPanel() {
         </div>
         <input class="lease-search" data-lease-search value="${escapeHtml(state.leaseSearch)}" placeholder="Найти устройство: имя, IP или MAC" />
         <div class="lease-grid">
-          ${state.leases.map((lease) => `<button class="lease-card" data-lease-search-item data-lease-search-text="${escapeHtml(leaseSearchText(lease))}" data-lease-ip="${escapeHtml(lease.ip)}" data-lease-name="${escapeHtml(lease.name || lease.mac)}">
-            <strong>${escapeHtml(lease.name || 'Без имени')}</strong>
+          ${state.leases.map((lease) => `<button class="lease-card" data-sensitive data-lease-search-item data-lease-search-text="${escapeHtml(leaseSearchText(lease))}" data-lease-ip="${escapeHtml(lease.ip)}" data-lease-name="${escapeHtml(lease.name || lease.mac)}">
+            <strong>${escapeHtml(state.privacyMode ? 'Устройство' : lease.name || 'Без имени')}</strong>
             <span>${escapeHtml([lease.ip, lease.mac, lease.remaining ? `осталось ${formatDuration(lease.remaining)}` : ''].filter(Boolean).join(' · '))}</span>
           </button>`).join('') || '<p class="muted">DHCP leases пока не найдены. На OpenWrt обычно читается /tmp/dhcp.leases.</p>'}
           <p class="muted lease-search-empty" data-lease-search-empty hidden>По этому запросу устройств нет.</p>
@@ -62,7 +62,7 @@ function devicesPanel() {
           <div class="form-row">
             <label>Режим</label>
             <select id="deviceMode">
-              ${options.map((tag) => `<option value="${escapeHtml(tag)}" ${state.deviceMode === tag ? 'selected' : ''}>${escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}</option>`).join('')}
+              ${options.map((tag) => `<option value="${escapeHtml(tag)}" ${state.deviceMode === tag ? 'selected' : ''}>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(tag, state.serverMeta?.[tag]))}</option>`).join('')}
             </select>
           </div>
           <button class="btn" data-action="addDevice">Добавить правило</button>
@@ -87,13 +87,13 @@ function devicesPanel() {
               const sources = rule.source.join(', ');
               const lease = leaseByIp(rule.source[0]);
               return `<article class="device-row">
-                <div class="device-ip">${escapeHtml(sources)}</div>
-                <div class="device-main">
-                  <strong>${escapeHtml(lease?.name || proxyDisplayName(rule.outboundTag || 'не задано', state.serverMeta?.[rule.outboundTag]))}</strong>
+                <div class="device-ip">${escapeHtml(state.privacyMode ? '••••' : sources)}</div>
+                <div class="device-main" data-sensitive>
+                  <strong>${escapeHtml(state.privacyMode ? 'Устройство' : lease?.name || proxyDisplayName(rule.outboundTag || 'не задано', state.serverMeta?.[rule.outboundTag]))}</strong>
                   <span>${escapeHtml(lease ? `${proxyDisplayName(rule.outboundTag, state.serverMeta?.[rule.outboundTag])} · ${lease.mac}` : ((rule.inboundTag || []).join(', ') || 'все входящие'))}</span>
                 </div>
                 <select data-device-outbound="${index}">
-                  ${options.map((tag) => `<option value="${escapeHtml(tag)}" ${rule.outboundTag === tag ? 'selected' : ''}>${escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}</option>`).join('')}
+                  ${options.map((tag) => `<option value="${escapeHtml(tag)}" ${rule.outboundTag === tag ? 'selected' : ''}>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(tag, state.serverMeta?.[tag]))}</option>`).join('')}
                 </select>
                 <button class="btn secondary" data-device-delete="${index}">Удалить</button>
               </article>`;
@@ -135,7 +135,7 @@ function profilesPanel(compact = false) {
         <div class="profile-active-icon">${profileIcon}</div>
         <div class="profile-active-copy">
           <span>Активный профиль</span>
-          <h2>${escapeHtml(active?.name || 'Не сохранён')}</h2>
+          <h2>${escapeHtml(state.privacyMode ? 'Профиль' : active?.name || 'Не сохранён')}</h2>
           <p>${active ? 'Этот профиль соответствует текущей конфигурации RuOpenRay.' : 'Текущая конфигурация не связана с сохранённым профилем. Сохраните её под понятным именем.'}</p>
           ${active ? `<div class="profile-meta"><span>Обновлён ${escapeHtml(formatUpdated(active.updatedAt))}</span><span>${escapeHtml(formatSize(active.size))}</span></div>` : ''}
         </div>
@@ -160,7 +160,7 @@ function profilesPanel(compact = false) {
           ${stored.length ? stored.map((profile) => `<article class="profile-config-card">
             <div class="profile-config-icon">${profileIcon}</div>
             <div class="profile-config-main">
-              <strong>${escapeHtml(profile.name)}</strong>
+              <strong>${escapeHtml(state.privacyMode ? 'Профиль' : profile.name)}</strong>
               <span>Обновлён ${escapeHtml(formatUpdated(profile.updatedAt))} · ${escapeHtml(formatSize(profile.size))}</span>
             </div>
             <div class="profile-config-actions">

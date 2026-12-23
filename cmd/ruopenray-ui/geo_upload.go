@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/AceAsket/RuOpenRay/internal/geodata"
 )
@@ -29,7 +28,10 @@ func (s *serverState) uploadGeoFile(r *http.Request) map[string]any {
 	}
 	backup := formBool(r, "backup", false)
 	return s.runGeoTransaction(backup, formBool(r, "restart", true), func(stage *serverState) map[string]any {
-		if err := os.Rename(tempPath, filepath.Join(stage.cfg.GeoDir, target)); err != nil {
+		if err := os.Chmod(tempPath, 0644); err != nil {
+			return map[string]any{"ok": false, "stderr": err.Error()}
+		}
+		if err := renameDurable(tempPath, filepath.Join(stage.cfg.GeoDir, target)); err != nil {
 			return map[string]any{"ok": false, "stderr": err.Error()}
 		}
 		return map[string]any{"ok": true, "file": target, "size": written, "backup": backup, "stdout": fmt.Sprintf("%s загружен: %s", target, byteCount(written))}
@@ -55,18 +57,6 @@ func geoUploadTarget(r *http.Request, uploadedName string) (string, error) {
 	default:
 		return "", fmt.Errorf("Неизвестный тип сохранения DAT: %s", mode)
 	}
-}
-
-func (s *serverState) backupGeoDat(name string, targetPath string) error {
-	current, err := os.ReadFile(targetPath)
-	if err != nil || len(current) == 0 {
-		return nil
-	}
-	if err := os.MkdirAll(s.cfg.BackupDir, 0o755); err != nil {
-		return err
-	}
-	backup := filepath.Join(s.cfg.BackupDir, name+"-"+time.Now().Format("20060102-150405"))
-	return os.WriteFile(backup, current, 0o644)
 }
 
 func formBool(r *http.Request, key string, fallback bool) bool {

@@ -25,6 +25,9 @@ func (s *serverState) runDoctorChecks() map[string]any {
 
 	// 1. Xray core binary & running state
 	svc := s.cachedXrayServiceStatus()
+	if m := s.xrayPressure(svc); m != nil {
+		checks = append(checks, pressureCheck(m))
+	}
 	coreVer := s.cachedXrayVersion()
 	coreAvail := boolPayload(coreVer, "ok", false)
 	svcRunning := boolPayload(svc, "running", false)

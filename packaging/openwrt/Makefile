@@ -23,9 +23,17 @@ GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/ruopenray-ui
 GO_PKG_LDFLAGS_X:=main.appVersion=$(APP_VERSION)
 # The web UI is embedded by Go; the default Go-package file filter drops JS/CSS/HTML.
 GO_PKG_INSTALL_ALL:=1
+GO_PKG_TAGS:=embed_zip
+PANEL_GCFLAGS:=$(GO_PKG_BUILD_PKG)=-l
+GO_PKG_GCFLAGS:=$(PANEL_GCFLAGS)
 
 include $(INCLUDE_DIR)/package.mk
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
+
+define Build/Configure
+	cd $(PKG_BUILD_DIR) && $(GO_BIN_PATH) GOOS= GOARCH= CGO_ENABLED=0 go run ./tools/pack-web-bundle
+	$(call GoPackage/Build/Configure)
+endef
 
 define Package/ruopenray-ui
   SECTION:=net
@@ -33,7 +41,7 @@ define Package/ruopenray-ui
   SUBMENU:=Web Servers/Proxies
   TITLE:=RuOpenRay UI for Xray
   URL:=https://github.com/AceAsket/RuOpenRay
-  DEPENDS:=$(GO_ARCH_DEPENDS) +ca-bundle +uci +jsonfilter +ip-full +nftables-json +kmod-nf-tproxy +kmod-nft-tproxy +kmod-nft-socket
+  DEPENDS:=$(GO_ARCH_DEPENDS) +flock +ca-bundle +uci +jsonfilter +ip-full +nftables-json +kmod-nf-tproxy +kmod-nft-tproxy +kmod-nft-socket
 endef
 
 define Package/ruopenray-ui/description
@@ -61,8 +69,6 @@ define Package/ruopenray-ui/install
 	$(INSTALL_DATA) ./files/usr/share/luci/menu.d/luci-app-ruopenray.json $(1)/usr/share/luci/menu.d/luci-app-ruopenray.json
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/luci-app-ruopenray.json $(1)/usr/share/rpcd/acl.d/luci-app-ruopenray.json
-	$(INSTALL_DIR) $(1)/usr/share/ucode/luci/template/ruopenray
-	$(INSTALL_DATA) ./files/usr/share/ucode/luci/template/ruopenray/dashboard.ut $(1)/usr/share/ucode/luci/template/ruopenray/dashboard.ut
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/ruopenray
 	$(INSTALL_DATA) ./files/www/luci-static/resources/view/ruopenray/dashboard.js $(1)/www/luci-static/resources/view/ruopenray/dashboard.js
 endef
@@ -70,17 +76,25 @@ endef
 define Package/ruopenray-ui/postinst
 #!/bin/sh
 [ -n "$$IPKG_INSTROOT" ] && exit 0
+[ ! -L /var/run/ruopenray ] || exit 1
+(umask 077; mkdir -p /var/run/ruopenray) || exit 1
+[ ! -L /var/run/ruopenray/operation.lock ] || exit 1
+exec 9>/var/run/ruopenray/operation.lock
+flock -n 9 || { echo "RuOpenRay busy" >&2; exit 1; }
 data_dir="$$(uci -q get ruopenray-ui.main.data_dir 2>/dev/null || true)"
 [ ! -e "$${data_dir:-/etc/ruopenray-ui}/app-update-pending.json" ] || { echo "RuOpenRay update pending" >&2; exit 1; }
 mkdir -p /etc/ruopenray-ui/profiles /etc/ruopenray-ui/backups
 /usr/libexec/ruopenray-firstboot || exit 1
 sync
 /usr/bin/ruopenray-ui --self-check >/dev/null || exit 1
-enabled="$$(uci -q get ruopenray-ui.main.enabled 2>/dev/null || echo 1)"
+exec 9>&-
+. /lib/functions.sh
+config_load ruopenray-ui
+config_get_bool enabled main enabled 1
 if [ "$$PKG_UPGRADE" != "1" ]; then
 	[ -x /etc/init.d/ruopenray-ui ] && /etc/init.d/ruopenray-ui enable >/dev/null 2>&1 || true
 fi
-case "$$enabled" in 1|on|yes|true|enabled) /etc/init.d/ruopenray-ui restart || exit 1 ;; esac
+if [ "$$enabled" = 1 ]; then /etc/init.d/ruopenray-ui restart || exit 1; fi
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
 endef

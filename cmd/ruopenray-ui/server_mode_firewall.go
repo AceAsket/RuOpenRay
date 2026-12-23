@@ -236,6 +236,9 @@ func (s *serverState) serverModeFirewallApply(payload map[string]any) map[string
 	}
 	rules := serverModeWANRules(mode)
 	backup := s.backupFirewallUCI("server-mode-firewall")
+	if backup["ok"] != true {
+		return map[string]any{"ok": false, "error": firstNonEmpty(trimmedPayloadString(backup, "error"), "Не удалось сохранить копию firewall"), "backup": backup}
+	}
 	steps := []map[string]any{}
 	steps = append(steps, serverModeFirewallClearStep())
 	for _, rule := range rules {
@@ -253,17 +256,17 @@ func (s *serverState) serverModeFirewallApply(payload map[string]any) map[string
 			"message": "Изменения UCI firewall отменены после ошибки.",
 		}
 	}
-	steps = append(steps, runTimeout(10*time.Second, "uci", "commit", "firewall"))
-	if commandExists("/etc/init.d/firewall") {
-		steps = append(steps, runTimeout(20*time.Second, "/etc/init.d/firewall", "reload"))
-	}
+	steps = commitServerFirewall(steps)
 	status := s.serverModeFirewallStatus()
 	appliedCount := 0
 	if value, ok := status["count"].(int); ok {
 		appliedCount = value
 	}
-	return map[string]any{
-		"ok":      serverModeStepsOK(steps) && appliedCount >= len(rules),
+	if !serverModeStepsOK(steps) || status["ok"] == false || !(appliedCount >= len(rules)) {
+		rollback := restoreServerFirewall(backup)
+		return map[string]any{"ok": false, "error": "Ошибка применения firewall", "steps": steps, "backup": backup, "rollback": rollback, "status": s.serverModeFirewallStatus()}
+	}
+	return map[string]any{"ok": true,
 		"backup":  backup,
 		"rules":   rules,
 		"steps":   steps,
@@ -275,6 +278,9 @@ func (s *serverState) serverModeFirewallApply(payload map[string]any) map[string
 func (s *serverState) backupFirewallUCI(prefix string) map[string]any {
 	if runtime.GOOS == "windows" || !commandExists("uci") {
 		return map[string]any{"ok": false, "skipped": true}
+	}
+	if err := checkFirewallDraft(); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
 	}
 	export := runTimeout(8*time.Second, "uci", "export", "firewall")
 	result := map[string]any{"ok": export["ok"], "stderr": export["stderr"]}
@@ -320,6 +326,9 @@ func (s *serverState) serverModeFirewallDisable() map[string]any {
 		return map[string]any{"ok": false, "available": false, "error": "UCI firewall недоступен на этой системе"}
 	}
 	backup := s.backupFirewallUCI("server-mode-firewall-disable")
+	if backup["ok"] != true {
+		return map[string]any{"ok": false, "error": firstNonEmpty(trimmedPayloadString(backup, "error"), "Не удалось сохранить копию firewall"), "backup": backup}
+	}
 	steps := []map[string]any{serverModeFirewallClearStep()}
 	if !serverModeStepsOK(steps) {
 		steps = append(steps, runTimeout(10*time.Second, "uci", "revert", "firewall"))
@@ -332,13 +341,13 @@ func (s *serverState) serverModeFirewallDisable() map[string]any {
 			"message": "Удаление правил UCI firewall отменено после ошибки.",
 		}
 	}
-	steps = append(steps, runTimeout(10*time.Second, "uci", "commit", "firewall"))
-	if commandExists("/etc/init.d/firewall") {
-		steps = append(steps, runTimeout(20*time.Second, "/etc/init.d/firewall", "reload"))
-	}
+	steps = commitServerFirewall(steps)
 	status := s.serverModeFirewallStatus()
-	return map[string]any{
-		"ok":      serverModeStepsOK(steps) && status["active"] != true,
+	if !serverModeStepsOK(steps) || status["ok"] == false || !(status["active"] != true) {
+		rollback := restoreServerFirewall(backup)
+		return map[string]any{"ok": false, "error": "Ошибка применения firewall", "steps": steps, "backup": backup, "rollback": rollback, "status": s.serverModeFirewallStatus()}
+	}
+	return map[string]any{"ok": true,
 		"backup":  backup,
 		"steps":   steps,
 		"status":  status,
@@ -346,6 +355,28 @@ func (s *serverState) serverModeFirewallDisable() map[string]any {
 	}
 }
 
+func reloadServerFirewall() map[string]any {
+	step := map[string]any{"action": "reload-firewall", "ok": true}
+	if err := reloadFirewallPreservingRuOpenRay(); err != nil {
+		step["ok"] = false
+		step["error"] = err.Error()
+	}
+	return step
+}
+func commitServerFirewall(steps []map[string]any) []map[string]any {
+	if !serverModeStepsOK(steps) {
+		return append(steps, runTimeout(10*time.Second, "uci", "revert", "firewall"))
+	}
+	steps = append(steps, runTimeout(10*time.Second, "uci", "commit", "firewall"))
+	if serverModeStepsOK(steps) {
+		steps = append(steps, reloadServerFirewall())
+	}
+	return steps
+}
+func restoreServerFirewall(backup map[string]any) []map[string]any {
+	path := trimmedPayloadString(backup, "path")
+	return []map[string]any{runTimeout(15*time.Second, "sh", "-c", serverModeFirewallRestoreCommand(path)), reloadServerFirewall()}
+}
 func serverModeStepsOK(steps []map[string]any) bool {
 	for _, step := range steps {
 		if step["ok"] != true {

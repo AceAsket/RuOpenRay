@@ -27,6 +27,15 @@ type coreConfigMigration struct {
 	backup        string
 }
 
+func sameConfigPath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	x, e := os.Stat(a)
+	y, f := os.Stat(b)
+	return e == nil && f == nil && os.SameFile(x, y)
+}
+
 func (m *coreConfigMigration) cleanup() {
 	for _, f := range m.files {
 		_ = os.Remove(f.candidate)
@@ -122,7 +131,7 @@ func (s *serverState) prepareCoreMigration(m *coreConfigMigration, binary string
 			// Only update a matching profile. Independent edits and inactive
 			// profiles are converted later when they are applied.
 			path := s.profilePath(s.currentProfileName())
-			if body, e := os.ReadFile(path); e == nil && path != s.cfg.ActiveConfig && bytes.Equal(body, config) {
+			if body, e := os.ReadFile(path); e == nil && !sameConfigPath(path, s.cfg.ActiveConfig) && bytes.Equal(body, config) {
 				if err = m.stage(path); err != nil {
 					return err
 				}
@@ -164,6 +173,8 @@ func (s *serverState) migrateInstalledCore() error {
 	if err := s.prepareCoreMigration(&m, "xray", level, true); err != nil {
 		return err
 	}
+	s.b4ControlMu.Lock()
+	defer s.b4ControlMu.Unlock()
 	if err := m.apply(false); err != nil {
 		return errors.Join(err, m.apply(true))
 	}

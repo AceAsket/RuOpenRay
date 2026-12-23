@@ -134,13 +134,18 @@ func visitProcessSockets(pid string, targets, found map[string]bool) bool {
 		return matched
 	}
 	defer dir.Close()
-	names, _ := dir.Readdirnames(procFDDirReadCap)
-	for _, name := range names {
-		if n, err := strconv.Atoi(name); err == nil && n >= 3 && n <= procLowFDScanLimit {
-			continue
+	for {
+		names, err := dir.Readdirnames(procFDDirReadCap)
+		for _, name := range names {
+			if n, err := strconv.Atoi(name); err == nil && n >= 3 && n <= procLowFDScanLimit {
+				continue
+			}
+			if visit(name) {
+				return true
+			}
 		}
-		if visit(name) {
-			return true
+		if err != nil || len(names) == 0 {
+			break
 		}
 	}
 	return matched

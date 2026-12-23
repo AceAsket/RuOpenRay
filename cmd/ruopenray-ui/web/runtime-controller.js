@@ -115,6 +115,7 @@ export function createRuntimeController({
   }
   
   async function probeMonitoredDomain(host) {
+    const token = state.token;
     const cleanHost = String(host || '').trim();
     if (!cleanHost) return;
     const tag = String(state.domainProbeTag || activeProxyTag() || '').trim();
@@ -131,19 +132,23 @@ export function createRuntimeController({
           timeoutMs: Math.max(1500, Number(state.serverCheckTimeout || 5000))
         })
       });
+      if (token !== state.token || probeKey !== state.domainProbeChecking) return;
       state.domainProbeResults = { ...state.domainProbeResults, [probeKey]: result };
       state.message = result.ok
         ? `${cleanHost}: ${result.verdict?.label || 'проверено'}`
         : result.stderr || result.error || 'Не удалось проверить домен';
     } catch (error) {
+      if (token !== state.token || probeKey !== state.domainProbeChecking) return;
       state.domainProbeResults = {
         ...state.domainProbeResults,
         [probeKey]: { ok: false, stderr: error.message, host: cleanHost, tag }
       };
       state.message = error.message;
     } finally {
-      state.domainProbeChecking = '';
-      render();
+      if (token === state.token && state.domainProbeChecking === probeKey) {
+        state.domainProbeChecking = '';
+        render();
+      }
     }
   }
   
@@ -530,10 +535,10 @@ export function createRuntimeController({
           state.geoBackup = schedule.backup !== false;
           const scheduledPresets = Array.isArray(schedule.presets) ? schedule.presets : [schedule.preset || 'loyalsoldier'];
           const presetList = Array.isArray(geo?.presets) ? geo.presets : [];
-          const base = scheduledPresets.find((id) => presetList.find((preset) => preset.id === id && preset.mode !== 'extra-geosite')) || 'loyalsoldier';
+          const base = scheduledPresets.find((id) => presetList.find((preset) => preset.id === id && !['extra-geosite', 'extra-geoip'].includes(preset.mode))) || 'loyalsoldier';
           state.geoBasePreset = base;
           state.geoPreset = base;
-          state.geoExtraPresets = scheduledPresets.filter((id) => presetList.find((preset) => preset.id === id && preset.mode === 'extra-geosite'));
+          state.geoExtraPresets = scheduledPresets.filter((id) => presetList.find((preset) => preset.id === id && ['extra-geosite', 'extra-geoip'].includes(preset.mode)));
           state.geoCustomSourceIds = Array.isArray(schedule.customSourceIds) ? schedule.customSourceIds : [];
         }
       }

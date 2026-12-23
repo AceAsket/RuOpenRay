@@ -199,8 +199,28 @@ func parseXrayJSONSubscription(body string) (SubscriptionPayloadResult, bool) {
 	}
 	directTags := map[string]bool{"direct": true}
 	hasXrayShape := false
+	for _, cfg := range configs {
+		outbounds := asArray(cfg["outbounds"])
+		if cfg["outbounds"] == nil && cfg["protocol"] != nil {
+			outbounds = []any{cfg}
+		}
+		for _, item := range outbounds {
+			obj, _ := item.(map[string]any)
+			if strings.EqualFold(strings.TrimSpace(fmt.Sprint(obj["protocol"])), "freedom") {
+				if tag, ok := obj["tag"].(string); ok {
+					directTags[strings.ToLower(strings.TrimSpace(tag))] = true
+				}
+			}
+		}
+	}
+	type scope struct {
+		out, bal []map[string]any
+		tags     []string
+	}
+	var scopes []scope
 
 	for _, cfg := range configs {
+		startOut, startBal := len(res.Outbounds), len(res.Balancers)
 		if _, ok := cfg["outbounds"]; ok {
 			hasXrayShape = true
 		} else if _, ok := cfg["protocol"]; ok {
@@ -214,13 +234,17 @@ func parseXrayJSONSubscription(body string) (SubscriptionPayloadResult, bool) {
 			}
 			proto := strings.ToLower(strings.TrimSpace(fmt.Sprint(obj["protocol"])))
 			tag := strings.TrimSpace(fmt.Sprint(obj["tag"]))
-			if proto == "freedom" && tag != "" && tag != "<nil>" {
-				directTags[strings.ToLower(tag)] = true
-			}
 			if proto == "" || proto == "<nil>" || isSystemXrayProtocol(proto) {
 				continue
 			}
 			res.Report.Total++
+			if hasInsecureTLS(obj) {
+				res.Report.Skipped++
+				if len(res.Report.Issues) < 100 {
+					res.Report.Issues = append(res.Report.Issues, ImportIssue{Entry: res.Report.Total, Message: "Отключена проверка TLS (allowInsecure)"})
+				}
+				continue
+			}
 			if tag == "" || tag == "<nil>" {
 				tag = fmt.Sprintf("%s-%d", proto, res.Report.Total)
 			}
@@ -228,6 +252,7 @@ func parseXrayJSONSubscription(body string) (SubscriptionPayloadResult, bool) {
 			_, country := cleanShareTag(tag)
 			normalized := normalizeXrayOutboundCase(obj)
 			normalized["tag"] = tag
+			normalized["protocol"] = proto
 			if country != "" && normalized["country"] == nil {
 				normalized["country"] = country
 			}
@@ -260,13 +285,64 @@ func parseXrayJSONSubscription(body string) (SubscriptionPayloadResult, bool) {
 				res.Balancers = append(res.Balancers, cloned)
 			}
 		}
+		sc := scope{out: res.Outbounds[startOut:], bal: res.Balancers[startBal:]}
+		for _, ob := range sc.out {
+			sc.tags = append(sc.tags, ob["tag"].(string))
+		}
+		scopes = append(scopes, sc)
 	}
-
 	if !hasXrayShape {
 		return SubscriptionPayloadResult{}, false
 	}
 	uniqueSubscriptionTags(res.Outbounds)
+	for _, sc := range scopes {
+		names := map[string]string{}
+		for i, tag := range sc.tags {
+			if _, seen := names[tag]; !seen {
+				names[tag] = sc.out[i]["tag"].(string)
+			}
+		}
+		rewrite := func(obj map[string]any, key string) {
+			if tag, ok := obj[key].(string); ok && names[tag] != "" {
+				obj[key] = names[tag]
+			}
+		}
+		for _, out := range sc.out {
+			ss, _ := out["streamSettings"].(map[string]any)
+			sock, _ := ss["sockopt"].(map[string]any)
+			rewrite(sock, "dialerProxy")
+			proxy, _ := out["proxySettings"].(map[string]any)
+			rewrite(proxy, "tag")
+		}
+		for _, bal := range sc.bal {
+			rewrite(bal, "fallbackTag")
+			selectors := asArray(bal["selector"])
+			for i, v := range selectors {
+				if tag, ok := v.(string); ok && names[tag] != "" {
+					selectors[i] = names[tag]
+				}
+			}
+		}
+	}
 	return res, true
+}
+
+func hasInsecureTLS(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if strings.EqualFold(k, "allowInsecure") && strings.EqualFold(fmt.Sprint(child), "true") || hasInsecureTLS(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if hasInsecureTLS(child) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Reserve explicit names first, so a duplicate EU cannot take an existing EU-2.

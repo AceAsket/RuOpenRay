@@ -825,6 +825,9 @@ export function bindRoutingControls({
   document.querySelectorAll('[data-firewall-port-mode]').forEach((button) => {
     button.addEventListener('click', () => setFirewallPortMode(button.dataset.firewallPortMode));
   });
+  document.querySelectorAll('[data-p2p-udp]').forEach((input) => {
+    input.addEventListener('change', () => toggleFirewallDevice(input.dataset.p2pUdp, input.checked, true));
+  });
   document.querySelector('#firewallBlockQuic')?.addEventListener('change', (event) => setFirewallBlockQuic(event.target.checked));
   document.querySelector('#firewallDnsIntercept')?.addEventListener('change', (event) => {
     state.firewallSafetyAccepted = false;

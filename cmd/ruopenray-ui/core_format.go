@@ -61,7 +61,7 @@ func convertCoreConfig(cfg map[string]any, level coreFormat) ([]coreChange, erro
 			if address == "" {
 				address = stringValue(mapValue(v)["address"])
 			}
-			if a := strings.ToLower(address); strings.HasPrefix(a, "udp+local://") || strings.HasPrefix(a, "udp://") {
+			if a := strings.ToLower(strings.TrimSpace(address)); strings.HasPrefix(a, "udp+local://") || strings.HasPrefix(a, "udp://") {
 				return nil, fmt.Errorf("DNS №%d требует Xray 26.12.22. Выберите совместимый адрес перед сменой ядра", i+1)
 			}
 		}
@@ -129,7 +129,7 @@ func convertCoreConfig(cfg map[string]any, level coreFormat) ([]coreChange, erro
 
 func convertCoreOutbound(out map[string]any, level coreFormat) error {
 	modern := level == coreModern
-	protocol := strings.ToLower(stringValue(out["protocol"]))
+	protocol := strings.ToLower(strings.TrimSpace(stringValue(out["protocol"])))
 	for _, name := range []string{"settings", "streamSettings"} {
 		if _, ok := out[name].(map[string]any); !ok && out[name] != nil {
 			return fmt.Errorf("ожидался объект %s", name)

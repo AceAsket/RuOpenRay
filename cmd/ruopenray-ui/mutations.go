@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 )
@@ -49,8 +48,7 @@ func (s *serverState) beginMutation() (func(), error) {
 	}
 	// Firewall, service and UCI resources are router-wide even when two panel
 	// instances use different DataDir values.
-	name := filepath.Join(os.TempDir(), "ruopenray-operation.lock")
-	unlockFile, err := lockMutationFile(name)
+	unlockFile, err := lockRuntimeFile("operation.lock")
 	if err != nil {
 		mu.Unlock()
 		return nil, err

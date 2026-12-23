@@ -30,7 +30,9 @@ export function createServerModeView({ state, escapeHtml }) {
   }
 
   function textInput(path, value = '', attrs = '') {
-    return `<input class="input" data-server-mode-field="${escapeHtml(path)}" value="${escapeHtml(value || '')}" ${attrs}>`;
+    const secret = /\.(?:privateKey|presharedKey|password|token)$/i.test(path);
+    if (secret && state.privacyMode) return '<input type="password" disabled value="••••••••" aria-label="Скрыто">';
+    return `<input class="input" ${secret ? 'type="password" autocomplete="new-password"' : ''} data-server-mode-field="${escapeHtml(path)}" value="${escapeHtml(value || '')}" ${attrs}>`;
   }
 
   function numberInput(path, value = 0, attrs = '') {
@@ -141,6 +143,7 @@ export function createServerModeView({ state, escapeHtml }) {
 
   function inboundCard(inbound, index) {
     const base = `xray.${index}`;
+    const detailsKey = `server-xray-advanced-${index}`;
     const clients = array(inbound.clients);
     return `<article class="server-mode-inbound">
       <div class="server-mode-inbound-head">
@@ -164,8 +167,8 @@ export function createServerModeView({ state, escapeHtml }) {
       <div class="server-mode-policy-row">
         ${checkbox(`${base}.openFirewall`, inbound.openFirewall, 'Подготовить открытие TCP-порта в WAN')}
       </div>
-      <details class="server-mode-advanced">
-        <summary>Технические настройки Xray Reality</summary>
+      <details class="server-mode-advanced" data-details-key="${detailsKey}" ${state.openDetails?.[detailsKey] ? 'open' : ''}>
+        <summary>Технические настройки Xray</summary>
         <div class="server-mode-grid">
           <label><span>Адрес прослушивания</span>${textInput(`${base}.listen`, inbound.listen || '0.0.0.0', 'spellcheck="false"')}</label>
           <label><span>Защита соединения</span>
@@ -173,11 +176,17 @@ export function createServerModeView({ state, escapeHtml }) {
               ${['reality', 'tls', 'none'].map((value) => `<option value="${value}" ${value === inbound.security ? 'selected' : ''}>${value}</option>`).join('')}
             </select>
           </label>
+          ${inbound.security === 'tls' ? `
+          <label><span>Сертификат TLS (PEM)</span>${textInput(`${base}.tlsCertificateFile`, inbound.tlsCertificateFile, 'placeholder="/etc/ssl/fullchain.pem" spellcheck="false"')}</label>
+          <label><span>Путь к ключу TLS (PEM)</span>${textInput(`${base}.tlsKeyFile`, inbound.tlsKeyFile, 'placeholder="/etc/ssl/private/key.pem" spellcheck="false"')}</label>
+          <label><span>Имя сервера TLS (SNI)</span>${textInput(`${base}.tlsServerName`, inbound.tlsServerName, 'placeholder="Публичное имя сервера" spellcheck="false"')}</label>
+          ` : inbound.security === 'none' ? '' : `
           <label><span>Сайт маскировки Reality</span>${textInput(`${base}.reality.dest`, inbound.reality?.dest || 'www.microsoft.com:443', 'spellcheck="false"')}</label>
           <label><span>Имена сервера (SNI)</span>${textInput(`${base}.reality.serverNames`, array(inbound.reality?.serverNames).join(', '), 'data-server-mode-list="1" spellcheck="false"')}</label>
           <label><span>Приватный ключ</span>${textInput(`${base}.reality.privateKey`, inbound.reality?.privateKey || '', 'spellcheck="false"')}</label>
           <label><span>Публичный ключ</span>${textInput(`${base}.reality.publicKey`, inbound.reality?.publicKey || '', 'spellcheck="false"')}</label>
           <label><span>Короткие идентификаторы</span>${textInput(`${base}.reality.shortIds`, array(inbound.reality?.shortIds).join(', '), 'data-server-mode-list="1" spellcheck="false"')}</label>
+          `}
         </div>
         <div class="server-mode-policy-row server-mode-advanced-options">
           ${checkbox(`${base}.sniffing`, inbound.sniffing, 'Анализировать домены для маршрутизации')}
@@ -509,6 +518,7 @@ export function createServerModeView({ state, escapeHtml }) {
   }
 
   function clientExportPanel() {
+    if (state.privacyMode) return '';
     const data = state.serverModeClientExport;
     if (!data) return '';
     const warnings = array(data.warnings);
@@ -534,6 +544,7 @@ export function createServerModeView({ state, escapeHtml }) {
   }
 
   function awgClientExportPanel() {
+    if (state.privacyMode) return '';
     const data = state.serverModeAWGClientExport;
     if (!data?.text) return '';
     const qrSvg = renderQRSvg(data.text, { label: 'QR-код AmneziaWG client.conf' });

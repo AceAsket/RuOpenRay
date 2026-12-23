@@ -487,7 +487,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		cfg, _ := payload["config"].(map[string]any)
 		writeJSON(w, 200, s.analyzeConfig(cfg))
 	case path == "/config/apply" && r.Method == http.MethodPost:
-		s.recordAudit(r, "config-apply", true, "применение конфигурации Xray")
+
 		s.applyConfig(w, r)
 	case path == "/config/routing-api" && r.Method == http.MethodPost:
 		s.prepareRoutingAPIRequest(w, r)
@@ -1045,7 +1045,9 @@ func (s *serverState) authed(r *http.Request) bool {
 
 func randomToken() string {
 	buf := make([]byte, 24)
-	_, _ = rand.Read(buf)
+	if _, err := rand.Read(buf); err != nil {
+		panic("не удалось получить случайные данные")
+	}
 	return hex.EncodeToString(buf)
 }
 

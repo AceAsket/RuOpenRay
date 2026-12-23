@@ -22,8 +22,13 @@ func writeBundleURL(out *bytes.Buffer, currentRel string, token []byte, start, e
 		end--
 	}
 	dir, _ := path.Split(currentRel)
-	target := token[start:end]
-	if dir != "" && len(target) > 0 && target[0] != '/' && target[0] != '#' && !urlSchemePattern.Match(target) {
+	target := bytes.TrimSpace(token[start:end])
+	if len(target) != end-start {
+		out.Write(token[:start])
+		token = append(append([]byte{}, target...), token[end:]...)
+		start = 0
+	}
+	if len(target) > 0 && (dir != "" || target[0] == '?') && target[0] != '/' && target[0] != '#' && !urlSchemePattern.Match(target) {
 		if target[0] == '?' {
 			dir = currentRel
 		}
@@ -155,6 +160,9 @@ func inlineBundleCSSFile(source fs.FS, currentRel string, raw []byte, inlined ma
 			}
 			if target == "" {
 				target = strings.TrimSpace(match[3])
+			}
+			if idx := strings.IndexAny(target, "?#"); idx >= 0 {
+				target = target[:idx]
 			}
 			lowerTarget := strings.ToLower(target)
 			if target == "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.HasPrefix(lowerTarget, "http:") || strings.HasPrefix(lowerTarget, "https:") || strings.HasPrefix(lowerTarget, "data:") {

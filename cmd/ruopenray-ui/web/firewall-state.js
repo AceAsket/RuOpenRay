@@ -16,6 +16,7 @@ export function firewallDraftFromStatus(status) {
     firewallBypassMode: bypassMode,
     firewallRouterMode: routerMode,
     firewallDeviceMode: deviceMode,
+    firewallP2PUdp: normalizeStringList(status.p2pUdpBypass),
     firewallSelectedDevices: normalizeStringList(status.devices),
     firewallKillSwitchDeviceMode: killSwitchDeviceMode,
     firewallKillSwitchSelectedDevices: normalizeStringList(status.killSwitchDevices),
@@ -25,7 +26,10 @@ export function firewallDraftFromStatus(status) {
     firewallBlockQuic: Boolean(status.blockQuic),
     firewallDnsIntercept: Boolean(status.dnsIntercept),
     firewallKillSwitchEnabled: Boolean(status.killSwitch),
-    firewallKillSwitchTargets: [...killSwitchDomains, ...killSwitchIps].join('\n'),
+    firewallKillSwitchTargets: [...killSwitchDomains, ...killSwitchIps,
+      ...normalizeStringList(status.killSwitchGeoip).map((code) => 'geoip:' + code),
+      ...normalizeStringList(status.killSwitchGeosite).map((code) => 'geosite:' + code),
+      ...normalizeStringList(status.killSwitchExt)].join('\n'),
     firewallKillSwitchDomainMode: killSwitchDomainMode
   };
 }
@@ -44,6 +48,7 @@ export function applyFirewallDraftToState(state, draft) {
     firewallBypassMode: draft.firewallBypassMode,
     firewallRouterMode: draft.firewallRouterMode,
     firewallDeviceMode: draft.firewallDeviceMode,
+    firewallP2PUdp: draft.firewallP2PUdp || [],
     firewallSelectedDevices: draft.firewallSelectedDevices,
     firewallKillSwitchDeviceMode: draft.firewallKillSwitchDeviceMode,
     firewallKillSwitchSelectedDevices: draft.firewallKillSwitchSelectedDevices,

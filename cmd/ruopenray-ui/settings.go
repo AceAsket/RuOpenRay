@@ -56,7 +56,9 @@ func (s *serverState) changePassword(payload map[string]any) map[string]any {
 	}
 
 	if s.cfg.DataDir != "" {
-		_ = s.writeStoredPasswordHash(hashed)
+		if err := s.writeStoredPasswordHash(hashed); err != nil {
+			return map[string]any{"ok": false, "stderr": err.Error(), "steps": steps}
+		}
 		_ = os.Remove(filepath.Join(s.cfg.DataDir, "initial-password"))
 	}
 	s.sessionsMu.Lock()
@@ -356,13 +358,13 @@ func (s *serverState) saveServiceSettings(payload map[string]any) map[string]any
 	persisted := false
 	stdout, stderr := "Настройки сервиса сохранены", ""
 	if runtime.GOOS != "windows" && commandExists("uci") {
-		steps = append(steps, run("uci", "set", fmt.Sprintf("ruopenray-ui.main.start_delay=%d", settings["startupDelaySec"])))
-		steps = append(steps, run("uci", "set", fmt.Sprintf("ruopenray-ui.main.apply_delay=%d", settings["applyDelaySec"])))
-		steps = append(steps, run("uci", "set", "ruopenray-ui.main.go_memlimit="+fmt.Sprint(settings["goMemLimit"])))
-		steps = append(steps, run("uci", "set", fmt.Sprintf("ruopenray-ui.main.go_gc=%d", settings["goGC"])))
-		steps = append(steps, run("uci", "set", "ruopenray-ui.main.download_mirror="+fmt.Sprint(settings["downloadMirror"])))
-		steps = append(steps, run("uci", "set", "ruopenray-ui.main.mirror_prefix="+fmt.Sprint(settings["mirrorPrefix"])))
-		steps = append(steps, run("uci", "commit", "ruopenray-ui"))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", fmt.Sprintf("ruopenray-ui.main.start_delay=%d", settings["startupDelaySec"])))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", fmt.Sprintf("ruopenray-ui.main.apply_delay=%d", settings["applyDelaySec"])))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.go_memlimit="+fmt.Sprint(settings["goMemLimit"])))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", fmt.Sprintf("ruopenray-ui.main.go_gc=%d", settings["goGC"])))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.download_mirror="+fmt.Sprint(settings["downloadMirror"])))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "set", "ruopenray-ui.main.mirror_prefix="+fmt.Sprint(settings["mirrorPrefix"])))
+		steps = append(steps, runTimeout(5*time.Second, "uci", "commit", "ruopenray-ui"))
 		persisted = true
 		for _, step := range steps {
 			persisted = persisted && step["ok"] == true
@@ -767,9 +769,8 @@ func (s *serverState) clearLogFilesLocked() map[string]any {
 	cleared = append(cleared, deletedFds...)
 	errors = append(errors, deletedFDErrors...)
 	s.metricsMu.Lock()
-	s.logCacheKey = ""
-	s.logCacheText = ""
-	s.logCacheAt = time.Time{}
+	s.logCache = nil
+
 	s.metricsMu.Unlock()
 	return map[string]any{
 		"ok":       len(errors) == 0,
@@ -794,7 +795,12 @@ func (s *serverState) startLogMaintenance() {
 		defer ticker.Stop()
 		runLocked()
 		last := time.Now()
-		for range ticker.C {
+		for {
+			select {
+			case <-s.stopping:
+				return
+			case <-ticker.C:
+			}
 			settings := s.loggingSettings()
 			interval := normalLogMaintenanceEvery
 			switch settings["appliedLevel"] {
@@ -1004,7 +1010,7 @@ func compressLogIfPossible(path string) {
 	if !commandExists("gzip") || !fileExists(path) {
 		return
 	}
-	result := run("gzip", "-f", path)
+	result := runTimeout(30*time.Second, "gzip", "-f", path)
 	if result["ok"] != true {
 		return
 	}
@@ -1023,9 +1029,26 @@ func trimFileTail(path string, maxBytes int64) error {
 	if _, err := file.Seek(-maxBytes, io.SeekEnd); err != nil {
 		return err
 	}
-	data, err := io.ReadAll(file)
+	out, err := os.CreateTemp(filepath.Dir(path), ".tail-*")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	defer os.Remove(out.Name())
+	if err = out.Chmod(info.Mode().Perm()); err == nil {
+		_, err = io.CopyN(out, file, maxBytes)
+	}
+	if err == nil {
+		err = out.Sync()
+	}
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	return renameDurable(out.Name(), path)
 }

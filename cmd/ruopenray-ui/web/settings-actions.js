@@ -47,6 +47,11 @@ export function clearSensitiveSessionState(state, resetSubscriptionFallback) {
   state.serviceSettingsEdits = 0;
   state.serverCheckHistoryEdited = false;
   Object.assign(state, {
+    storageReport: null, storageCleaning: '', auditLogLoading: false, activeSessionsLoading: false,
+    settingsPasswordSaving: false, activeSessionsSaving: false, serviceSettingsSaving: false, loggingSaving: false,
+    tcpFastOpenSaving: false, readOnlyTokenSaving: false, tlsSettingsSaving: false, failoverSaving: false,
+    notifySaving: false, notifyTesting: false, configHistoryLoading: false, deviceSaving: false,
+    warpEndpoint: '', warpLoading: false, doctorLoading: false, supportSummaryLoading: false,
     coreMigration: null, configAnalysis: null, configTestLog: null, profileEditDraft: '',
     configHistoryOpen: false, configHistoryItems: [], quickAddMenuOpen: false,
     serverEditJson: '', serverEditError: '', serverEditIndex: -1,
@@ -131,12 +136,15 @@ export function createSettingsActions({
   }
 
   async function logout() {
+    const session = state.token;
     try {
       if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
+      if (session !== state.token) return;
       await request('/api/logout', { method: 'POST', body: '{}' });
     } catch {
       // Even if the session was already revoked or the router is unreachable, clear local auth state.
-    } finally {
+    }
+    if (session === state.token) {
       state.token = '';
       state.rememberPassword = false;
       clearSensitiveSessionState(state, resetSubscriptionFallback);
@@ -150,6 +158,7 @@ export function createSettingsActions({
   }
 
   async function changePanelPassword() {
+    const session = state.token;
     if (!state.settingsNewPassword || state.settingsNewPassword.length < 8) {
       state.message = 'Новый пароль должен быть не короче 8 символов';
       render();
@@ -172,10 +181,12 @@ export function createSettingsActions({
           confirmPassword: state.settingsConfirmPassword
         })
       });
+      if (session !== state.token) return;
       if (!result.ok) {
         state.message = result.stderr || 'Не удалось изменить пароль';
       } else {
         if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
+        if (session !== state.token) return;
         state.token = '';
         state.rememberPassword = false;
         clearSensitiveSessionState(state, resetSubscriptionFallback);
@@ -185,12 +196,13 @@ export function createSettingsActions({
         state.message = 'Пароль изменён. Войдите заново.';
       }
     } finally {
-      state.settingsPasswordSaving = false;
+      if (session === state.token) state.settingsPasswordSaving = false;
     }
     render();
   }
 
   async function saveLoggingSettings() {
+    const session = state.token;
     if (state.loggingSaving) return;
     const edits = state.loggingSettingsEdits;
     const restart = state.loggingRestart;
@@ -216,6 +228,7 @@ export function createSettingsActions({
           restart
         })
       });
+      if (session !== state.token) return;
       if (!result.ok) {
         const detail = result.restart?.stderr || result.restart?.message || result.stderr || result.error;
         state.message = result.restart?.ok === false
@@ -242,18 +255,22 @@ export function createSettingsActions({
       await refreshLogs(true, true).catch(() => {});
       if (typeof refresh === 'function') await refresh({ background: true, slices: ['status', 'config', 'logging'] }).catch(() => {});
     } finally {
-      state.loggingSaving = false;
-      render();
+      if (session === state.token) {
+        state.loggingSaving = false;
+        render();
+      }
     }
   }
 
   async function clearLoggingFiles() {
+    const session = state.token;
     if (state.loggingSaving) return;
     state.loggingSaving = true;
     state.message = 'Очищаю файлы логов...';
     render();
     try {
       const result = await request('/api/settings/logging/clear', { method: 'POST', body: '{}' });
+      if (session !== state.token) return;
       if (!state.loggingSettingsEdits) syncLoggingSettings(result.settings);
       if (result.ok) state.logs = '';
       const detail = result.stderr || result.error || result.errors?.join('\n');
@@ -262,13 +279,17 @@ export function createSettingsActions({
         : [result.stdout, detail || 'Очистка логов завершилась с ошибкой'].filter(Boolean).join('\n');
       if (!result.ok) await refreshLogs(false).catch(() => {});
     } finally {
-      state.loggingSaving = false;
-      render();
+      if (session === state.token) {
+        state.loggingSaving = false;
+        render();
+      }
     }
   }
 
   async function refreshDhcpLeases() {
+    const session = state.token;
     const result = await request('/api/dhcp/leases');
+    if (session !== state.token) return;
     state.leases = result.leases || [];
     state.leasesSource = result.source || '';
     state.message = state.leases.length
@@ -278,6 +299,7 @@ export function createSettingsActions({
   }
 
   async function saveServiceSettings() {
+    const session = state.token;
     if (state.serviceSettingsSaving) return;
     const edits = state.serviceSettingsEdits;
     state.serviceSettingsSaving = true;
@@ -295,6 +317,7 @@ export function createSettingsActions({
           mirrorPrefix: state.serviceMirrorPrefix
         })
       });
+      if (session !== state.token) return;
       if (!result.ok) {
         state.message = result.stderr || result.error || 'Не удалось сохранить настройки сервиса';
         return;
@@ -305,23 +328,29 @@ export function createSettingsActions({
       }
       state.message = result.stdout || 'Настройки сервиса сохранены';
     } finally {
-      state.serviceSettingsSaving = false;
-      render();
+      if (session === state.token) {
+        state.serviceSettingsSaving = false;
+        render();
+      }
     }
   }
 
   async function refreshStorageReport() {
+    const session = state.token;
     state.storageCleaning = 'refresh';
     try {
-      state.storageReport = await request('/api/storage/report');
+      const report = await request('/api/storage/report');
+      if (session !== state.token) return;
+      state.storageReport = report;
       state.message = 'Отчёт по памяти обновлён';
     } finally {
-      state.storageCleaning = '';
+      if (session === state.token) state.storageCleaning = '';
     }
     render();
   }
 
   async function cleanupStorage(target, successMessage) {
+    const session = state.token;
     state.storageCleaning = target;
     state.message = 'Очищаю память роутера...';
     render();
@@ -330,6 +359,7 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify({ target })
       });
+      if (session !== state.token) return;
       state.storageReport = result.report || state.storageReport;
       state.storageLastCleanup = result;
       const removedBytes = Number(result.removedBytes ?? result.freed ?? 0);
@@ -338,7 +368,9 @@ export function createSettingsActions({
         ? `${successMessage}: удалено файлов на ${formatStorageBytes(removedBytes)}, overlay ${freeDelta >= 0 ? '+' : ''}${formatStorageBytes(freeDelta)}`
         : (Array.isArray(result.errors) && result.errors.length ? result.errors.join('\n') : 'Очистка завершилась с ошибкой');
     } finally {
-      state.storageCleaning = '';
+      if (session === state.token) {
+        state.storageCleaning = '';
+      }
     }
     render();
   }
@@ -356,6 +388,7 @@ export function createSettingsActions({
   }
 
   async function setSystemTcpFastOpen(enabled) {
+    const session = state.token;
     state.tcpFastOpenSaving = true;
     state.message = enabled ? 'Включаю TCP Fast Open в системе...' : 'Выключаю TCP Fast Open в системе...';
     render();
@@ -364,26 +397,32 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify({ enabled })
       });
+      if (session !== state.token) return;
       state.tcpFastOpen = result.status || result;
       state.message = result.ok
         ? result.stdout || (enabled ? 'TCP Fast Open включен в системе' : 'TCP Fast Open выключен в системе')
         : result.stderr || result.error || 'Не удалось настроить TCP Fast Open';
     } finally {
-      state.tcpFastOpenSaving = false;
+      if (session === state.token) {
+        state.tcpFastOpenSaving = false;
+      }
     }
     render();
   }
 
   async function refreshReadOnlyToken() {
+    const session = state.token;
     if (!state.token) return;
     try {
       const result = await request('/api/settings/readonly-token');
+      if (session !== state.token) return;
       if (result?.ok) state.readOnlyTokenStatus = result;
     } catch {}
     render();
   }
 
   async function generateReadOnlyToken() {
+    const session = state.token;
     if (state.readOnlyTokenSaving) return;
     state.readOnlyTokenSaving = true;
     state.readOnlyTokenPlain = '';
@@ -393,6 +432,7 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify({ action: 'generate' })
       });
+      if (session !== state.token) return;
       if (!result?.ok) {
         state.message = result?.error || 'Не удалось создать read-only токен';
       } else {
@@ -401,12 +441,15 @@ export function createSettingsActions({
         state.message = result.stdout || 'Read-only токен создан';
       }
     } finally {
-      state.readOnlyTokenSaving = false;
+      if (session === state.token) {
+        state.readOnlyTokenSaving = false;
+      }
     }
     render();
   }
 
   async function revokeReadOnlyToken() {
+    const session = state.token;
     if (state.readOnlyTokenSaving) return;
     state.readOnlyTokenSaving = true;
     render();
@@ -415,6 +458,7 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify({ action: 'revoke' })
       });
+      if (session !== state.token) return;
       if (!result?.ok) {
         state.message = result?.error || 'Не удалось отозвать read-only токен';
       } else {
@@ -423,7 +467,9 @@ export function createSettingsActions({
         state.message = result.stdout || 'Read-only токен отозван';
       }
     } finally {
-      state.readOnlyTokenSaving = false;
+      if (session === state.token) {
+        state.readOnlyTokenSaving = false;
+      }
     }
     render();
   }
@@ -436,9 +482,11 @@ export function createSettingsActions({
   }
 
   async function refreshTLSSettings() {
+    const session = state.token;
     if (!state.token) return;
     try {
       const result = await request('/api/settings/tls');
+      if (session !== state.token) return;
       if (result?.ok) {
         state.tlsSettings = result;
         render();
@@ -447,6 +495,7 @@ export function createSettingsActions({
   }
 
   async function toggleTLSEnabled() {
+    const session = state.token;
     if (state.tlsSettingsSaving) return;
     const current = state.tlsSettings || { enabled: Boolean(state.status?.app?.tls) };
     const nextEnabled = !current.enabled;
@@ -461,6 +510,7 @@ export function createSettingsActions({
           keyPath: current.keyPath || ''
         })
       });
+      if (session !== state.token) return;
       if (!result?.ok) {
         state.message = result?.error || 'Не удалось сохранить настройки HTTPS/TLS';
       } else {
@@ -468,26 +518,33 @@ export function createSettingsActions({
         state.message = result.stdout || (nextEnabled ? 'HTTPS включён в UCI. Перезапустите ruopenray-ui.' : 'HTTPS отключён в UCI. Перезапустите ruopenray-ui.');
       }
     } catch (error) {
+      if (session !== state.token) return;
       state.message = error.message;
     } finally {
-      state.tlsSettingsSaving = false;
+      if (session === state.token) {
+        state.tlsSettingsSaving = false;
+      }
     }
     render();
   }
 
   async function refreshActiveSessions() {
+    const session = state.token;
     if (!state.token) return;
     state.activeSessionsLoading = true;
     render();
     try {
       const result = await request('/api/auth/sessions');
+      if (session !== state.token) return;
       if (result?.ok) state.activeSessions = Array.isArray(result.sessions) ? result.sessions : [];
     } catch {}
+    if (session !== state.token) return;
     state.activeSessionsLoading = false;
     render();
   }
 
   async function revokeOtherSessions() {
+    const session = state.token;
     if (state.activeSessionsSaving) return;
     state.activeSessionsSaving = true;
     render();
@@ -496,6 +553,7 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify({ keepCurrent: true })
       });
+      if (session !== state.token) return;
       if (result?.ok) {
         state.activeSessions = Array.isArray(result.sessions) ? result.sessions : [];
         state.message = 'Остальные сессии завершены.';
@@ -503,12 +561,15 @@ export function createSettingsActions({
         state.message = result?.error || 'Не удалось завершить сессии';
       }
     } finally {
-      state.activeSessionsSaving = false;
+      if (session === state.token) {
+        state.activeSessionsSaving = false;
+      }
     }
     render();
   }
 
   async function revokeAllSessions() {
+    const session = state.token;
     if (state.activeSessionsSaving) return;
     state.activeSessionsSaving = true;
     render();
@@ -517,8 +578,10 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify({ keepCurrent: false })
       });
+      if (session !== state.token) return;
       if (result?.ok) {
         if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
+        if (session !== state.token) return;
         state.token = '';
         state.rememberPassword = false;
         clearSensitiveSessionState(state, resetSubscriptionFallback);
@@ -530,27 +593,32 @@ export function createSettingsActions({
         state.message = result?.error || 'Не удалось завершить все сессии';
       }
     } finally {
-      state.activeSessionsSaving = false;
+      if (session === state.token) state.activeSessionsSaving = false;
     }
     render();
   }
 
   async function refreshAuditLog() {
+    const session = state.token;
     if (!state.token) return;
     state.auditLogLoading = true;
     render();
     try {
       const result = await request('/api/audit-log?limit=50');
+      if (session !== state.token) return;
       if (result?.ok) state.auditLog = Array.isArray(result.entries) ? result.entries : [];
     } catch {}
+    if (session !== state.token) return;
     state.auditLogLoading = false;
     render();
   }
 
   async function refreshFailoverSettings() {
+    const session = state.token;
     if (!state.token) return;
     try {
       const result = await request('/api/settings/failover');
+      if (session !== state.token) return;
       if (result?.ok) {
         state.failoverSettings = result.settings || null;
         state.failoverRuntime = result.runtime || null;
@@ -561,6 +629,7 @@ export function createSettingsActions({
   }
 
   async function saveFailoverSettings() {
+    const session = state.token;
     if (state.failoverSaving) return;
     const merged = { ...(state.failoverSettings || {}), ...(state.failoverDraft || {}) };
     state.failoverSaving = true;
@@ -578,24 +647,30 @@ export function createSettingsActions({
           notifyLowDiskPct: Number(merged.notifyLowDiskPct ?? 10)
         })
       });
+      if (session !== state.token) return;
       if (!result?.ok) {
         state.message = result?.error || 'Не удалось сохранить настройки Failover';
       } else {
         state.failoverSettings = result.settings || merged;
         state.failoverRuntime = result.runtime || state.failoverRuntime;
+        if (state.status && result.runtime) state.status.failover = result.runtime;
         state.failoverDraft = null;
         state.message = 'Настройки Failover Watchdog сохранены';
       }
     } finally {
-      state.failoverSaving = false;
+      if (session === state.token) {
+        state.failoverSaving = false;
+      }
     }
     render();
   }
 
   async function refreshNotifySettings() {
+    const session = state.token;
     if (!state.token) return;
     try {
       const result = await request('/api/settings/notifications');
+      if (session !== state.token) return;
       if (result?.ok) {
         state.notifySettings = result.settings || null;
         state.notifyDraft = null;
@@ -605,6 +680,7 @@ export function createSettingsActions({
   }
 
   async function saveNotifySettings() {
+    const session = state.token;
     if (state.notifySaving) return;
     const base = state.notifySettings || {};
     const draft = state.notifyDraft || {};
@@ -628,6 +704,7 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify(payload)
       });
+      if (session !== state.token) return;
       if (!result?.ok) {
         state.message = result?.error || 'Не удалось сохранить настройки уведомлений';
       } else {
@@ -636,12 +713,15 @@ export function createSettingsActions({
         state.message = 'Настройки уведомлений сохранены';
       }
     } finally {
-      state.notifySaving = false;
+      if (session === state.token) {
+        state.notifySaving = false;
+      }
     }
     render();
   }
 
   async function testNotification() {
+    const session = state.token;
     if (state.notifyTesting) return;
     state.notifyTesting = true;
     state.notifyTestResult = null;
@@ -651,15 +731,19 @@ export function createSettingsActions({
         method: 'POST',
         body: '{}'
       });
+      if (session !== state.token) return;
       state.notifyTestResult = result;
       state.message = result?.ok ? 'Тестовое уведомление отправлено' : (result?.error || 'Ошибка отправки уведомления');
     } finally {
-      state.notifyTesting = false;
+      if (session === state.token) {
+        state.notifyTesting = false;
+      }
     }
     render();
   }
 
   async function previewPortableBundle() {
+    const session = state.token;
     if (state.portablePreviewing || !state.portableBundleText) return;
     let parsed;
     try {
@@ -677,6 +761,7 @@ export function createSettingsActions({
         method: 'POST',
         body: JSON.stringify({ bundle: parsed })
       });
+      if (session !== state.token) return;
       if (!result?.ok) {
         state.portablePreview = null;
         state.message = result?.error || 'Пакет не прошёл проверку';
@@ -686,12 +771,15 @@ export function createSettingsActions({
         state.message = 'Пакет проверен: проверьте список компонентов перед восстановлением';
       }
     } finally {
-      state.portablePreviewing = false;
+      if (session === state.token) {
+        state.portablePreviewing = false;
+      }
     }
     render();
   }
 
   async function restorePortableBundle() {
+    const session = state.token;
     if (state.portableRestoring || !state.portableBundleText) return;
     let parsed;
     try {
@@ -712,6 +800,7 @@ export function createSettingsActions({
           restart: true
         })
       });
+      if (session !== state.token) return;
       state.portableRestoreResult = result;
       if (result?.ok) {
         state.message = 'Портативный бэкап восстановлен';
@@ -720,13 +809,17 @@ export function createSettingsActions({
         state.message = result?.error || 'Восстановление завершилось с ошибкой';
       }
     } finally {
-      state.portableRestoring = false;
+      if (session === state.token) {
+        state.portableRestoring = false;
+      }
     }
     render();
   }
 
   async function service(action) {
+    const session = state.token;
     const result = await request('/api/service', { method: 'POST', body: JSON.stringify({ action }) });
+    if (session !== state.token) return;
     const actionLabels = { start: 'запущен', stop: 'остановлен', restart: 'перезапущен' };
     state.message = result.ok
       ? result.stdout || `Сервис ${actionLabels[action] || action}`

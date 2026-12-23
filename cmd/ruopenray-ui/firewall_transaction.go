@@ -96,14 +96,15 @@ type firewallFile struct {
 }
 
 type firewallTransaction struct {
-	dir      string
-	files    []firewallFile
-	table    string
-	hadTable bool
-	rules    string
-	routes   string
-	steps    []map[string]any
-	run      func(time.Duration, string, ...string) map[string]any
+	restoreDNS func() error
+	dir        string
+	files      []firewallFile
+	table      string
+	hadTable   bool
+	rules      string
+	routes     string
+	steps      []map[string]any
+	run        func(time.Duration, string, ...string) map[string]any
 }
 
 func (t *firewallTransaction) cleanup() {
@@ -322,8 +323,10 @@ func (t *firewallTransaction) rollback() map[string]any {
 	for _, f := range t.files {
 		add(restoreRecoveryFile(recoveryFile{Path: f.path, Backup: f.backup, Existed: f.exists, Mode: f.mode, SHA256: f.sha256}))
 	}
-	_, err := t.command("uci", "revert", "dhcp")
-	add(err)
+	var err error
+	if t.restoreDNS != nil {
+		add(t.restoreDNS())
+	}
 	tables, tableErr := t.command("nft", "list", "tables")
 	add(tableErr)
 	if tableErr == nil {
@@ -380,6 +383,9 @@ func (s *serverState) firewallCommitWith(body, hotplug string, payload map[strin
 	t, err := s.beginFirewallTransaction(runCommand, paths)
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	if paths[0] == ruOpenRayFirewallNftPath {
+		t.restoreDNS = s.restoreFirewallDNS
 	}
 	failed := func(err error) map[string]any {
 		rb := t.rollback()

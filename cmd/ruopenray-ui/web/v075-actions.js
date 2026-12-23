@@ -70,18 +70,23 @@ export function createV075Actions({
   }
 
   async function refreshConfigHistory() {
+    const session = state.token;
     state.configHistoryLoading = true;
     state.configHistoryError = '';
     render();
     try {
       const res = await request('/api/backup/history');
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось загрузить историю конфигураций');
       state.configHistoryItems = Array.isArray(res.items) ? res.items : [];
     } catch (error) {
+      if (session !== state.token) return;
       state.configHistoryError = error.message || 'Не удалось загрузить историю конфигураций';
     } finally {
-      state.configHistoryLoading = false;
-      render();
+      if (session === state.token) {
+        state.configHistoryLoading = false;
+        render();
+      }
     }
   }
 
@@ -98,6 +103,7 @@ export function createV075Actions({
   }
 
   async function restoreConfigHistory(path) {
+    const session = state.token;
     if (!path || state.configHistoryRestoring) return;
     state.configHistoryRestoring = path;
     state.configHistoryError = '';
@@ -107,15 +113,19 @@ export function createV075Actions({
         method: 'POST',
         body: JSON.stringify({ path }),
       });
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.stderr || res?.error || 'Не удалось откатить конфигурацию');
       state.configHistoryOpen = false;
       state.message = 'Конфигурация откачена к выбранному снимку и проверена через xray -test.';
       await refresh();
     } catch (error) {
+      if (session !== state.token) return;
       state.configHistoryError = error.message || 'Не удалось откатить конфигурацию';
     } finally {
-      state.configHistoryRestoring = '';
-      render();
+      if (session === state.token) {
+        state.configHistoryRestoring = '';
+        render();
+      }
     }
   }
 
@@ -137,6 +147,7 @@ export function createV075Actions({
   }
 
   async function saveDeviceRegistryEntry() {
+    const session = state.token;
     if (state.deviceSaving) return;
     state.deviceSaving = true;
     render();
@@ -152,20 +163,25 @@ export function createV075Actions({
           note: String(state.deviceEditNote || '').trim(),
         }),
       });
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось сохранить устройство');
       if (Array.isArray(res.devices)) state.deviceRegistry = res.devices;
       if (Array.isArray(res.leases)) state.leases = res.leases;
       state.deviceEditorOpen = false;
       state.message = `Устройство «${res.device?.customName || state.deviceEditIp}» сохранено в реестре.`;
     } catch (error) {
+      if (session !== state.token) return;
       state.message = error.message || 'Не удалось сохранить устройство';
     } finally {
-      state.deviceSaving = false;
-      render();
+      if (session === state.token) {
+        state.deviceSaving = false;
+        render();
+      }
     }
   }
 
   async function deleteDeviceRegistryEntry() {
+    const session = state.token;
     const key = state.deviceEditOriginalId || state.deviceEditMac || state.deviceEditIp;
     if (!key || state.deviceSaving) return;
     state.deviceSaving = true;
@@ -175,20 +191,25 @@ export function createV075Actions({
         method: 'DELETE',
         body: JSON.stringify({ id: key }),
       });
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось удалить устройство');
       if (Array.isArray(res.devices)) state.deviceRegistry = res.devices;
       if (Array.isArray(res.leases)) state.leases = res.leases;
       state.deviceEditorOpen = false;
       state.message = 'Пользовательское имя устройства удалено.';
     } catch (error) {
+      if (session !== state.token) return;
       state.message = error.message || 'Не удалось удалить устройство';
     } finally {
-      state.deviceSaving = false;
-      render();
+      if (session === state.token) {
+        state.deviceSaving = false;
+        render();
+      }
     }
   }
 
   async function runDnsSpeedTest() {
+    const session = state.token;
     if (state.dnsSpeedTestRunning) return;
     state.dnsSpeedTestRunning = true;
     state.dnsSpeedTestError = '';
@@ -198,13 +219,17 @@ export function createV075Actions({
         method: 'POST',
         body: JSON.stringify({ domain: String(state.dnsCheckHost || 'cloudflare.com').trim() || 'cloudflare.com' }),
       });
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось выполнить замер скорости DNS');
       state.dnsSpeedTestResult = res;
     } catch (error) {
+      if (session !== state.token) return;
       state.dnsSpeedTestError = error.message || 'Не удалось выполнить замер скорости DNS';
     } finally {
-      state.dnsSpeedTestRunning = false;
-      render();
+      if (session === state.token) {
+        state.dnsSpeedTestRunning = false;
+        render();
+      }
     }
   }
 
@@ -252,15 +277,20 @@ export function createV075Actions({
   }
 
   async function refreshWarpStatus() {
+    const session = state.token;
     try {
       const res = await request('/api/warp');
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось загрузить профиль Cloudflare WARP');
       syncWarpFormFromStatus(res);
     } catch (error) {
+      if (session !== state.token) return;
       state.warpFormSynced = false;
       state.warpError = error?.message || 'Не удалось загрузить профиль Cloudflare WARP';
     } finally {
-      render();
+      if (session === state.token) {
+        render();
+      }
     }
   }
 
@@ -276,6 +306,7 @@ export function createV075Actions({
   }
 
   async function registerWarp() {
+    const session = state.token;
     if (state.warpLoading) return;
     state.warpLoading = true;
     state.warpError = '';
@@ -288,19 +319,24 @@ export function createV075Actions({
           endpoint: String(state.warpEndpoint || '').trim(),
         }),
       });
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось зарегистрировать профиль WARP');
       syncWarpFormFromStatus(res);
       if (res.outbound) upsertWarpOutboundIntoDraft(res.outbound);
       state.message = 'Ключи Cloudflare WARP получены, выход out-warp добавлен в черновик Xray.';
     } catch (error) {
+      if (session !== state.token) return;
       state.warpError = error.message || 'Не удалось зарегистрировать профиль WARP';
     } finally {
-      state.warpLoading = false;
-      render();
+      if (session === state.token) {
+        state.warpLoading = false;
+        render();
+      }
     }
   }
 
   async function saveWarpConfig() {
+    const session = state.token;
     if (state.warpLoading) return;
     state.warpLoading = true;
     state.warpError = '';
@@ -360,20 +396,25 @@ export function createV075Actions({
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось сохранить параметры WARP');
       syncWarpFormFromStatus(res);
       state.warpPrivateKey = '';
       if (res.outbound) upsertWarpOutboundIntoDraft(res.outbound);
       state.message = 'Параметры Cloudflare WARP сохранены и обновлены в черновике Xray.';
     } catch (error) {
+      if (session !== state.token) return;
       state.warpError = error.message || 'Не удалось сохранить параметры WARP';
     } finally {
-      state.warpLoading = false;
-      render();
+      if (session === state.token) {
+        state.warpLoading = false;
+        render();
+      }
     }
   }
 
   async function applyWarpOutboundDraft() {
+    const session = state.token;
     if (state.warpLoading) return;
     state.warpLoading = true;
     state.warpError = '';
@@ -385,6 +426,7 @@ export function createV075Actions({
           dialerProxy: String(state.warpDialerProxy || '').trim(),
         }),
       });
+      if (session !== state.token) return;
       if (!res?.ok || !res.outbound) throw new Error(res?.error || 'Не удалось подготовить выход out-warp');
       if (res.status) syncWarpFormFromStatus(res.status);
       upsertWarpOutboundIntoDraft(res.outbound);
@@ -392,50 +434,64 @@ export function createV075Actions({
         ? `Выход out-warp обновлён в черновике Xray (цепочка через ${state.warpDialerProxy}).`
         : 'Выход out-warp обновлён в черновике Xray (прямой WARP).';
     } catch (error) {
+      if (session !== state.token) return;
       state.warpError = error.message || 'Не удалось подготовить выход out-warp';
     } finally {
-      state.warpLoading = false;
-      render();
+      if (session === state.token) {
+        state.warpLoading = false;
+        render();
+      }
     }
   }
 
   async function deleteWarp() {
+    const session = state.token;
     if (state.warpLoading) return;
     state.warpLoading = true;
     state.warpError = '';
     render();
     try {
       const res = await request('/api/warp', { method: 'DELETE' });
+      if (session !== state.token) return;
       if (res?.ok) syncWarpFormFromStatus(res);
       state.warpDialerProxy = '';
       state.warpPrivateKey = '';
       state.message = 'Профиль Cloudflare WARP удалён с роутера.';
     } catch (error) {
+      if (session !== state.token) return;
       state.warpError = error.message || 'Не удалось удалить профиль WARP';
     } finally {
-      state.warpLoading = false;
-      render();
+      if (session === state.token) {
+        state.warpLoading = false;
+        render();
+      }
     }
   }
 
   async function runDoctor() {
+    const session = state.token;
     if (state.doctorLoading) return;
     state.doctorLoading = true;
     state.doctorError = '';
     render();
     try {
       const res = await request('/api/diagnostics/doctor');
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось выполнить проверки Доктора');
       state.doctorReport = res;
     } catch (error) {
+      if (session !== state.token) return;
       state.doctorError = error.message || 'Не удалось выполнить проверки Доктора';
     } finally {
-      state.doctorLoading = false;
-      render();
+      if (session === state.token) {
+        state.doctorLoading = false;
+        render();
+      }
     }
   }
 
   async function executeDoctorFix(action) {
+    const session = state.token;
     const clean = String(action || '').trim();
     if (!clean) return;
     if (clean.startsWith('jump:')) {
@@ -464,25 +520,31 @@ export function createV075Actions({
         method: 'POST',
         body: JSON.stringify({ action: clean }),
       });
+      if (session !== state.token) return;
       if (res?.doctor?.ok) state.doctorReport = res.doctor;
       if (!res?.ok) throw new Error(res?.message || res?.error || 'Не удалось применить исправление');
       state.message = res.message || 'Исправление выполнено.';
       if (typeof refresh === 'function') void refresh();
     } catch (error) {
+      if (session !== state.token) return;
       state.doctorError = error.message || 'Не удалось применить исправление';
     } finally {
-      state.doctorFixing = '';
-      render();
+      if (session === state.token) {
+        state.doctorFixing = '';
+        render();
+      }
     }
   }
 
   async function copySupportSummary() {
+    const session = state.token;
     if (state.supportSummaryLoading) return;
     state.supportSummaryLoading = true;
     state.supportSummaryCopied = false;
     render();
     try {
       const res = await request('/api/diagnostics/support-summary');
+      if (session !== state.token) return;
       if (!res?.ok) throw new Error(res?.error || 'Не удалось собрать обезличенную сводку');
       const text = JSON.stringify(res, null, 2);
       state.supportSummaryText = text;
@@ -496,10 +558,13 @@ export function createV075Actions({
         ? 'Обезличенная JSON-сводка скопирована в буфер обмена.'
         : 'Обезличенная JSON-сводка сформирована ниже — её можно скопировать вручную.';
     } catch (error) {
+      if (session !== state.token) return;
       state.message = error.message || 'Не удалось собрать обезличенную сводку';
     } finally {
-      state.supportSummaryLoading = false;
-      render();
+      if (session === state.token) {
+        state.supportSummaryLoading = false;
+        render();
+      }
     }
   }
 

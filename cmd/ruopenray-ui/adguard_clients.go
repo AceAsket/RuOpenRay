@@ -585,7 +585,7 @@ func waitDNSPortReady(host string, port int, timeout time.Duration) bool {
 func reloadFirewallPreservingRuOpenRay() error {
 	hadRuOpenRay := false
 	if commandExists("nft") {
-		hadRuOpenRay = runTimeout(3*time.Second, "nft", "list", "table", "inet", "ruopenray")["ok"] == true
+		hadRuOpenRay = runTimeout(3*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")["ok"] == true
 	}
 	var reloadRes map[string]any
 	if _, err := os.Stat("/etc/init.d/firewall"); err == nil {
@@ -599,12 +599,33 @@ func reloadFirewallPreservingRuOpenRay() error {
 		return fmt.Errorf("Не удалось перезагрузить firewall: %s", firstNonEmpty(strings.TrimSpace(fmt.Sprint(reloadRes["stderr"])), "ошибка reload"))
 	}
 	if hadRuOpenRay && commandExists("nft") {
-		if runTimeout(3*time.Second, "nft", "list", "table", "inet", "ruopenray")["ok"] != true {
+		if runTimeout(3*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")["ok"] != true {
 			if _, err := os.Stat(ruOpenRayFirewallNftPath); err == nil {
-				_ = runTimeout(5*time.Second, "nft", "-f", ruOpenRayFirewallNftPath)
+				for _, args := range [][]string{{"-c", "-f", ruOpenRayFirewallNftPath}, {"-f", ruOpenRayFirewallNftPath}} {
+					if r := runTimeout(5*time.Second, "nft", args...); r["ok"] != true {
+						return fmt.Errorf("nft: %v", r["stderr"])
+					}
+				}
 			}
-			if runTimeout(3*time.Second, "nft", "list", "table", "inet", "ruopenray")["ok"] != true {
+			if runTimeout(3*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")["ok"] != true {
 				return errors.New("После перезагрузки firewall пропала таблица inet ruopenray")
+			}
+		}
+		if data, e := os.ReadFile(ruOpenRayFirewallNftPath); e == nil && strings.Contains(string(data), " tproxy ") {
+			t := firewallTransaction{run: runTimeout}
+			rules, err := t.command("ip", "-4", "rule", "show")
+			if err != nil {
+				return err
+			}
+			routes, err := t.command("ip", "-4", "route", "show", "table", "all")
+			if err != nil {
+				return err
+			}
+			if err = firewallPolicyOwned(rules, firewallTableRoutes(routes)); err != nil {
+				return err
+			}
+			if err = t.policy(true); err != nil {
+				return err
 			}
 		}
 	}

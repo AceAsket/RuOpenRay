@@ -15,12 +15,17 @@ import (
 	"github.com/AceAsket/RuOpenRay/internal/logview"
 )
 
+type logCacheEntry struct {
+	text string
+	at   time.Time
+}
+
 func (s *serverState) readLogs(query url.Values) string {
 	key := query.Encode()
 	now := time.Now()
 	s.metricsMu.Lock()
-	if key == s.logCacheKey && now.Sub(s.logCacheAt) < 5*time.Second {
-		text := s.logCacheText
+	if entry, ok := s.logCache[key]; ok && now.Sub(entry.at) < 5*time.Second {
+		text := entry.text
 		s.metricsMu.Unlock()
 		return text
 	}
@@ -28,9 +33,10 @@ func (s *serverState) readLogs(query url.Values) string {
 
 	text := s.readLogsUncached(query)
 	s.metricsMu.Lock()
-	s.logCacheKey = key
-	s.logCacheText = text
-	s.logCacheAt = time.Now()
+	if s.logCache == nil || len(s.logCache) >= 6 {
+		s.logCache = map[string]logCacheEntry{}
+	}
+	s.logCache[key] = logCacheEntry{text, time.Now()}
 	s.metricsMu.Unlock()
 	return text
 }

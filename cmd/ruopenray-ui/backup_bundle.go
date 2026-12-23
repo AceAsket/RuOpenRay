@@ -108,7 +108,7 @@ func (s *serverState) backupSources() (map[string]string, error) {
 				return nil
 			}
 			// Restoring a backup must never reactivate a revoked session.
-			if strings.EqualFold(rel, sessionGenerationFile) {
+			if strings.EqualFold(rel, sessionGenerationFile) || strings.EqualFold(rel, "auth-revoked.json") {
 				return nil
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
@@ -251,7 +251,7 @@ func (s *serverState) backupDestination(name string) (string, error) {
 		return path, nil
 	}
 	if strings.HasPrefix(name, "data/") {
-		if strings.EqualFold(name, "data/"+sessionGenerationFile) {
+		if strings.EqualFold(name, "data/"+sessionGenerationFile) || strings.EqualFold(name, "data/auth-revoked.json") {
 			return "", errors.New("Архив не может изменять поколение сессий")
 		}
 		path := filepath.Join(s.cfg.DataDir, filepath.FromSlash(strings.TrimPrefix(name, "data/")))
@@ -486,8 +486,14 @@ func validateBackupAdGuard(body []byte) error {
 }
 
 func applyBackupContentWithWriter(content []backupContent, write func(string, []byte, fs.FileMode) error) error {
-	previous := map[string][]byte{}
-	modes := map[string]fs.FileMode{}
+	previous := map[string]recoveryFile{}
+	defer func() {
+		for _, f := range previous {
+			if f.Backup != "" {
+				os.Remove(f.Backup)
+			}
+		}
+	}()
 	for _, file := range content {
 		for path := file.path; ; path = filepath.Dir(path) {
 			if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
@@ -499,28 +505,21 @@ func applyBackupContentWithWriter(content []backupContent, write func(string, []
 				break
 			}
 		}
-		body, err := os.ReadFile(file.path)
-		if err != nil && !os.IsNotExist(err) {
+		f, err := prepareRecoveryFile(file.path, ".ruopenray-restore-")
+		if err != nil {
 			return err
 		}
-		previous[file.path] = body
-		if info, err := os.Stat(file.path); err == nil {
-			modes[file.path] = info.Mode().Perm()
-		}
+		previous[file.path] = f
 	}
 	applied := []string{}
 	rollback := func(cause error) error {
 		errors := []string{}
 		for i := len(applied) - 1; i >= 0; i-- {
 			path := applied[i]
-			var err error
-			if previous[path] == nil {
-				err = os.Remove(path)
-			} else {
-				err = write(path, previous[path], modes[path])
-			}
+			err := restoreRecoveryFile(previous[path])
 			if err != nil {
-				errors = append(errors, path)
+				errors = append(errors, path+" (копия: "+previous[path].Backup+")")
+				delete(previous, path)
 			}
 		}
 		if len(errors) > 0 {

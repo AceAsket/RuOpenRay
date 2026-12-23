@@ -7,6 +7,8 @@ export function noticeDialogOwner(state) {
     ['routeGroup', state.routeGroupDialog],
     ['core', state.coreDialogOpen],
     ['install', state.installWizardOpen],
+    ['deviceEditor', state.deviceEditorOpen],
+    ['configHistory', state.configHistoryOpen],
     ['profileEditor', state.tab === 'profiles' && state.profileEditorOpen],
     ['serverEditor', state.tab === 'servers' && state.serverEditDialog],
     ['amneziaImport', state.tab === 'amnezia' && state.amneziaImportDialog],

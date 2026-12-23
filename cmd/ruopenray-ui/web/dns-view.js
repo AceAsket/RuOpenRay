@@ -418,7 +418,7 @@ function dnsServersSection(dns) {
                 <span>${escapeHtml(info.domains.length ? info.domains.join(', ') : 'для всех доменов')}</span>
               </div>
               <div class="server-meta">
-                <span>${escapeHtml(info.address.startsWith('udp+local://') ? 'UDP напрямую' : info.address.startsWith('udp://') ? 'UDP по правилам' : info.network || (info.address.startsWith('https://') ? 'https' : 'udp/tcp'))}</span>
+                <span>${escapeHtml(info.address.trim().toLowerCase().startsWith('udp+local://') ? 'UDP напрямую' : info.address.trim().toLowerCase().startsWith('udp://') ? 'UDP по правилам' : info.network || (info.address.trim().toLowerCase().startsWith('https://') ? 'https' : 'udp/tcp'))}</span>
                 <span>${escapeHtml(info.port ? `порт ${info.port}` : 'порт из адреса')}</span>
               </div>
               <button class="icon-btn route-action-btn danger" type="button" data-dns-delete="${index}" title="Удалить" aria-label="Удалить DNS">×</button>
@@ -506,7 +506,7 @@ function dnsPoliciesSection(dns) {
             <div class="dns-policy-order">${index + 1}</div>
             <div class="dns-policy-main">
               <strong>${escapeHtml(info.address)}</strong>
-              <span>${escapeHtml(info.network || (info.address.startsWith('https://') ? 'https' : 'dns'))}</span>
+              <span>${escapeHtml(info.network || (info.address.trim().toLowerCase().startsWith('https://') ? 'https' : 'dns'))}</span>
             </div>
             <div class="dns-policy-chips">
               ${(info.domains || []).slice(0, 8).map((domain) => `<span class="dns-policy-chip"><small>${escapeHtml(dnsPolicyKind(domain))}</small>${escapeHtml(dnsPolicyDisplay(domain))}</span>`).join('')}

@@ -157,7 +157,7 @@ sh /tmp/ruopenray-install.sh
 - при первой установке подключает внешний каталог сценариев из `AceAsket/RuOpenRay-scenarios`;
 - запускает сервис панели и проверяет HTTP-ответ, версию, SHA-256 процесса и пароль; при ошибке восстанавливает прежний бинарник, UCI и служебные файлы.
 
-Повторная установка не меняет схему запуска или конфигурацию существующего Xray. Панель, отключённая через UCI `enabled=0`, после обновления остаётся отключённой. Кнопка LuCI ведёт на HTTP-порт панели, в том числе если сама LuCI открыта через HTTPS.
+Повторная установка не меняет схему запуска или конфигурацию существующего Xray. Панель, отключённая через UCI `enabled=0`, после обновления остаётся отключённой. Кнопка LuCI открывает HTTPS при включённом TLS панели (UCI `ruopenray-ui.main.tls_enabled=1`). При выключенном TLS панель открывается по HTTP независимо от протокола LuCI.
 
 Для transparent proxy установщик ставит:
 
@@ -317,7 +317,9 @@ https://raw.githubusercontent.com/AceAsket/RuOpenRay-scenarios/main/scenarios.js
 
 ## Серверный режим
 
-RuOpenRay может принимать внешних клиентов через Xray Reality/VLESS и native AmneziaWG. Настройки сохраняются отдельно от активного Xray JSON, проходят preflight и применяются только явными действиями.
+RuOpenRay может принимать внешних клиентов через VLESS с Reality или TLS и через AmneziaWG. Настройки сохраняются отдельно от активного Xray JSON, проходят preflight и применяются только явными действиями.
+
+Для входа Xray с TLS укажите в технических настройках абсолютные пути к цепочке сертификатов и приватному ключу в PEM на роутере (`tlsCertificateFile` и `tlsKeyFile`). Панель проверяет, что файлы образуют пару. Процессу Xray нужны права на чтение обоих файлов. Для экспорта клиента укажите имя из сертификата в поле SNI (`tlsServerName`).
 
 Для AmneziaWG панель умеет:
 
@@ -402,11 +404,11 @@ RuOpenRay включает перехват отдельным набором п
 Логика nftables устроена сверху вниз:
 
 1. RuOpenRay смотрит только трафик с выбранного LAN-интерфейса, обычно `br-lan`.
-2. Если выбран режим `Только выбранные` или `Кроме выбранных`, сначала проверяется IP клиента.
-3. Локальные и служебные сети пропускаются напрямую, чтобы не ломать доступ к роутеру, принтерам, NAS и другим домашним адресам.
-4. Если включен DNS-перехват, запросы TCP/UDP 53 отправляются в Xray DNS или блокируются в ограниченном `REDIRECT`-режиме.
-5. Если включена блокировка QUIC, UDP/443 от выбранных клиентов отбрасывается, чтобы браузер перешел на TCP/TLS.
-6. Дальше срабатывает выбранная политика: все в Xray, direct-исключения мимо Xray или только выбранные proxy-цели в Xray.
+2. Правила обхода для сервисов и DNAT пропускают ответный трафик. При включённом Kill Switch сохраняется доступ к адресам самого роутера.
+3. Kill Switch проверяет защищённые назначения по собственному списку устройств до общих исключений и локальных сетей. Для доменов в режиме `nftset` защищённые IPv6-адреса блокируются для всей LAN.
+4. Для остального трафика применяются общий выбор устройств, исключения локальных сетей, правила AmneziaWG и прямые маршруты.
+5. Если включены перехват DNS и блокировка QUIC, запросы на порт 53 перехватываются (UDP в режиме `REDIRECT` блокируется), а UDP/443 от выбранных клиентов отбрасывается.
+6. В `TPROXY` можно разрешить устройству прямой UDP, кроме портов 53 и 443. Затем перехват оставшегося трафика зависит от списка портов и выбранных proxy-целей.
 7. После попадания в Xray уже обычные routing-правила Xray решают, куда отправить соединение: proxy, balancer, direct или block.
 
 Важно: nftables не заменяет маршрутизацию Xray. nftables только решает, какие пакеты передать в Xray. Сценарии, правила доменов, группы серверов и балансировщики работают уже внутри Xray.
@@ -575,11 +577,48 @@ sh /tmp/ruopenray-install.sh
 | `RUOPENRAY_START_DELAY` | `0` | задержка старта панели после загрузки, секунды |
 | `RUOPENRAY_DATA_DIR` | `/etc/ruopenray-ui` на OpenWrt, `./data` локально | данные панели |
 | `RUOPENRAY_ACTIVE_CONFIG` | `/etc/xray/config.json` на OpenWrt, `./data/config.json` локально | активный config Xray |
+| `RUOPENRAY_BACKUP_DIR` | `$DATA_DIR/backups` | каталог резервных копий |
+| `RUOPENRAY_GEO_DIR` | `/usr/share/xray` | каталог DAT |
+| `RUOPENRAY_MIN_FREE_KB` | `12288` | минимум свободного места для установки, КиБ |
+| `RUOPENRAY_KEEP_BINARY_BACKUPS` | `2` | число сохраняемых копий панели |
+| `RUOPENRAY_BINARY_URL` | из релиза | собственный HTTPS-адрес бинарника |
+| `RUOPENRAY_SHA256` | из релиза | ожидаемая контрольная сумма |
+| `RUOPENRAY_DOWNLOAD_MIRROR` | `direct` | режим скачивания, для своего зеркала укажите `custom` |
+| `RUOPENRAY_MIRROR_PREFIX` | пусто | HTTPS-шаблон зеркала с `{url}` |
+| `RUOPENRAY_APPLY_DELAY` | `0` | значение UCI `apply_delay` |
 | `RUOPENRAY_XRAY_SERVICE` | `xray` | имя сервиса Xray |
 | `RUOPENRAY_INSTALL_SCENARIOS` | `1` при первой установке, `0` при повторной | подключить дефолтный источник сценариев |
 | `RUOPENRAY_SCENARIOS_URL` | `https://raw.githubusercontent.com/AceAsket/RuOpenRay-scenarios/main/scenarios.json` | URL каталога сценариев |
 | `RUOPENRAY_SCENARIOS_NAME` | `RuOpenRay scenarios` | название дефолтного источника |
 | `RUOPENRAY_SCENARIOS_AUTO_UPDATE` | `0` | включить ежедневное автообновление сценариев |
+| `RUOPENRAY_UNINSTALL` | `0` | `1` запускает удаление |
+| `RUOPENRAY_PURGE` | `0` | `1` при удалении также стирает данные панели |
+
+### Память, сокеты и UDP
+
+Параметры сервисов задаются в секции `main` файла `/etc/config/ruopenray-ui`. После изменения перезапустите соответствующий сервис. Лимит памяти Go мягкий. Общий RSS процесса может оказаться выше.
+
+| Процесс | GOMEMLIMIT | GOGC | Открытые файлы |
+|---|---|---|---|
+| Управляемый Xray | `xray_memlimit` (96MiB) | `xray_gc` (60) | `xray_nofile` (8192) |
+| DoH relay | `relay_memlimit` (32MiB) | `relay_gc` (50) | `relay_nofile` (2048) |
+| Пробный Xray | `probe_memlimit` (32MiB) | `probe_gc` (50) | наследует лимит панели |
+
+При запуске управляемого Xray панель добавляет параметры procd в распознанный [штатный init-скрипт](https://github.com/openwrt/packages/blob/master/net/xray-core/files/xray.init). Оригинал сохраняется в `/etc/init.d/xray.ruopenray-original`. Для изменённых init-скриптов проверьте лимиты вручную. При записи конфигурации с входами панель задаёт отсутствующий `policy.levels.0.connIdle` по `xray_conn_idle` (60 секунд, 0 отключает подстановку). Явно заданный таймаут сохраняется. Вне procd можно задавать `RUOPENRAY_PROBE_MEMLIMIT`, `RUOPENRAY_PROBE_GOGC`, `RUOPENRAY_XRAY_CONN_IDLE`, `RUOPENRAY_PROFILES_DIR` и параметры HTTPS `RUOPENRAY_TLS_ENABLED`, `RUOPENRAY_TLS_CERT`, `RUOPENRAY_TLS_KEY`.
+
+«Доктор» показывает нагрузку на файловые дескрипторы, UDP и conntrack, RSS и oom_score. Адрес с наибольшим числом UDP-записей взят из ограниченной выборки conntrack. Это подсказка для поиска устройства, а не определение протокола.
+
+Для доверенного устройства можно включить прямой UDP в настройках TPROXY. Весь его UDP, кроме портов 53 и 443 и защищённых назначений, может уйти через провайдера. TCP остаётся под действием прежних правил. Для временного исключения на 15 минут можно добавить IPv4 устройства в `nft add element inet ruopenray p2p_udp_bypass4 '{ 192.0.2.50 timeout 15m }'`. Перезагрузка таблицы удаляет временные записи. При защите доменов через `nftset` Kill Switch блокирует защищённые AAAA для всей LAN, поскольку IPv4-список устройств не определяет их IPv6-адреса.
+
+### Дополнительные базы geo
+
+В расписании можно совместить один основной источник с дополнительными файлами. Пресет `runetfreedom` теперь обновляет только `ru-blocked-site.dat`. Если он был единственным источником расписания, выберите также основной источник для `geoip.dat` и `geosite.dat`. Лимит одного файла остаётся 64 МиБ.
+
+| Пресет | Пример правила | Поле |
+|---|---|---|
+| [runetfreedom](https://github.com/runetfreedom/russia-blocked-geosite) | `ext:ru-blocked-site.dat:ru-blocked` | `domain` |
+| [itdoginfo](https://github.com/itdoginfo/allow-domains) | `ext:allow-domains.dat:russia-inside` | `domain` |
+| [runetfreedom-ip](https://github.com/runetfreedom/russia-blocked-geoip) | `ext:ru-blocked-ip.dat:ru-blocked` | `ip` |
 
 ## Логи и место на роутере
 

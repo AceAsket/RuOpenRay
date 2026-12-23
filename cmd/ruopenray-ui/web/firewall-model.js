@@ -495,6 +495,7 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       routerMode: state.firewallRouterMode,
       bypassMode: state.firewallBypassMode,
       deviceMode: state.firewallDeviceMode,
+      p2pUdpBypass: state.firewallP2PUdp || [],
       devices: firewallSelectedDeviceIps(),
       killSwitchDeviceMode: state.firewallKillSwitchDeviceMode || 'all',
       killSwitchDevices: firewallKillSwitchSelectedDeviceIps(),
@@ -688,6 +689,7 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       const proxyDomains = status.proxyNftset?.domains || [];
       if (routeSets.proxyDomains.length && !listContainsAll(proxyDomains, routeSets.proxyDomains)) return false;
     }
+    if ([...(status.p2pUdpBypass || [])].sort().join() !== [...(state.firewallP2PUdp || [])].sort().join()) return false;
     if (status.deviceMode && status.deviceMode !== (state.firewallDeviceMode || 'all')) return false;
     if ((Array.isArray(status.devices) || firewallSelectedDeviceIps().length) && !sameStringSet(status.devices || [], firewallSelectedDeviceIps())) return false;
     if (status.portMode && status.portMode !== (state.firewallPortMode || 'custom')) return false;
@@ -745,6 +747,7 @@ export function createFirewallModel({ state, configInbounds, configOutbounds, ro
       if (!listContainsAll(actual, routeSets.proxyDomains)) reasons.push(`proxy-домены dnsmasq/nftset: ${actual.length} -> ${routeSets.proxyDomains.length}`);
     }
     const expectedDeviceMode = state.firewallDeviceMode || 'all';
+    if ([...(status.p2pUdpBypass || [])].sort().join() !== [...(state.firewallP2PUdp || [])].sort().join()) return false;
     if (status.deviceMode && status.deviceMode !== expectedDeviceMode) {
       reasons.push(`клиенты: ${deviceModeLabel(status.deviceMode)} -> ${deviceModeLabel(expectedDeviceMode)}`);
     }

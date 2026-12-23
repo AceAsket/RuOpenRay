@@ -35,6 +35,7 @@ export function createConfigActions({
         request('/api/config/test', { method: 'POST', body: JSON.stringify({ config }) }),
         request('/api/config/analyze', { method: 'POST', body: JSON.stringify({ config }) })
       ]);
+      if (token !== state.token || original !== state.jsonDraft) return;
       recordServerValidation(state, result, config, checkedCoreVersion);
       state.configAnalysis = analysis;
       if (result.geoStatus) {
@@ -43,6 +44,7 @@ export function createConfigActions({
         state.geoStatus = { ...(state.geoStatus || {}), audit: result.geoAudit };
       }
       await keepOperationVisible(startedAt);
+      if (token !== state.token || original !== state.jsonDraft) return;
       state.configTestLog = {
         ok: Boolean(result.ok),
         at: new Date().toISOString(),
@@ -63,18 +65,23 @@ export function createConfigActions({
         };
       }
     } catch (error) {
+      if (token !== state.token) return;
       state.message = `Проверка не завершена: ${error.message}`;
       state.messageDetails = null;
       state.configTestLog = { ok: false, at: new Date().toISOString(), message: state.message };
     } finally {
-      state.configTesting = false;
-      render();
+      if (token === state.token) {
+        state.configTesting = false;
+        render();
+      }
     }
   }
 
   async function applyConfig(options = {}) {
+    const token = state.token;
     const startedAt = Date.now();
     if (typeof cancelServerDraftSave === 'function') await cancelServerDraftSave();
+    if (state.token !== token) return;
     const expectedDraftRevision = state.serverDraftRevision || '';
     const generation = ++applyGeneration;
     activeApplyProgress?.stop();
@@ -102,11 +109,13 @@ export function createConfigActions({
           activeApplyProgress = progress;
         }
         result = await pending;
+        if (token !== state.token || generation !== applyGeneration) return;
         progress?.observe(result?.progress);
         if (result?.ok !== true) {
           throw Object.assign(new Error(result?.error || result?.restart?.stderr || result?.restart?.message || 'Не удалось применить конфигурацию. Черновик сохранён.'), { payload: result });
         }
       } catch (error) {
+        if (token !== state.token || generation !== applyGeneration) return;
         const payload = error.payload;
         progress?.observe(payload?.progress);
         if (error.status === 409 && payload?.conflict === true) state.activeConfigConflict = true;
@@ -144,8 +153,10 @@ export function createConfigActions({
     } finally {
       progress?.stop();
       if (activeApplyProgress === progress) activeApplyProgress = null;
-      state.configApplying = false;
-      render();
+      if (generation === applyGeneration) {
+        state.configApplying = false;
+        if (token === state.token) render();
+      }
     }
   }
 

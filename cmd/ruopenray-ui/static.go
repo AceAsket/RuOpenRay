@@ -36,7 +36,7 @@ func bundledStylesCSS() ([]byte, []byte) {
 		}
 		stylesBundleBytes = raw
 		var gzBuf bytes.Buffer
-		if gz, gzErr := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed); gzErr == nil {
+		if gz, gzErr := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression); gzErr == nil {
 			_, _ = gz.Write(stylesBundleBytes)
 			if gz.Close() == nil {
 				stylesBundleGzip = gzBuf.Bytes()
@@ -46,14 +46,32 @@ func bundledStylesCSS() ([]byte, []byte) {
 	return stylesBundleBytes, stylesBundleGzip
 }
 
-func staticETag(key string, body []byte) string {
-	if cached, ok := staticETagCache.Load(key); ok {
-		return cached.(string)
+type staticValidator struct {
+	tag          string
+	compressible bool
+}
+
+func (v staticValidator) selectEncoding(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	tag := v.tag
+	zipped := v.compressible && acceptsGzip(r)
+	if zipped {
+		tag = strings.TrimSuffix(tag, "\"") + "-gzip\""
+		w.Header().Set("Content-Encoding", "gzip")
 	}
-	sum := sha256.Sum256(body)
-	tag := `"` + hex.EncodeToString(sum[:8]) + `"`
-	staticETagCache.Store(key, tag)
-	return tag
+	w.Header().Set("ETag", tag)
+	return zipped, staticTagMatches(r, tag)
+}
+
+func staticTagMatches(r *http.Request, etag string) bool {
+	for _, line := range r.Header.Values("If-None-Match") {
+		for _, part := range strings.Split(line, ",") {
+			tag := strings.TrimSpace(part)
+			if tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
@@ -71,16 +89,23 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if ctype := mime.TypeByExtension(filepath.Ext(path)); ctype != "" {
+	ext := strings.ToLower(filepath.Ext(path))
+	ctype := mime.TypeByExtension(ext)
+	if ctype == "" {
+		ctype = map[string]string{".ico": "image/x-icon", ".woff2": "font/woff2", ".mjs": "text/javascript; charset=utf-8", ".webmanifest": "application/manifest+json"}[ext]
+	}
+	if ctype != "" {
 		w.Header().Set("content-type", ctype)
 	}
 	w.Header().Set("cache-control", "no-cache")
 	w.Header().Set("x-ruopenray-version", appVersion)
 	cacheKey := path + "@" + appVersion
-	if cachedTag, ok := staticETagCache.Load(cacheKey); ok {
-		etag := cachedTag.(string)
-		w.Header().Set("ETag", etag)
-		if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+	w.Header().Add("Vary", "Accept-Encoding")
+	cached, ok := staticETagCache.Load(cacheKey)
+	var gzipOK, matched bool
+	if ok {
+		gzipOK, matched = cached.(staticValidator).selectEncoding(w, r)
+		if matched {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -107,15 +132,17 @@ func (s *serverState) handleStatic(w http.ResponseWriter, r *http.Request) {
 		text = strings.Replace(text, `</head>`, `  <meta name="ruopenray-version" content="`+safeVersion+`" />`+"\n  </head>", 1)
 		body = []byte(text)
 	}
-	etag := staticETag(cacheKey, body)
-	w.Header().Set("ETag", etag)
-	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
+	if !ok {
+		sum := sha256.Sum256(body)
+		v := staticValidator{tag: "\"" + hex.EncodeToString(sum[:8]) + "\"", compressible: len(body) >= 512}
+		staticETagCache.Store(cacheKey, v)
+		gzipOK, matched = v.selectEncoding(w, r)
+		if matched {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
-	if len(body) >= 512 && acceptsGzip(r) {
-		w.Header().Set("Content-Encoding", "gzip")
-		w.Header().Add("Vary", "Accept-Encoding")
+	if gzipOK {
 		if len(precompressed) > 0 {
 			_, _ = w.Write(precompressed)
 			return

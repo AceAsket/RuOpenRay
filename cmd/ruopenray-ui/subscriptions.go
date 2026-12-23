@@ -795,6 +795,11 @@ func (s *serverState) fallbackSubscriptionWithProbe(w http.ResponseWriter, r *ht
 
 	results := []map[string]any{}
 	selected := -1
+	if !s.fallbackRunning.TryLock() {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "Уже идёт подбор резерва"})
+		return
+	}
+	defer s.fallbackRunning.Unlock()
 	s.setSubscriptionFallbackProgress(map[string]any{
 		"tag": tag, "total": len(pool.Candidates), "checked": 0, "currentStep": 0,
 	})

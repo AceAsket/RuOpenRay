@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -93,6 +94,7 @@ func LoadDeviceRegistry(dataDir string) []DeviceEntry {
 		Devices []DeviceEntry `json:"devices"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
+		log.Print("registry: invalid JSON data")
 		return []DeviceEntry{}
 	}
 	out := make([]DeviceEntry, 0, len(raw.Devices))

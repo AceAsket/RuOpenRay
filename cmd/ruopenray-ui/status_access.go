@@ -28,7 +28,9 @@ func statusForAccess(src map[string]any, readOnly bool) map[string]any {
 				}
 			}
 			dst[key] = app
-		case "links":
+		case "failover":
+			dst[key] = integrationSummary(mapValue(value))
+		case "links", "xrayResources":
 			continue
 		default:
 			dst[key] = value

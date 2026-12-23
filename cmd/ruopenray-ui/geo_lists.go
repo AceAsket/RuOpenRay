@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -33,7 +34,8 @@ func (s *serverState) geoUserLists() []geoUserList {
 		return []geoUserList{}
 	}
 	var raw []geoUserList
-	if json.Unmarshal(body, &raw) != nil {
+	if err := json.Unmarshal(body, &raw); err != nil {
+		log.Print("geo_lists: invalid JSON data")
 		return []geoUserList{}
 	}
 	lists := make([]geoUserList, 0, len(raw))

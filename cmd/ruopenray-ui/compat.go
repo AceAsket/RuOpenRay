@@ -222,7 +222,15 @@ func (s *serverState) controlB4(payload map[string]any) map[string]any {
 	}
 	s.clearB4Cache()
 	if result["ok"] == true && (action == "start" || action == "restart") {
-		go func() { time.Sleep(time.Second); s.restoreB4Direct() }()
+		go func() {
+			time.Sleep(time.Second)
+			unlock, err := s.beginMutation()
+			if err != nil {
+				return
+			}
+			defer unlock()
+			s.restoreB4Direct()
+		}()
 	}
 	time.Sleep(350 * time.Millisecond)
 	result["status"] = s.b4Status()

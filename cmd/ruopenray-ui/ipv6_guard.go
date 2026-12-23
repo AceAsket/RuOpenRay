@@ -171,14 +171,49 @@ func (s *serverState) checkGeoStorageHeadroom(minFree uint64) error {
 	if minFree == 0 {
 		minFree = minGeoUpdateFreeBytes
 	}
-	disk := rsystem.SystemDiskInfo()
+	return checkStorage(s.cfg.GeoDir, minFree)
+}
+
+// Chunked downloads have no Content-Length. Bound the reader by free
+// space instead of requiring a small supplemental DAT to fit its 64 MiB cap.
+func geoDownloadLimit(dir string, length int64) (int64, error) {
+	if length >= 0 {
+		return maxGeoDataBytes, checkDownloadStorage(dir, length, maxGeoDataBytes, "")
+	}
+	if free, ok := asFloatMetric(rsystem.DiskInfo(dir)["free"]); ok {
+		limit := int64(free) - int64(minGeoUpdateFreeBytes)
+		if limit < 1024 {
+			return 0, fmt.Errorf("недостаточно места для загрузки DAT")
+		}
+		return min(limit, int64(maxGeoDataBytes)), nil
+	}
+	return maxGeoDataBytes, nil
+}
+
+func checkDownloadStorage(dir string, length, limit int64, existing string) error {
+	if length > limit {
+		return fmt.Errorf("размер файла превышает лимит %d байт", limit)
+	}
+	if length < 0 {
+		length = limit
+	}
+	need := uint64(length) + minGeoUpdateFreeBytes
+	if existing != "" {
+		if info, err := os.Stat(existing); err == nil {
+			need += uint64(info.Size())
+		}
+	}
+	return checkStorage(dir, need)
+}
+func checkStorage(dir string, minFree uint64) error {
+	disk := rsystem.DiskInfo(dir)
 	totalF, okT := asFloatMetric(disk["total"])
 	freeF, okF := asFloatMetric(disk["free"])
 	if !okT || !okF || totalF <= 0 {
 		return nil
 	}
 	if uint64(freeF) < minFree {
-		return fmt.Errorf("недостаточно свободного места на диске для обновления geo-баз: свободно %.1f МиБ, требуется не менее %.1f МиБ",
+		return fmt.Errorf("недостаточно свободного места на диске для обновления: свободно %.1f МиБ, требуется не менее %.1f МиБ",
 			freeF/(1024*1024), float64(minFree)/(1024*1024))
 	}
 	return nil

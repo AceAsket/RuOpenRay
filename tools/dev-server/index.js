@@ -1,6 +1,6 @@
 import { parseShareLink, decodeSubscriptionEntries } from './share-link.js';
 import { createServer } from 'node:http';
-import { readFile, readdir, mkdir, writeFile, copyFile, stat, statfs, unlink, truncate, rename } from 'node:fs/promises';
+import { readFile, readdir, realpath, mkdir, writeFile, copyFile, stat, statfs, unlink, truncate, rename } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -2407,7 +2407,27 @@ async function api(req, res, pathname) {
   return json(res, 404, { ok: false, error: 'Неизвестный API-маршрут' });
 }
 
+async function bundledStyles(rootDir, file) {
+  const css = await readFile(file, 'utf8');
+  const pattern = /@import\s+url\(\s*['"]?(\.\/styles\/[\w.-]+\.css)(?:\?[^'")]+)?['"]?\s*\);/g;
+  const imports = [...css.matchAll(pattern)];
+  const parts = await Promise.all(imports.map(async ([, name]) => {
+    const child = await realpath(resolve(rootDir, name));
+    if (!child.startsWith(rootDir + sep)) throw new Error('Forbidden stylesheet');
+    const text = await readFile(child, 'utf8');
+    return text.replace(/url\(\s*(['"]?)\s*([^'")]+?)\s*\1\)/g, (original, quote, url) => {
+      if (/^(?:[/#]|[a-z][\w+.-]*:)/i.test(url)) return original;
+      const ref = new URL(url, 'http://localhost/' + name);
+      return 'url(' + quote + ref.pathname + ref.search + ref.hash + quote + ')';
+    });
+  }));
+  let i = 0;
+  return css.replace(pattern, () => parts[i++]);
+}
+
 async function staticFile(req, res, pathname) {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://api.iconify.design; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
   let decoded;
   try {
     decoded = decodeURIComponent(pathname);
@@ -2415,15 +2435,19 @@ async function staticFile(req, res, pathname) {
     return text(res, 400, 'Bad Request');
   }
   const requested = decoded === '/' ? '/index.html' : decoded;
-  const rootDir = resolve(publicDir);
+  const rootDir = await realpath(publicDir);
   const filePath = resolve(rootDir, '.' + requested);
   if (filePath !== rootDir && !filePath.startsWith(rootDir + sep)) return text(res, 403, 'Forbidden');
   try {
-    const info = await stat(filePath);
+    const resolved = await realpath(filePath);
+    if (!resolved.startsWith(rootDir + sep)) return text(res, 403, 'Forbidden');
+    const info = await stat(resolved);
     if (!info.isFile()) return text(res, 404, 'Not found');
     const type = contentTypes.get(extname(filePath)) || 'application/octet-stream';
+    const styles = requested === '/styles.css' ? await bundledStyles(rootDir, resolved) : null;
     res.writeHead(200, { 'content-type': type, 'x-content-type-options': 'nosniff' });
-    const stream = createReadStream(filePath);
+    if (styles !== null) return res.end(styles);
+    const stream = createReadStream(resolved);
     stream.on('error', () => {
       if (!res.headersSent) text(res, 500, 'Read error');
       else res.destroy();

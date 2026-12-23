@@ -64,8 +64,14 @@ func (s *serverState) lanDNSUpstreamStatus(plan map[string]any) map[string]any {
 		}
 		return result
 	}
-	noresolv := strings.TrimSpace(fmt.Sprint(run("uci", "-q", "get", "dhcp.@dnsmasq[0].noresolv")["stdout"])) == "1"
-	servers := dnsmasqServerList()
+	noresolv := strings.TrimSpace(fmt.Sprint(runTimeout(5*time.Second, "uci", "-q", "get", "dhcp.@dnsmasq[0].noresolv")["stdout"])) == "1"
+	allServers := dnsmasqServerList()
+	var servers []string
+	for _, server := range allServers {
+		if !strings.HasPrefix(server, "/") {
+			servers = append(servers, server)
+		}
+	}
 	mode := "system"
 	if noresolv && len(servers) == 1 && servers[0] == xrayTarget {
 		mode = "xray"
@@ -74,7 +80,7 @@ func (s *serverState) lanDNSUpstreamStatus(plan map[string]any) map[string]any {
 	}
 	result["mode"] = mode
 	result["noresolv"] = noresolv
-	result["servers"] = servers
+	result["servers"] = allServers
 	result["routerLan"] = lanIP
 	result["readiness"] = s.lanDNSReadiness()
 	adguard := s.adGuardHomeStatus(lanIP, xrayTarget)
@@ -242,7 +248,7 @@ func dnsTargetToServer(target string) string {
 }
 
 func dnsmasqServerList() []string {
-	out := fmt.Sprint(run("uci", "-q", "get", "dhcp.@dnsmasq[0].server")["stdout"])
+	out := fmt.Sprint(runTimeout(5*time.Second, "uci", "-q", "get", "dhcp.@dnsmasq[0].server")["stdout"])
 	fields := strings.Fields(strings.TrimSpace(out))
 	servers := []string{}
 	for _, item := range fields {
@@ -523,6 +529,13 @@ func parseAdGuardHomeConfig(body string) (string, int, []string) {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "bind_hosts:") {
+			if values, ok := inlineDNSValues(strings.TrimPrefix(trimmed, "bind_hosts:")); ok {
+				if len(values) > 0 {
+					bindHost = values[0]
+				}
+				inBindHosts = false
+				continue
+			}
 			inBindHosts = true
 			bindHostsIndent = indent
 			continue
@@ -532,6 +545,11 @@ func parseAdGuardHomeConfig(body string) (string, int, []string) {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "upstream_dns:") {
+			if values, ok := inlineDNSValues(strings.TrimPrefix(trimmed, "upstream_dns:")); ok {
+				upstreams = append(upstreams, values...)
+				inUpstreams = false
+				continue
+			}
 			inUpstreams = true
 			upstreamIndent = indent
 			continue
@@ -550,6 +568,20 @@ func parseAdGuardHomeConfig(body string) (string, int, []string) {
 		}
 	}
 	return bindHost, port, upstreams
+}
+
+func inlineDNSValues(s string) ([]string, bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {
+		return nil, false
+	}
+	var values []string
+	for _, v := range strings.Split(s[1:len(s)-1], ",") {
+		if value := cleanYAMLScalar(v); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values, true
 }
 
 func cleanYAMLScalar(value string) string {
@@ -697,9 +729,7 @@ func (s *serverState) applyLANDNSUpstream(payload map[string]any) (result map[st
 	}
 	_, err = s.setAdGuardClientRedirect(false)
 	status := s.lanDNSUpstreamStatus(mapValue(result["plan"]))
-	if err != nil {
-		status["ok"], status["error"] = false, err.Error()
-	} else if status["mode"] != result["mode"] {
+	if err != nil || status["mode"] != result["mode"] {
 		if redirect {
 			_, restoreErr := s.setAdGuardClientRedirect(true)
 			if restoreErr != nil {
@@ -707,6 +737,9 @@ func (s *serverState) applyLANDNSUpstream(payload map[string]any) (result map[st
 			}
 		}
 		status["ok"], status["error"] = false, "Активный маршрут DNS не соответствует выбранному режиму"
+		if err != nil {
+			status["error"] = err.Error()
+		}
 	}
 	return status
 }
@@ -1010,7 +1043,7 @@ func (s *serverState) guardXrayDNSPortBeforeStart() map[string]any {
 	newTarget := fmt.Sprintf("%s#%d", host, nextPort)
 	written, readErr := os.ReadFile(s.cfg.ActiveConfig)
 	if readErr != nil {
-		return map[string]any{"ok": false, "stderr": readErr.Error()}
+		return map[string]any{"ok": false, "stderr": readErr.Error(), "rollbackError": fmt.Sprint(s.restoreSubscriptionConfig(backup))}
 	}
 	dnsmasq := s.repointDnsmasqTarget(oldTarget, newTarget)
 	dnsmasqOK := dnsmasq["ok"] == true
@@ -1063,6 +1096,9 @@ func (s *serverState) repointDnsmasqTarget(oldTarget, newTarget string) map[stri
 	}
 	if !usesOldTarget {
 		return map[string]any{"ok": true, "skipped": true, "message": "dnsmasq не был направлен на старый DNS-вход"}
+	}
+	if !commandExists("/etc/init.d/dnsmasq") {
+		return map[string]any{"ok": false, "error": "dnsmasq не установлен"}
 	}
 	tx, err := beginDHCPEdit("/etc/config/dhcp", runTimeout)
 	if err != nil {

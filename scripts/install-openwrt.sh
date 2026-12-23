@@ -406,15 +406,17 @@ download_binary() {
 }
 
 acquire_installer_lock() {
-	[ ! -L /tmp/ruopenray-installer.lock ] || die "небезопасный lock установщика"
-	exec 8>/tmp/ruopenray-installer.lock
+	[ ! -L /var/run/ruopenray ] || die "небезопасный каталог блокировок"
+	(umask 077; mkdir -p /var/run/ruopenray) || die "не удалось создать каталог блокировок"
+	[ ! -L /var/run/ruopenray/installer.lock ] || die "небезопасный lock установщика"
+	exec 8>/var/run/ruopenray/installer.lock
 	flock -n 8 || die "другой установщик уже работает"
 }
 
 acquire_operation_lock() {
 	[ "$OPERATION_LOCKED" != 1 ] || return 0
-	[ ! -L /tmp/ruopenray-operation.lock ] || return 1
-	exec 9>/tmp/ruopenray-operation.lock
+	[ ! -L /var/run/ruopenray/operation.lock ] || return 1
+	exec 9>/var/run/ruopenray/operation.lock
 	if ! flock -n 9; then exec 9>&-; return 1; fi
 	OPERATION_LOCKED=1
 }
@@ -453,7 +455,6 @@ begin_install_transaction() {
 	save_install_file /usr/libexec/ruopenray-recover-app
 	save_install_file /usr/share/luci/menu.d/luci-app-ruopenray.json
 	save_install_file /usr/share/rpcd/acl.d/luci-app-ruopenray.json
-	save_install_file /usr/share/ucode/luci/template/ruopenray/dashboard.ut
 	save_install_file /www/luci-static/resources/view/ruopenray/dashboard.js
 	# Existing Xray configurations are never written; a fresh install's new
 	# starter config is removed again if panel startup fails.
@@ -553,11 +554,16 @@ commit_installation() {
 }
 
 prune_binary_backups() {
-	index=0
-	for backup in $(ls -1t "$INSTALL_DIR/$APP_NAME".backup-* 2>/dev/null || true); do
-		index=$((index + 1))
-		[ "$index" -le "$KEEP_BINARY_BACKUPS" ] && continue
-		rm -f "$backup" || true
+	for backup in "$INSTALL_DIR/$APP_NAME".backup-*; do
+		[ -f "$backup" ] || continue
+		newer=0
+		for other in "$INSTALL_DIR/$APP_NAME".backup-*; do
+			[ -f "$other" ] || continue
+			if [ "$other" -nt "$backup" ] || { [ ! "$backup" -nt "$other" ] && [ "$other" \> "$backup" ]; }; then
+				newer=$((newer + 1))
+			fi
+		done
+		[ "$newer" -lt "$KEEP_BINARY_BACKUPS" ] || rm -f "$backup" || true
 	done
 }
 
@@ -691,6 +697,9 @@ load_config() {
 	config_get start_delay main start_delay '0'
 	config_get go_memlimit main go_memlimit '48MiB'
 	config_get go_gc main go_gc '60'
+	config_get probe_mem main probe_memlimit 32MiB
+	config_get probe_gc main probe_gc 50
+	config_get conn_idle main xray_conn_idle 60
 	config_get_bool tls_enabled main tls_enabled 0
 	config_get tls_cert main tls_cert ''
 	config_get tls_key main tls_key ''
@@ -730,10 +739,14 @@ start_service() {
 		"RUOPENRAY_TLS_ENABLED=$tls_enabled" \
 		"RUOPENRAY_TLS_CERT=$tls_cert" \
 		"RUOPENRAY_TLS_KEY=$tls_key" \
+		"RUOPENRAY_PROBE_MEMLIMIT=$probe_mem" \
+		"RUOPENRAY_PROBE_GOGC=$probe_gc" \
+		"RUOPENRAY_XRAY_CONN_IDLE=$conn_idle" \
 		"GOMEMLIMIT=$go_memlimit" \
 		"GOGC=$go_gc"
 	procd_set_param respawn 3600 5 5
 	procd_set_param limits nofile="4096 4096"
+	procd_set_param stderr 1
 	procd_close_instance
 }
 EOF
@@ -743,7 +756,7 @@ EOF
 
 write_luci_launcher() {
 	[ -d /usr/share/luci/menu.d ] || return 0
-	mkdir -p /usr/share/luci/menu.d /usr/share/rpcd/acl.d /usr/share/ucode/luci/template/ruopenray
+	mkdir -p /usr/share/luci/menu.d /usr/share/rpcd/acl.d
 	cat > /usr/share/luci/menu.d/luci-app-ruopenray.json <<'EOF'
 {
 	"admin/services/ruopenray": {
@@ -779,63 +792,6 @@ EOF
 		}
 	}
 }
-EOF
-	cat > /usr/share/ucode/luci/template/ruopenray/dashboard.ut <<'EOF'
-{% include('header') %}
-
-<h2 name="content">{{ _('RuOpenRay UI') }}</h2>
-
-<style>
-	.ruopenray-launch {
-		display: inline-flex !important;
-		align-items: center;
-		gap: 8px;
-		width: auto !important;
-		min-width: 0 !important;
-		max-width: max-content !important;
-		margin-top: 10px !important;
-		padding: 7px 12px !important;
-		border: 1px solid #35bff0;
-		border-radius: 4px;
-		background: transparent !important;
-		color: #35bff0 !important;
-		font-size: 14px !important;
-		line-height: 1.2 !important;
-		text-decoration: none !important;
-	}
-	.ruopenray-launch:hover {
-		background: rgba(53, 191, 240, 0.12) !important;
-	}
-</style>
-
-<div class="cbi-map">
-	<div class="cbi-map-descr">
-		Отдельная панель управления Xray: серверы, маршруты, DNS, логи и обновление ядра.
-	</div>
-	<div class="cbi-section">
-		<p>RuOpenRay работает на роутере как отдельный веб-сервис.</p>
-		<p><strong>Панель:</strong> <a id="ruopenray-link" href="http://192.168.1.1:9090/" target="_blank" rel="noopener">http://192.168.1.1:9090/</a></p>
-		<a id="ruopenray-open" class="ruopenray-launch" href="http://192.168.1.1:9090/" target="_blank" rel="noopener">Открыть RuOpenRay UI</a>
-	</div>
-</div>
-
-<script>
-	(function() {
-		var host = window.location.hostname;
-		if (host.indexOf(':') >= 0 && host.charAt(0) !== '[') host = '[' + host + ']';
-		var url = 'http://' + host + ':9090/';
-		var link = document.getElementById('ruopenray-link');
-		var button = document.getElementById('ruopenray-open');
-		if (link) {
-			link.href = url;
-			link.textContent = url;
-		}
-	if (button)
-		button.href = url;
-	})();
-</script>
-
-{% include('footer') %}
 EOF
 	mkdir -p /www/luci-static/resources/view/ruopenray
 	cat > /www/luci-static/resources/view/ruopenray/dashboard.js <<'EOF'

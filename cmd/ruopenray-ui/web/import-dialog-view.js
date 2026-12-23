@@ -32,9 +32,9 @@ function serverMini(outbound) {
         <span class="active-badge">активный</span>
         <span class="check-badge ${check?.ok ? 'ok' : check ? 'bad' : ''}">${escapeHtml(checkLabel(check))}</span>
       </div>
-      <strong>${escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}</strong>
+      <strong>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(tag, state.serverMeta?.[tag]))}</strong>
       <span>${escapeHtml(outbound?.protocol || 'protocol')} · ${escapeHtml(outboundTransport(outbound))}</span>
-      <code>${escapeHtml(outboundAddress(outbound))}</code>
+      <code>${escapeHtml(state.privacyMode ? '••••' : outboundAddress(outbound))}</code>
       <div class="server-mini-actions">
         <button class="btn secondary" data-tab-jump="servers">Серверы</button>
         ${serverCheckButton(tag)}
@@ -145,7 +145,7 @@ function importDialog(kind) {
                   <div class="form-row">
                     <label for="subscriptionInitialServer">Начальный сервер</label>
                     <select id="subscriptionInitialServer">
-                      ${state.subscriptionPreview.items.map((item, index) => `<option value="${index}" ${index === (state.subscriptionInitialServer ?? 0) ? 'selected' : ''}>${index + 1}. ${escapeHtml(item.tag || item.address || 'Сервер')} · ${escapeHtml(item.network || 'tcp')}</option>`).join('')}
+                      ${state.subscriptionPreview.items.map((item, index) => `<option value="${index}" ${index === (state.subscriptionInitialServer ?? 0) ? 'selected' : ''}>${index + 1}. ${escapeHtml(state.privacyMode ? 'Сервер' : item.tag || item.address || 'Сервер')} · ${escapeHtml(item.network || 'tcp')}</option>`).join('')}
                     </select>
                     <small class="muted">Остальные серверы останутся в подписке.</small>
                   </div>` : ''}
@@ -159,12 +159,12 @@ function importDialog(kind) {
             </div>
             ${state.subscriptionPreview?.report ? `<div class="preview-list" role="status">
               <strong>Записей: ${state.subscriptionPreview.report.total}; распознано: ${state.subscriptionPreview.report.accepted}; пропущено: ${state.subscriptionPreview.report.skipped}${state.subscriptionPreview.format ? ` · формат ${escapeHtml(state.subscriptionPreview.format)}` : ''}</strong>
-              ${state.subscriptionPreview.profileTitle ? `<p>Профиль: <b>${escapeHtml(state.subscriptionPreview.profileTitle)}</b></p>` : ''}
+              ${state.subscriptionPreview.profileTitle ? `<p>Профиль: <b>${escapeHtml(state.privacyMode ? 'Профиль' : state.subscriptionPreview.profileTitle)}</b></p>` : ''}
               ${state.subscriptionPreview.userInfo ? `<p>Трафик: ${escapeHtml(byteSize(state.subscriptionPreview.userInfo.used || 0))}${state.subscriptionPreview.userInfo.total ? ` / ${escapeHtml(byteSize(state.subscriptionPreview.userInfo.total))} (${state.subscriptionPreview.userInfo.usedPercent || 0}%)` : ''}${state.subscriptionPreview.userInfo.expire ? ` · до ${escapeHtml(new Date(state.subscriptionPreview.userInfo.expire * 1000).toLocaleDateString('ru-RU'))}` : ''}</p>` : ''}
               ${state.subscriptionPreview.balancers?.length ? `<p>Найдено балансировщиков Xray: ${state.subscriptionPreview.balancers.length}${state.subscriptionPreview.observatory || state.subscriptionPreview.burstObservatory ? ' (+ observatory)' : ''}</p>` : ''}
-              ${(state.subscriptionPreview.warnings || []).map((warn) => `<p class="warn">${escapeHtml(warn)}</p>`).join('')}
+              ${(state.subscriptionPreview.warnings || []).map((warn) => `<p class="warn">${escapeHtml(state.privacyMode ? 'Предупреждение' : warn)}</p>`).join('')}
               ${state.subscriptionPreview.report.skipped > state.subscriptionPreview.report.issues.length ? '<p>Показаны первые 100 ошибок.</p>' : ''}
-              ${state.subscriptionPreview.report.issues.map((issue) => `<p>Запись ${issue.entry}: ${escapeHtml(issue.message)}</p>`).join('')}
+              ${state.subscriptionPreview.report.issues.map((issue) => `<p>Запись ${issue.entry}: ${escapeHtml(state.privacyMode ? 'Ошибка импорта' : issue.message)}</p>`).join('')}
             </div>` : ''}
             ${state.subscriptionPreview?.items?.length ? `<div class="preview-list">${state.subscriptionPreview.items.slice(0, 8).map(previewBox).join('')}</div>` : ''}
           `
@@ -202,8 +202,8 @@ function importDialog(kind) {
 
 function previewBox(item) {
   return `<article class="preview-box">
-    <strong>${escapeHtml(proxyDisplayName(item.tag || 'server', state.serverMeta?.[item.tag]))}</strong>
-    <span>${escapeHtml(item.protocol || '')} · ${escapeHtml([item.address, item.port].filter(Boolean).join(':'))}</span>
+    <strong>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(item.tag || 'server', state.serverMeta?.[item.tag]))}</strong>
+    <span>${escapeHtml(item.protocol || '')} · ${escapeHtml(state.privacyMode ? '••••' : [item.address, item.port].filter(Boolean).join(':'))}</span>
     <small>${escapeHtml(item.network || 'tcp')} / ${escapeHtml(item.security || 'none')}</small>
   </article>`;
 }

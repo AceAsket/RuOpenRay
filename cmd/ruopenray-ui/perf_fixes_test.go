@@ -119,6 +119,7 @@ func TestHandleStaticPooledGzipAndFast304(t *testing.T) {
 	}
 
 	req304 := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	req304.Header.Set("Accept-Encoding", "gzip")
 	req304.Header.Set("If-None-Match", etags[0])
 	rec304 := httptest.NewRecorder()
 	s.handleStatic(rec304, req304)

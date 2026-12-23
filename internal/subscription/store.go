@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"encoding/json"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,7 +38,10 @@ func LoadStore(path string) Store {
 	var store Store
 	body, err := os.ReadFile(path)
 	if err == nil {
-		_ = json.Unmarshal(body, &store)
+		if err := json.Unmarshal(body, &store); err != nil {
+			log.Print("subscription store: invalid JSON")
+			store = Store{}
+		}
 	}
 	if store.Pools == nil {
 		store.Pools = []Pool{}

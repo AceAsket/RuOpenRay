@@ -19,6 +19,9 @@ load_config() {
 	config_get start_delay main start_delay '0'
 	config_get go_memlimit main go_memlimit '48MiB'
 	config_get go_gc main go_gc '60'
+	config_get probe_mem main probe_memlimit 32MiB
+	config_get probe_gc main probe_gc 50
+	config_get conn_idle main xray_conn_idle 60
 	config_get_bool tls_enabled main tls_enabled 0
 	config_get tls_cert main tls_cert ''
 	config_get tls_key main tls_key ''
@@ -58,9 +61,13 @@ start_service() {
 		"RUOPENRAY_TLS_ENABLED=$tls_enabled" \
 		"RUOPENRAY_TLS_CERT=$tls_cert" \
 		"RUOPENRAY_TLS_KEY=$tls_key" \
+		"RUOPENRAY_PROBE_MEMLIMIT=$probe_mem" \
+		"RUOPENRAY_PROBE_GOGC=$probe_gc" \
+		"RUOPENRAY_XRAY_CONN_IDLE=$conn_idle" \
 		"GOMEMLIMIT=$go_memlimit" \
 		"GOGC=$go_gc"
 	procd_set_param respawn 3600 5 5
 	procd_set_param limits nofile="4096 4096"
+	procd_set_param stderr 1
 	procd_close_instance
 }

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,6 +45,14 @@ func NormalizeDnsmasqServer(value string) string {
 }
 
 func LANCommandPlan(mode, upstream string, restart bool) (map[string]any, error) {
+	if mode == "upstream" || mode == "xray" && upstream != "" {
+		server := NormalizeDnsmasqServer(upstream)
+		host, port, ok := strings.Cut(server, "#")
+		n, err := strconv.Atoi(port)
+		if !ok || err != nil || n < 1 || n > 65535 || net.ParseIP(strings.Trim(host, "[]")) == nil {
+			return nil, errors.New("укажите IP-адрес DNS-сервера и корректный порт")
+		}
+	}
 	commands := [][]string{}
 	display := []string{}
 	warnings := []string{}
@@ -205,7 +214,37 @@ func dohLookup(endpoint string, host string, qtype uint16) ([]string, error) {
 		password, _ := req.URL.User.Password()
 		req.SetBasicAuth(user, password)
 	}
-	resp, err := (&http.Client{Timeout: 8 * time.Second}).Do(req)
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("DoH требует HTTPS")
+	}
+	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range ips {
+			ip := item.IP
+			v4 := ip.To4()
+			if !ip.IsGlobalUnicast() || ip.IsPrivate() || (v4 != nil && v4[0] == 100 && v4[1]&192 == 64) {
+				continue
+			}
+			conn, e := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if e == nil {
+				return conn, nil
+			}
+			err = e
+		}
+		if err == nil {
+			err = errors.New("недопустимый адрес DoH")
+		}
+		return nil, err
+	}}
+	defer transport.CloseIdleConnections()
+	resp, err := (&http.Client{Timeout: 8 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return nil, err
 	}

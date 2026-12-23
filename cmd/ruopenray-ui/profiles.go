@@ -576,6 +576,9 @@ func fetchSubscriptionPayload(rawURL string, opts subscriptionFetchOptions) (sub
 	}
 	defer resp.Body.Close()
 	if err := subscriptionDeviceError(resp.Header, resp.Request.Header.Get("X-Hwid") != ""); err != nil {
+		if opts.SendHWID && opts.HWID != "" && resp.Request.Header.Get("X-Hwid") == "" && resp.Header.Get("X-Hwid-Not-Supported") != "" {
+			return subscriptionFetchResult{}, errors.New("Сервис перенаправил подписку на другой источник. HWID не передан новому получателю. Проверьте адрес у провайдера.")
+		}
 		return subscriptionFetchResult{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

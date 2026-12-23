@@ -301,6 +301,7 @@ export function createImportActions({
     state.subscriptionSendHwid = false;
     state.subscriptionAuthPassword = '';
     state.subscriptionPreview = null;
+    state.subscriptionInitialServer = 0;
     state.subscriptionBalancerTag = '';
     state.importDialog = '';
     state.message = makeActive

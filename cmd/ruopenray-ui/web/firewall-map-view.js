@@ -1,3 +1,4 @@
+import { isBlockOutbound } from './outbound-tags.js';
 import { firewallMapHooks, firewallMapScenarios, firewallMapSelection, firewallMapBases, firewallMapRuleEffects, firewallMapRuleText, firewallMapCounter, firewallMapVmapTargetLabels } from './firewall-map-model.js';
 import { proxyDisplayName } from './proxy-label.js';
 
@@ -375,7 +376,7 @@ function computeFirewallMapSim(state, chains) {
   const foreignEarlierLabel = foreignEarlier.join(', ');
 
   // Kill Switch runs BEFORE `selectedModeEmpty` and BEFORE regular `deviceMode === 'selected'`
-  // (but AFTER `deviceMode === 'exclude'` return in internal/firewall/firewall.go).
+  // Regular device exclusions also run after the Kill Switch.
   // Only static CIDR/IP entries in `killSwitchIps` are statically populated in `@killswitch4`;
   // domain entries (`nftset`) depend on dnsmasq having resolved and populated `@killswitch4`.
   const ksNftPresent = firewallMapHasRuOpenRayKillSwitch(chains);
@@ -388,14 +389,14 @@ function computeFirewallMapSim(state, chains) {
   const ksIps = Array.isArray(fwStatus.killSwitchIps) ? fwStatus.killSwitchIps : [];
   const ksDomains = Array.isArray(fwStatus.killSwitchDomains) ? fwStatus.killSwitchDomains : [];
   const ksDomainMode = String(fwStatus.killSwitchDomainMode || 'dns-block');
-  const ksCanIntercept = xrayInterceptActive && !sourceInExclude && !ksSourceExcluded && firewallMapKillSwitchNftEnabled(fwStatus, chains);
+  const ksCanIntercept = xrayInterceptActive && !ksSourceExcluded && firewallMapKillSwitchNftEnabled(fwStatus, chains);
   const targetIp = String(res.ip || (parseIPv4Int(res.target) !== null ? res.target : ''));
   const ksMatchesIp = Boolean(targetIp && ksIps.some((entry) => ipv4MatchesCidr(targetIp, entry)));
   const ksMatchesDomain = Boolean(res.domain && ksDomainMode === 'nftset' && ksDomains.some((entry) => domainMatchesEntry(res.domain, entry)));
-  const interceptByKillSwitch = Boolean(ksCanIntercept && (selectedModeEmpty || sourceNotSelected) && ksMatchesIp);
+  const interceptByKillSwitch = Boolean(ksCanIntercept && (selectedModeEmpty || sourceNotSelected || sourceInExclude) && ksMatchesIp);
   const killSwitchMayIntercept = Boolean(
     ksCanIntercept
-    && (selectedModeEmpty || sourceNotSelected)
+    && (selectedModeEmpty || sourceNotSelected || sourceInExclude)
     && !interceptByKillSwitch
     && (
       ksMatchesDomain
@@ -506,7 +507,7 @@ function computeFirewallMapSim(state, chains) {
     || sockoptMark === 0x52000000
     || (awgNftLive && /wg/i.test(rawTag));
 
-  const plannedDestLabel = (proto === 'blackhole' || /^(block|blackhole)$/i.test(rawTag))
+  const plannedDestLabel = (isBlockOutbound(ob) || /^(block|blackhole)$/i.test(rawTag))
     ? `блокировку (${tag || 'block'})`
     : isAmnezia
       ? `AmneziaWG (${tag || 'out-amnezia'})`
@@ -544,7 +545,7 @@ function computeFirewallMapSim(state, chains) {
       exitTone = 'is-warn';
       exitSub = `Мимо Xray. С перехватом пойдёт в ${plannedDestLabel}`;
     }
-  } else if (proto === 'blackhole' || /^(block|blackhole)$/i.test(rawTag)) {
+  } else if (isBlockOutbound(ob) || /^(block|blackhole)$/i.test(rawTag)) {
     exitKind = 'block';
     exitTitle = `Блокировка (${tag || 'block'})`;
     exitTone = 'is-block';
@@ -1076,7 +1077,7 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
           <span class="fm-spot-owner is-${owner.tone}" title="${e(owner.hint)}">${e(owner.label)}</span>
           <button type="button" class="fm-walk-chain-link" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-scroll-inspector="1">${e(chain.table)}/${e(chain.name)}</button>
         </div>
-        <span class="fm-spot-group-meta">${chain.priority !== null && chain.priority !== undefined ? `prio ${chain.priority} · ` : ''}${ruleCount(chain.rules.length)}</span>
+        <span class="fm-spot-group-meta">${chain.priority !== null && chain.priority !== undefined ? `prio ${e(chain.priority)} · ` : ''}${ruleCount(chain.rules.length)}</span>
       </header>
       <ul class="fm-spot-rules">${items}</ul>
       ${hiddenCount > 0 ? `<button type="button" class="fm-spot-group-more" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-scroll-inspector="1">Показать все ${ruleCount(chain.rules.length)} этой цепочки (ещё ${hiddenCount}) ↓</button>` : ''}
@@ -1107,7 +1108,7 @@ function firewallMapStageSpotlight(state, chains, hook, e) {
       <div class="fm-spot-chains">${bases.map((chain, idx) => {
         const st = firewallMapChainStationKind(chain);
         const cnt = Array.isArray(chain.rules) ? chain.rules.length : 0;
-        return `${idx > 0 ? '<span class="fm-dns-arrow" aria-hidden="true">→</span>' : ''}<button type="button" class="fm-spot-chain-chip is-${st.kind} ${cnt === 0 ? 'is-empty' : ''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-scroll-inspector="1"><i>${st.code}</i><b>${e(chain.table)}/${e(chain.name)}</b><span>${chain.priority !== null && chain.priority !== undefined ? `prio ${chain.priority} · ` : ''}${ruleCount(cnt)}</span></button>`;
+        return `${idx > 0 ? '<span class="fm-dns-arrow" aria-hidden="true">→</span>' : ''}<button type="button" class="fm-spot-chain-chip is-${st.kind} ${cnt === 0 ? 'is-empty' : ''}" data-firewall-map-chain="${e(chain.id)}" data-firewall-map-scroll-inspector="1"><i>${st.code}</i><b>${e(chain.table)}/${e(chain.name)}</b><span>${chain.priority !== null && chain.priority !== undefined ? `prio ${e(chain.priority)} · ` : ''}${ruleCount(cnt)}</span></button>`;
       }).join('')}</div>
     </div>` : ''}
     ${chainGroups.length

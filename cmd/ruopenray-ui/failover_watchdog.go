@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -144,8 +145,10 @@ func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]
 		if err != nil {
 			return map[string]any{"ok": false, "error": err.Error(), "settings": prev}
 		}
+	}
+	if len(prev.Groups) > 0 {
 		s.failoverMu.Lock()
-		deferCheck := false
+		removesActive := false
 		for tag, h := range s.failoverGroups {
 			if h.Active == "" || h.Active == h.Favorite {
 				continue
@@ -157,14 +160,16 @@ func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]
 				}
 			}
 			if !kept {
-				deferCheck = true
+				removesActive = true
 				break
 			}
 		}
 		s.failoverMu.Unlock()
-		if deferCheck {
+		if removesActive {
 			return map[string]any{"ok": false, "error": "Дождитесь возврата на фаворита перед удалением активного резерва.", "settings": prev}
 		}
+	}
+	if len(next.Groups) > 0 || len(prev.Groups) > 0 {
 		next.TargetTag = ""
 	}
 	if _, err := validateExternalURL(next.ProbeURL, false); err != nil {
@@ -175,7 +180,22 @@ func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]
 	}
 	if !next.Enabled || !sameFailoverConfig(prev, next) {
 		s.failoverMu.Lock()
-		s.failoverGroups = nil
+		kept := map[string]groupHealth{}
+		if len(prev.Groups) > 0 {
+			for _, old := range prev.Groups {
+				for _, g := range next.Groups {
+					if g.BalancerTag == old.BalancerTag {
+						if h, ok := s.failoverGroups[g.BalancerTag]; ok {
+							if !slices.Equal(g.Reserves, old.Reserves) {
+								h = groupHealth{Active: h.Active, Favorite: h.Favorite, Switches: h.Switches}
+							}
+							kept[g.BalancerTag] = h
+						}
+					}
+				}
+			}
+		}
+		s.failoverGroups = kept
 		s.failoverLastOK = false
 		s.failoverConsecutiveFails = 0
 		s.failoverLastError = ""
@@ -467,6 +487,13 @@ func (s *serverState) runFailoverTick(ctx context.Context, probe subscriptionCan
 	}
 }
 
+func failoverTickBudget(cfg failoverSettings) time.Duration {
+	budget := 45 * time.Second
+	for _, g := range cfg.Groups {
+		budget += 12*time.Second + time.Duration(1+len(g.Reserves))*(2*time.Duration(cfg.TimeoutMs)*time.Millisecond+time.Second)
+	}
+	return budget
+}
 func (s *serverState) startFailoverWatchdog(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
@@ -489,9 +516,9 @@ func (s *serverState) startFailoverWatchdog(ctx context.Context) {
 				if !lastRun.IsZero() && now.Sub(lastRun)+time.Second < time.Duration(cfg.IntervalSec)*time.Second {
 					continue
 				}
-				lastRun = now
-				tickCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+				tickCtx, cancel := context.WithTimeout(ctx, failoverTickBudget(cfg))
 				_ = s.runFailoverTick(tickCtx, nil, true)
+				lastRun = time.Now()
 				cancel()
 			}
 		}

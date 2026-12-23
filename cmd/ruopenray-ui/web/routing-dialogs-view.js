@@ -247,11 +247,11 @@ function routeBalancerDialog() {
   const failover = state.routeBalancerMode === 'failover';
   const monitored = failover || ['leastPing', 'leastLoad'].includes(state.routeBalancerStrategy) || state.routeBalancerHealthCheck !== false;
   const burst = state.routeBalancerMonitorType === 'burstObservatory';
-  const targetOptions = (selected) => targets.map((target) => `<option value="${escapeHtml(target.tag)}" ${selected === target.tag ? 'selected' : ''}>${escapeHtml(proxyDisplayName(target.title))}</option>`).join('');
+  const targetOptions = (selected) => targets.map((target) => `<option value="${escapeHtml(target.tag)}" ${selected === target.tag ? 'selected' : ''}>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(target.title))}</option>`).join('');
   const withTargetFlag = (tag, select) => {
     const outbound = state.config?.outbounds?.find((item) => item.tag === tag) ||
       state.subscriptionPools?.find((pool) => pool.tag === tag)?.activeCandidate || { tag };
-    const location = tag ? serverLocation(outbound, state.serverMeta?.[tag] || {}) : {};
+    const location = !state.privacyMode && tag ? serverLocation(outbound, state.serverMeta?.[tag] || {}) : {};
     return `<span class="diagnostic-proxy-select ${location.code ? 'has-flag' : ''}">${location.code ? countryFlagMarkup(location.code) : ''}${select}</span>`;
   };
   const selectedSelectors = new Set(splitRouteValues(state.routeBalancerSelectors));
@@ -326,8 +326,8 @@ function routeBalancerDialog() {
                     <input type="checkbox" data-balancer-selector="${escapeHtml(target.tag)}" ${selectedSelectors.has(target.tag) ? 'checked' : ''} />
                     <span class="balancer-kind">${target.kind === 'subscription' ? 'pool' : 'server'}</span>
                     <span>
-                      <strong>${escapeHtml(proxyDisplayName(target.title))}</strong>
-                      <em>${escapeHtml(target.detail)}</em>
+                      <strong>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(target.title))}</strong>
+                      <em>${escapeHtml(state.privacyMode ? '••••' : target.detail)}</em>
                     </span>
                   </label>
                 `; }).join('') : '<p class="muted">Сначала добавьте хотя бы один сервер или подписку.</p>'}
@@ -337,7 +337,7 @@ function routeBalancerDialog() {
                     <input type="checkbox" data-balancer-selector="${escapeHtml(selector)}" checked />
                     <span class="balancer-kind">selector</span>
                     <span>
-                      <strong>${escapeHtml(proxyDisplayName(selector, state.serverMeta?.[selector]))}</strong>
+                      <strong>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(selector, state.serverMeta?.[selector]))}</strong>
                       <em>Сохраненный префикс: Xray выбирает все выходы, чьи имена начинаются с него.</em>
                     </span>
                   </label>
@@ -356,7 +356,7 @@ function routeBalancerDialog() {
               <label for="routeBalancerFallback">${failover ? 'Резервный VPN-сервер' : 'Если все участники недоступны'}</label>
               ${withTargetFlag(state.routeBalancerFallback, `<select id="routeBalancerFallback" ${!monitored ? 'disabled' : ''}>
                 <option value="">${failover ? 'Выберите резервный сервер' : monitored ? 'Блокировать соединение' : 'Без проверки доступности'}</option>
-                ${fallbackTargets.map((target) => `<option value="${escapeHtml(target.tag)}" ${state.routeBalancerFallback === target.tag ? 'selected' : ''}>${escapeHtml(proxyDisplayName(target.title))}${target.kind === 'subscription' ? ' · подписка' : ''}</option>`).join('')}
+                ${fallbackTargets.map((target) => `<option value="${escapeHtml(target.tag)}" ${state.routeBalancerFallback === target.tag ? 'selected' : ''}>${escapeHtml(state.privacyMode ? 'Сервер' : proxyDisplayName(target.title))}${target.kind === 'subscription' ? ' · подписка' : ''}</option>`).join('')}
               </select>`)}
             </div>
             ${monitored ? `<details class="balancer-monitor-settings" data-details-key="balancer-monitor-settings">

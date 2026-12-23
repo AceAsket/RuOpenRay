@@ -17,14 +17,18 @@ func geoPresets() []map[string]any {
 			"geoipUrl": "https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geoip.dat", "geositeUrl": "https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat",
 		},
 		{
-			"id": "runetfreedom", "name": "RUNET Freedom", "purpose": "российские блокировки", "mode": "replace", "compat": "Xray DAT", "installable": true,
-			"estimatedBytes": 28 * 1024 * 1024, "detail": "Набор для российского сегмента: заблокированные домены, IP-диапазоны и популярные сервисы для обхода.",
-			"covers":     []string{"ru", "ru-blocked", "antifilter", "private"},
-			"ruleHint":   "domain(geosite:ru-blocked) -> proxy",
-			"geoipUrl":   "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat",
-			"geositeUrl": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat",
-		},
-		{
+			"id": "runetfreedom", "name": "RUNET Freedom • домены", "purpose": "российские блокировки", "mode": "extra-geosite", "compat": "Xray ext DAT", "installable": true,
+			"estimatedBytes": 7 << 20, "detail": "Российские категории без замены geosite.dat.", "covers": []string{"ru-blocked"},
+			"target": "ru-blocked-site.dat", "ruleHint": "ext:ru-blocked-site.dat:ru-blocked", "geositeUrl": "https://github.com/runetfreedom/russia-blocked-geosite/releases/latest/download/geosite-ru-only.dat",
+		}, {
+			"id": "itdoginfo", "name": "ITDog • allow-domains", "purpose": "списки доменов", "mode": "extra-geosite", "compat": "Xray ext DAT", "installable": true,
+			"estimatedBytes": 128 << 10, "detail": "Дополнительный список доменов для России.", "covers": []string{"russia-inside"},
+			"target": "allow-domains.dat", "ruleHint": "ext:allow-domains.dat:russia-inside", "geositeUrl": "https://github.com/itdoginfo/allow-domains/releases/latest/download/geosite.dat",
+		}, {
+			"id": "runetfreedom-ip", "name": "RUNET Freedom • IP", "purpose": "российские IP", "mode": "extra-geoip", "compat": "Xray ext DAT", "installable": true,
+			"estimatedBytes": 2 << 20, "detail": "Российские IP-диапазоны без замены geoip.dat.", "covers": []string{"ru-blocked"},
+			"target": "ru-blocked-ip.dat", "ruleHint": "ext:ru-blocked-ip.dat:ru-blocked", "geoipUrl": "https://raw.githubusercontent.com/runetfreedom/russia-blocked-geoip/release/geoip-ru-only.dat",
+		}, {
 			"id": "nidelon", "name": "Nidelon", "purpose": "российские блокировки", "mode": "replace", "compat": "Xray DAT", "installable": true,
 			"estimatedBytes": 8 * 1024 * 1024, "detail": "Компактный набор блокировок РКН. В оригинальном проекте используется как отдельные ext-файлы, но здесь может заменить базовые geoip/geosite.",
 			"covers":     []string{"ru", "ru-blocked", "compact"},

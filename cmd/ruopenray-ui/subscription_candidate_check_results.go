@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,6 +28,7 @@ func (s *serverState) readSubscriptionCandidateCheckResults() map[string]map[str
 	}
 	var store subscriptionCandidateCheckResultsStore
 	if err := json.Unmarshal(body, &store); err != nil || store.Pools == nil {
+		log.Print("subscription_candidate_check_results: invalid JSON data")
 		return map[string]map[string]map[string]any{}
 	}
 	return store.Pools

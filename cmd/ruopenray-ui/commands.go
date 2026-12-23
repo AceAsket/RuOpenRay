@@ -21,15 +21,7 @@ func commandExitCode(err error) int {
 }
 
 func run(name string, args ...string) map[string]any {
-	cmd := exec.Command(name, args...)
-	out, err := boundedOutput(cmd)
-	stdout := cleanCommandStdout(string(out))
-	result := map[string]any{"ok": err == nil, "code": commandExitCode(err), "stdout": stdout, "stderr": "", "message": ""}
-	if err != nil {
-		result["message"] = err.Error()
-		result["stderr"] = err.Error()
-	}
-	return result
+	return runTimeout(30*time.Second, name, args...)
 }
 
 func runTimeout(timeout time.Duration, name string, args ...string) map[string]any {
@@ -37,9 +29,14 @@ func runTimeout(timeout time.Duration, name string, args ...string) map[string]a
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	prepareTimeoutCommand(cmd)
-	out, err := boundedOutput(cmd)
-	stdout := cleanCommandStdout(string(out))
-	result := map[string]any{"ok": err == nil, "code": commandExitCode(err), "stdout": stdout, "stderr": "", "message": ""}
+	var out, diagnostic commandOutput
+	cmd.Stdout = &out
+	cmd.Stderr = &diagnostic
+	err := cmd.Run()
+	if out.overflow || diagnostic.overflow || len(out.data)+len(diagnostic.data) > commandOutputLimit {
+		return map[string]any{"ok": false, "code": 1, "stdout": "", "stderr": "вывод команды превысил 2 МиБ", "message": "вывод команды превысил 2 МиБ"}
+	}
+	result := map[string]any{"ok": err == nil, "code": commandExitCode(err), "stdout": cleanCommandStdout(string(out.data)), "stderr": cleanCommandStdout(string(diagnostic.data)), "message": ""}
 	if ctx.Err() == context.DeadlineExceeded {
 		result["ok"] = false
 		result["code"] = 124
@@ -49,7 +46,9 @@ func runTimeout(timeout time.Duration, name string, args ...string) map[string]a
 	}
 	if err != nil {
 		result["message"] = err.Error()
-		result["stderr"] = err.Error()
+		if result["stderr"] == "" {
+			result["stderr"] = err.Error()
+		}
 	}
 	return result
 }

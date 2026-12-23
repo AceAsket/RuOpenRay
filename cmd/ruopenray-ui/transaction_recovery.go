@@ -47,6 +47,9 @@ func validateRecoveryFiles(files []recoveryFile, allowed map[string]bool, prefix
 			return fmt.Errorf("неразрешённый путь восстановления %s", f.Path)
 		}
 		seen[f.Path] = true
+		if f.Symlink && (!f.Existed || prefix != ".ruopenray-geo-rollback-") {
+			return fmt.Errorf("неверный тип резервной копии")
+		}
 		if !f.Existed && (f.Backup != "" || f.SHA256 != "") {
 			return fmt.Errorf("неверный снимок отсутствующего файла")
 		}
@@ -143,6 +146,9 @@ func (s *serverState) recoverPendingTransactionsWith(run func(time.Duration, str
 			}
 			if r.Kind == "firewall" {
 				t := &firewallTransaction{dir: dir, table: r.Table, hadTable: r.HadTable, rules: r.Rules, routes: r.Routes, run: run}
+				if len(firewallPaths) > 0 && firewallPaths[0] == ruOpenRayFirewallNftPath {
+					t.restoreDNS = s.restoreFirewallDNS
+				}
 				for _, f := range r.Files {
 					t.files = append(t.files, firewallFile{path: f.Path, backup: f.Backup, exists: f.Existed, mode: f.Mode, sha256: f.SHA256})
 				}

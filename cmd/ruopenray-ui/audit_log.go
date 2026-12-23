@@ -62,8 +62,8 @@ func (s *serverState) recordAudit(r *http.Request, action string, ok bool, detai
 		return
 	}
 	detail = strings.TrimSpace(detail)
-	if len(detail) > 220 {
-		detail = detail[:220]
+	if runes := []rune(detail); len(runes) > 220 {
+		detail = string(runes[:220])
 	}
 	entry := auditEntry{
 		At:      time.Now().UTC().Format(time.RFC3339),

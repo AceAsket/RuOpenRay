@@ -34,7 +34,19 @@ func appUCIOptions() map[string]string {
 }
 
 func (s *serverState) maintenanceEnvironment() string {
-	values := [][2]string{{"RUOPENRAY_DATA_DIR", s.cfg.DataDir}, {"RUOPENRAY_ACTIVE_CONFIG", s.cfg.ActiveConfig}, {"RUOPENRAY_PROFILES_DIR", s.cfg.ProfilesDir}, {"RUOPENRAY_GEO_DIR", s.cfg.GeoDir}, {"RUOPENRAY_BACKUP_DIR", s.cfg.BackupDir}, {"RUOPENRAY_XRAY_SERVICE", s.cfg.ServiceName}, {"GOMEMLIMIT", getenv([]string{"GOMEMLIMIT"}, "48MiB")}, {"GOGC", getenv([]string{"GOGC"}, "60")}}
+	values := [][2]string{
+		{"RUOPENRAY_DATA_DIR", s.cfg.DataDir},
+		{"RUOPENRAY_ACTIVE_CONFIG", s.cfg.ActiveConfig},
+		{"RUOPENRAY_PROFILES_DIR", s.cfg.ProfilesDir},
+		{"RUOPENRAY_GEO_DIR", s.cfg.GeoDir},
+		{"RUOPENRAY_BACKUP_DIR", s.cfg.BackupDir},
+		{"RUOPENRAY_XRAY_SERVICE", s.cfg.ServiceName},
+		{"RUOPENRAY_PROBE_MEMLIMIT", getenv([]string{"RUOPENRAY_PROBE_MEMLIMIT"}, "32MiB")},
+		{"RUOPENRAY_PROBE_GOGC", getenv([]string{"RUOPENRAY_PROBE_GOGC"}, "50")},
+		{"RUOPENRAY_XRAY_CONN_IDLE", getenv([]string{"RUOPENRAY_XRAY_CONN_IDLE"}, "60")},
+		{"GOMEMLIMIT", getenv([]string{"GOMEMLIMIT"}, "48MiB")},
+		{"GOGC", getenv([]string{"GOGC"}, "60")},
+	}
 	parts := make([]string, 0, len(values))
 	for _, item := range values {
 		parts = append(parts, item[0]+"="+geodata.ShellQuote(item[1]))

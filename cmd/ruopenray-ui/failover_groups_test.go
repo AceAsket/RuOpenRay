@@ -68,7 +68,7 @@ func TestFailoverOnlyKnownSelections(t *testing.T) {
 func TestFailoverGroupSettings(t *testing.T) {
 	d := t.TempDir()
 	s := &serverState{cfg: appConfig{ActiveConfig: filepath.Join(d, "active.json"), DataDir: d}}
-	if err := os.WriteFile(s.cfg.ActiveConfig, []byte(`{"api":{"services":["RoutingService"],"listen":"127.0.0.1:10085"},"outbounds":[{"tag":"fi","protocol":"vless"},{"tag":"ee","protocol":"vless"},{"tag":"direct","protocol":"freedom"}],"routing":{"balancers":[{"tag":"group","selector":["fi"]}]}}`), 0600); err != nil {
+	if err := os.WriteFile(s.cfg.ActiveConfig, []byte(`{"api":{"services":["RoutingService"],"listen":"127.0.0.1:10085"},"outbounds":[{"tag":"fi","protocol":"vless"},{"tag":"ee","protocol":"vless"},{"tag":"lt","protocol":"vless"},{"tag":"direct","protocol":"freedom"}],"routing":{"balancers":[{"tag":"group","selector":["fi"]}]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	group := failoverGroup{"group", []string{"ee"}}
@@ -85,6 +85,16 @@ func TestFailoverGroupSettings(t *testing.T) {
 	}
 	if s.loadFailoverSettings().Groups[0].Reserves[0] != "ee" {
 		t.Fatal("bad settings replaced good ones")
+	}
+	s.failoverGroups = map[string]groupHealth{"group": {Favorite: "fi", Active: "ee", StableSec: 111, Switches: 3}}
+	if r := s.updateFailoverSettings(map[string]any{"intervalSec": 300}); r["ok"] != true || s.failoverGroups["group"].StableSec != 111 {
+		t.Fatal("unrelated edits reset active group", r)
+	}
+	if set(failoverGroup{"group", []string{"lt"}}) {
+		t.Fatal("removed active reserve")
+	}
+	if r := s.updateFailoverSettings(map[string]any{"enabled": false, "groups": []failoverGroup{}}); r["ok"] == true {
+		t.Fatal("disabled and removed active reserve")
 	}
 	active, _ := s.readActiveConfig()
 	active["outbounds"] = append(asArray(active["outbounds"]), map[string]any{"tag": "fi-extra", "protocol": "vless"})

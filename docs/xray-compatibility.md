@@ -1,6 +1,6 @@
 # Проверка Xray перед обновлением
 
-Матрица проекта фиксирует Xray 26.3.27, 26.9.9, 26.10.21 и 26.10.31. SHA-256 Linux/amd64 архивов закреплены в `.github/workflows/xray-compatibility.yml`; добавление в матрицу не обновляет установленное ядро автоматически. Для локальной проверки задайте `RUOPENRAY_TEST_XRAY` абсолютным путём к официальному бинарнику и выполните:
+Матрица проекта фиксирует Xray 26.3.27, 26.9.9, 26.10.21, 26.10.31, 26.11.9 и 26.12.22. SHA-256 Linux/amd64 архивов закреплены в `.github/workflows/xray-compatibility.yml`; добавление в матрицу не обновляет установленное ядро автоматически. Для локальной проверки задайте `RUOPENRAY_TEST_XRAY` абсолютным путём к официальному бинарнику и выполните:
 
 ```sh
 go test ./cmd/ruopenray-ui -run 'TestTLSSubscriptionTunnelProbe|TestXrayCompatibility|TestXrayBalancerRecovery|TestXraySniffing|TestXrayGeoTransaction|TestXrayFinalmask|TestXrayOutboundDiagnostics|TestXrayHotRouting' -v -count=1 -timeout=180s
@@ -11,6 +11,10 @@ go test ./cmd/ruopenray-ui -run 'TestTLSSubscriptionTunnelProbe|TestXrayCompatib
 Отдельные тесты проверяют восстановление резервного выхода и балансировщиков, [пустые исключения сниффера](xray-sniffing-exclusions.md), HTTP Host и TLS SNI. `TestXraySniffingDestinations` различает выбор доменного правила и адрес фактического соединения: при `routeOnly: false` сниффер подменяет назначение именем и Freedom с `UseIP` разрешает его через DNS Xray; при `routeOnly: true` домен используется для маршрута, но сохраняется исходный IP. Тест использует два локальных сервера и статический `dns.hosts`, проверяя ответ нужного сервера. Эта настройка автоматически не меняется: переключение способно повлиять на CDN, split DNS и FakeDNS.
 
 Результаты проверки после обновления: [аудит 28 октября 2026](xray-audit-2026-10-28.md).
+
+## Формат настроек при смене версии
+
+Панель различает три варианта конфигурации Freedom. Для Xray 26.12.22 она использует `settings.firewall` и поддерживает явные DNS-адреса `udp://` и `udp+local://`. Для 26.11.9 она переносит совместимые правила в `settings.finalRules`. Для более ранних версий перенос произвольной политики запрещён. Пустой список можно убрать, а безусловную блокировку восстановить через `blackhole`. При смене ядра проверьте конечный выход и `dialerProxy`. Два списка в одном выходе или разные явные значения `domainStrategy` требуют ручного выбора.
 
 ## LAN и DNS
 
@@ -41,6 +45,8 @@ DNS проверяется изолированно через статичес�
 - [Xray 26.9.9](https://github.com/XTLS/Xray-core/releases/tag/v26.9.9)
 - [Xray 26.10.21](https://github.com/XTLS/Xray-core/releases/tag/v26.10.21)
 - [Xray 26.10.31](https://github.com/XTLS/Xray-core/releases/tag/v26.10.31)
+- [Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9)
+- [Xray 26.12.22](https://github.com/XTLS/Xray-core/releases/tag/v26.12.22)
 - [Выбор ограничений Freedom по входящему протоколу](https://github.com/XTLS/Xray-core/blob/v26.9.9/proxy/freedom/freedom.go)
 - [Миграция domainStrategy](https://github.com/XTLS/Xray-core/blob/v26.9.9/infra/conf/xray.go)
 - [Удалённый TLS allowInsecure](https://github.com/XTLS/Xray-core/blob/v26.9.9/infra/conf/transport_security.go)

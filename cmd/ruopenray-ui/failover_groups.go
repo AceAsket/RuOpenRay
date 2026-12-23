@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Each group owns one Xray balancer. Its sole selector is the favorite.
@@ -70,7 +71,7 @@ func (h groupHealth) choose(g failoverGroup, threshold int, probe func(string) b
 }
 
 func safeGroupTag(v string) bool {
-	return v != "" && len(v) <= 256 && !strings.HasPrefix(v, "-") && !strings.ContainsAny(v, " \t\r\n\x00")
+	return v != "" && len(v) <= 256 && !strings.HasPrefix(v, "-") && strings.IndexFunc(v, unicode.IsSpace) < 0 && !strings.ContainsRune(v, 0)
 }
 
 func groupFavorite(cfg map[string]any, g failoverGroup) (string, error) {
@@ -253,7 +254,12 @@ func (s *serverState) groupProbe(ctx context.Context, cfg failoverSettings, all 
 }
 
 func (s *serverState) inspectGroup(ctx context.Context, active map[string]any, server, revision string, cfg failoverSettings, g failoverGroup, probe func(string) bool, h groupHealth) (groupHealth, string) {
+	before := h
 	failure := func(err error) (groupHealth, string) {
+		if ctx.Err() != nil {
+			before.Error = ctx.Err().Error()
+			return before, ""
+		}
 		h.since = time.Time{}
 		h.StableSec = 0
 		h.FavoriteOK = false
@@ -315,13 +321,22 @@ func (s *serverState) inspectGroup(ctx context.Context, active map[string]any, s
 		h.since = time.Time{}
 		h.StableSec = 0
 	}
+	// Publish before releasing failoverControlMu. Settings can be edited
+	// while other groups are still probing.
+	s.failoverMu.Lock()
+	if s.failoverGroups == nil {
+		s.failoverGroups = make(map[string]groupHealth)
+	}
+	s.failoverGroups[g.BalancerTag] = h
+	s.failoverSwitchesTotal++
+	s.failoverLastSwitchAt = time.Now()
+	s.failoverMu.Unlock()
 	return h, fmt.Sprintf("%s: %s → %s", g.BalancerTag, current, target)
 }
 
 func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, custom subscriptionCandidateProbe) map[string]any {
 	fail := func(message string) map[string]any {
 		s.failoverMu.Lock()
-		s.failoverGroups = nil
 		s.failoverLastOK = false
 		s.failoverLastCheckAt = time.Now()
 		s.failoverLastError = message
@@ -380,10 +395,6 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 	for i, r := range results {
 		tag := cfg.Groups[i].BalancerTag
 		groups[tag] = r.health
-		if r.detail != "" {
-			s.failoverSwitchesTotal++
-			s.failoverLastSwitchAt = now
-		}
 		if r.health.Error != "" {
 			s.failoverLastError = tag + ": " + r.health.Error
 		}

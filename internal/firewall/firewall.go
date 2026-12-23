@@ -191,6 +191,10 @@ func DnatReplyBypassList(value any) []DnatReplyBypass {
 		if !ok || start == 0 || end == 0 {
 			return
 		}
+		portText = strconv.Itoa(start)
+		if start != end {
+			portText += "-" + strconv.Itoa(end)
+		}
 		protos := []string{}
 		for _, proto := range strings.Fields(strings.ReplaceAll(protoText, ",", " ")) {
 			if proto == "tcp" || proto == "udp" {
@@ -428,13 +432,10 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	}
 	for _, item := range serviceBypass {
 		if item.IP != "" {
-			chainLines = append(chainLines, fmt.Sprintf("    iifname %q ip saddr %s %s sport %s return comment \"RuOpenRay service bypass\"", lanInterface, item.IP, item.Proto, item.Port))
+			chainLines = append(chainLines, fmt.Sprintf("    iifname %q ip saddr %s %s sport %s ct direction reply ct state established,related return comment \"RuOpenRay service bypass\"", lanInterface, item.IP, item.Proto, item.Port))
 		} else {
-			chainLines = append(chainLines, fmt.Sprintf("    iifname %q %s sport %s return comment \"RuOpenRay service bypass\"", lanInterface, item.Proto, item.Port))
+			chainLines = append(chainLines, fmt.Sprintf("    iifname %q %s sport %s ct direction reply ct state established,related return comment \"RuOpenRay service bypass\"", lanInterface, item.Proto, item.Port))
 		}
-	}
-	if deviceMode == "exclude" && len(devices) > 0 {
-		chainLines = append(chainLines, "    ip saddr "+NftSet(devices)+" return")
 	}
 	targetPrefix := fmt.Sprintf("    iifname %q ", lanInterface)
 	if deviceMode == "selected" && len(devices) > 0 {
@@ -447,14 +448,19 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	if killSwitchDeviceMode == "exclude" && len(killSwitchDevices) > 0 {
 		killSwitchPrefix += "ip saddr != " + NftSet(killSwitchDevices) + " "
 	}
-	// Keep services on the router reachable. Device exclusions still bypass
-	// interception and the Kill Switch. Other LAN prefixes may be protected.
+	// Keep services on the router reachable. Kill Switch has its own device scope.
 	if killSwitch {
 		chainLines = append(chainLines, "    fib daddr type local return")
 	}
 	if !killSwitchSelectedModeEmpty && killSwitch && (len(killSwitchIPs) > 0 || (len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset")) {
+		if len(killSwitchDomains) > 0 && killSwitchDomainMode == "nftset" {
+			// IPv4 device selectors cannot identify a client's SLAAC addresses.
+			// Fail closed on protected AAAA answers for the LAN.
+			setLines = append(setLines, "  set killswitch6 { type ipv6_addr; flags interval; }")
+			chainLines = append(chainLines, "    ip6 daddr @killswitch6 counter drop comment \"RuOpenRay Kill Switch IPv6\"")
+		}
 		if len(killSwitchIPs) > 0 {
-			setLines = append(setLines, "  set killswitch4 { type ipv4_addr; flags interval; elements = "+NftSet(killSwitchIPs)+"; }")
+			setLines = append(setLines, "  set killswitch4 { type ipv4_addr; flags interval; auto-merge; elements = "+NftSet(killSwitchIPs)+"; }")
 		} else {
 			setLines = append(setLines, "  set killswitch4 { type ipv4_addr; flags interval; }")
 		}
@@ -464,8 +470,26 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 				killSwitchPrefix+"ip daddr @killswitch4 meta l4proto udp drop comment \"RuOpenRay Kill Switch UDP guard\"",
 			)
 		} else {
-			chainLines = append(chainLines, killSwitchPrefix+"ip daddr @killswitch4 meta l4proto { tcp, udp } counter tproxy ip to 127.0.0.1:"+strconv.Itoa(transparentPort)+" meta mark set 1 comment \"RuOpenRay Kill Switch\"")
+			if !selectedModeEmpty && blockQuic {
+				quicPrefix := killSwitchPrefix
+				if deviceMode == "selected" {
+					quicPrefix += "ip saddr " + NftSet(devices) + " "
+				} else if deviceMode == "exclude" && len(devices) > 0 {
+					quicPrefix += "ip saddr != " + NftSet(devices) + " "
+				}
+				chainLines = append(chainLines, quicPrefix+"ip daddr @killswitch4 udp dport 443 counter drop comment \"RuOpenRay Kill Switch QUIC\"")
+			}
+			// TPROXY is non-terminal. Never let a later policy replace the mark,
+			// and drop the packet if no transparent listener accepted it.
+			guard := killSwitchPrefix + "ip daddr @killswitch4 meta l4proto { tcp, udp } counter "
+			chainLines = append(chainLines,
+				guard+"tproxy ip to 127.0.0.1:"+strconv.Itoa(transparentPort)+" meta mark set 1 return comment \"RuOpenRay Kill Switch\"",
+				guard+"drop comment \"RuOpenRay Kill Switch fallback\"",
+			)
 		}
+	}
+	if deviceMode == "exclude" && len(devices) > 0 {
+		chainLines = append(chainLines, "    ip saddr "+NftSet(devices)+" return")
 	}
 	if selectedModeEmpty {
 		chainLines = append(chainLines, "    return comment \"RuOpenRay selected device list is empty\"")
@@ -473,14 +497,14 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	chainLines = append(chainLines, "    ip daddr "+NftSet(localBypass)+" return")
 	if !selectedModeEmpty && (len(amneziaPolicyIPs) > 0 || len(amneziaPolicyDomains) > 0) && amneziaPolicyMark != "" {
 		if len(amneziaPolicyIPs) > 0 {
-			setLines = append(setLines, "  set amnezia4 { type ipv4_addr; flags interval; elements = "+NftSet(amneziaPolicyIPs)+"; }")
+			setLines = append(setLines, "  set amnezia4 { type ipv4_addr; flags interval; auto-merge; elements = "+NftSet(amneziaPolicyIPs)+"; }")
 		} else {
 			setLines = append(setLines, "  set amnezia4 { type ipv4_addr; flags interval; }")
 		}
 		chainLines = append(chainLines, targetPrefix+"ip daddr @amnezia4 meta mark set "+amneziaPolicyMark+" return comment \"RuOpenRay AWG policy\"")
 	}
 	if !selectedModeEmpty && bypassMode == "bypass" {
-		setLines = append(setLines, "  set bypass4 { type ipv4_addr; flags interval; elements = "+NftSet(mergeCIDRLists(localBypass, directIPs))+"; }")
+		setLines = append(setLines, "  set bypass4 { type ipv4_addr; flags interval; auto-merge; elements = "+NftSet(mergeCIDRLists(localBypass, directIPs))+"; }")
 		chainLines = append(chainLines,
 			"    ip daddr @bypass4 return",
 		)
@@ -500,9 +524,17 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 	if !selectedModeEmpty && blockQuic {
 		chainLines = append(chainLines, targetPrefix+"udp dport 443 drop comment \"RuOpenRay Block QUIC\"")
 	}
+	p2p := IPList(payload["p2pUdpBypass"])
+	if !selectedModeEmpty && routerMode == "tproxy" {
+		setLines = append(setLines, "  set p2p_udp_bypass4 { type ipv4_addr; flags timeout; timeout 15m; size 1024; }")
+		if len(p2p) > 0 {
+			chainLines = append(chainLines, "    ip saddr "+NftSet(p2p)+" udp dport != { 53, 443 } return comment \"RuOpenRay P2P UDP\"")
+		}
+		chainLines = append(chainLines, "    ip saddr @p2p_udp_bypass4 udp dport != { 53, 443 } return comment \"RuOpenRay temporary UDP bypass\"")
+	}
 	if !selectedModeEmpty && bypassMode == "redirect" {
 		if len(proxyIPs) > 0 {
-			setLines = append(setLines, "  set proxy4 { type ipv4_addr; flags interval; elements = "+NftSet(proxyIPs)+"; }")
+			setLines = append(setLines, "  set proxy4 { type ipv4_addr; flags interval; auto-merge; elements = "+NftSet(proxyIPs)+"; }")
 		} else {
 			setLines = append(setLines, "  set proxy4 { type ipv4_addr; flags interval; }")
 		}
@@ -529,10 +561,10 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		)
 	}
 	meta := map[string]any{
-		"routerMode":           routerMode,
-		"bypassMode":           bypassMode,
-		"deviceMode":           deviceMode,
-		"devices":              devices,
+		"routerMode": routerMode,
+		"bypassMode": bypassMode,
+		"deviceMode": deviceMode,
+		"devices":    devices, "p2pUdpBypass": p2p,
 		"ports":                ports,
 		"portMode":             portMode,
 		"blockQuic":            blockQuic,
@@ -558,6 +590,15 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		"ipv6Policy":           ipv6Policy,
 		"path":                 DefaultNftPath,
 	}
+	compact := func(key string, expanded []string) string {
+		if orig, ok := payload["geoOriginal"].(map[string][]string); ok {
+			if strings.HasSuffix(key, "Ips") {
+				return strings.Join(CIDRList(orig[key]), ",")
+			}
+			return strings.Join(sanitizeMetaDomainList(orig[key]), ",")
+		}
+		return strings.Join(expanded, ",")
+	}
 	metaLine := fmt.Sprintf(
 		"# ruopenray-meta routerMode=%s bypassMode=%s deviceMode=%s devices=%s portMode=%s ports=%s blockQuic=%t dnsIntercept=%t transparentPort=%d lanInterface=%s killSwitch=%t killSwitchDeviceMode=%s killSwitchDevices=%s killSwitchDomainMode=%s killSwitchIps=%s killSwitchDomains=%s directIps=%s proxyIps=%s amneziaPolicyIps=%s amneziaPolicyDomains=%s amneziaPolicyMark=%s routerBypassIps=%s dnatReplyBypass=%s serviceBypass=%s directDomains=%s proxyDomains=%s ipv6Policy=%s",
 		routerMode,
@@ -574,20 +615,36 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 		killSwitchDeviceMode,
 		strings.Join(killSwitchDevices, ","),
 		killSwitchDomainMode,
-		strings.Join(killSwitchIPs, ","),
-		strings.Join(killSwitchDomains, ","),
-		strings.Join(directIPs, ","),
-		strings.Join(proxyIPs, ","),
+		compact("killSwitchIps", killSwitchIPs),
+		compact("killSwitchDomains", killSwitchDomains),
+		compact("directIps", directIPs),
+		compact("proxyIps", proxyIPs),
 		strings.Join(amneziaPolicyIPs, ","),
 		strings.Join(amneziaPolicyDomains, ","),
 		amneziaPolicyMark,
 		strings.Join(routerBypassIPs, ","),
 		strings.Join(DnatReplyBypassMeta(dnatReplyBypass), ","),
 		strings.Join(ServiceBypassMeta(serviceBypass), ","),
-		strings.Join(directDomains, ","),
-		strings.Join(proxyDomains, ","),
+		compact("directDomains", directDomains),
+		compact("proxyDomains", proxyDomains),
 		ipv6Policy,
 	)
+	metaLine += " p2pUdpBypass=" + strings.Join(p2p, ",")
+	for _, prefix := range []string{"direct", "proxy", "killSwitch"} {
+		for _, suffix := range []string{"Geoip", "Geosite", "Ext"} {
+			key := prefix + suffix
+			refs := []string{}
+			for _, ref := range stringList(payload[key]) {
+				if ref != "" && len(ref) < 256 && !strings.ContainsAny(ref, " ,=\\#\r\n\t") {
+					refs = append(refs, ref)
+				}
+			}
+			if len(refs) > 0 {
+				metaLine += " " + key + "=" + strings.Join(refs, ",")
+				meta[key] = refs
+			}
+		}
+	}
 	lines := []string{metaLine, "table inet ruopenray {"}
 	lines = append(lines, setLines...)
 	lines = append(lines, chainLines...)

@@ -56,4 +56,14 @@ make package/ruopenray-ui/compile V=s -j"${JOBS:-2}"
 mkdir -p "$repo_dir/dist/openwrt"
 rm -f "$repo_dir/dist/openwrt"/ruopenray-ui*.apk "$repo_dir/dist/openwrt"/ruopenray-ui*.ipk
 find bin -type f \( -name 'ruopenray-ui*.apk' -o -name 'ruopenray-ui*.ipk' \) -exec cp '{}' "$repo_dir/dist/openwrt/" \;
-find "$repo_dir/dist/openwrt" -type f \( -name '*.apk' -o -name '*.ipk' \) -exec sha256sum '{}' \;
+(
+	cd "$repo_dir/dist/openwrt"
+	rm -f ruopenray-ui*.apk.sha256 ruopenray-ui*.ipk.sha256
+	found=0
+	for file in ruopenray-ui*.apk ruopenray-ui*.ipk; do
+		[ -f "$file" ] || continue
+		sha256sum "$file" > "$file.sha256"
+		found=1
+	done
+	[ "$found" = 1 ]
+)

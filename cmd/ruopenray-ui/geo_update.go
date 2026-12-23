@@ -50,11 +50,14 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 				return map[string]any{"ok": false, "stderr": "Этот источник справочный и не устанавливается в Xray автоматически"}
 			}
 			mode := fmt.Sprint(preset["mode"])
-			if mode == "extra-geosite" {
+			if mode == "extra-geosite" || mode == "extra-geoip" {
 				target := geodata.CleanTarget(trimmedPayloadString(preset, "target"))
 				url := trimmedPayloadString(preset, "geositeUrl")
-				if target == "" || url == "" {
-					return map[string]any{"ok": false, "stderr": "Для дополнительного geosite-файла не задана ссылка или имя файла"}
+				if mode == "extra-geoip" {
+					url = trimmedPayloadString(preset, "geoipUrl")
+				}
+				if target == "" || target == "geoip.dat" || target == "geosite.dat" || url == "" {
+					return map[string]any{"ok": false, "stderr": "Для дополнительного DAT-файла не задана ссылка или имя файла"}
 				}
 				updates = append(updates, s.downloadGeoFile(target, url, backup))
 				continue
@@ -159,115 +162,11 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 	for _, update := range updates {
 		ok = ok && update["ok"] == true
 	}
-	restart := map[string]any{"ok": true, "stdout": ""}
-	if ok {
-		restart = s.restartGeoService()
-		ok = restart["ok"].(bool)
-	}
-	items := []map[string]any{}
-	for _, update := range updates {
-		items = append(items, update)
-	}
-	items = append(items, restart)
-	status := s.geoStatus()
-	audit := s.geoAudit()
-	var checked map[string]any
-	if len(updates) > 0 {
-		checked = s.checkGeoAudit()
-	}
-	if checked != nil {
-		if checkedAudit, ok := checked["audit"].(map[string]any); ok {
-			audit = checkedAudit
-		}
-		if checkedStatus, ok := checked["status"].(map[string]any); ok {
-			status = checkedStatus
-		} else {
-			status["audit"] = audit
-		}
-	} else {
-		status["audit"] = audit
-	}
-	stdout := concatCommandOutput(items...)
-	if checked != nil {
-		if checkedStdout := strings.TrimSpace(fmt.Sprint(checked["stdout"])); checkedStdout != "" && checkedStdout != "<nil>" {
-			stdout = strings.TrimSpace(stdout + "\n\n" + checkedStdout)
-		}
-	}
-	stderr := ""
+	result := map[string]any{"ok": ok, "backup": backup, "updates": updates, "stdout": concatCommandOutput(updates...)}
 	if !ok {
-		stderr = geoUpdateError(updates, restart)
-		if stderr == "" {
-			stderr = stdout
-		}
+		result["stderr"] = geoUpdateError(updates, nil)
 	}
-	return map[string]any{"ok": ok, "backup": backup, "updates": updates, "restart": restart, "status": status, "audit": audit, "stdout": stdout, "stderr": stderr}
-}
-
-func (s *serverState) updateGeoLegacy(payload map[string]any) map[string]any {
-	geoipURL := strings.TrimSpace(fmt.Sprint(payload["geoipUrl"]))
-	geositeURL := strings.TrimSpace(fmt.Sprint(payload["geositeUrl"]))
-	mode := "custom"
-	target := ""
-	if presetID := strings.TrimSpace(fmt.Sprint(payload["preset"])); presetID != "" && presetID != "<nil>" {
-		for _, preset := range s.geoPresets() {
-			if fmt.Sprint(preset["id"]) == presetID {
-				if installable, ok := preset["installable"].(bool); ok && !installable {
-					return map[string]any{"ok": false, "stderr": "Этот источник добавлен как справочный и не устанавливается в Xray автоматически"}
-				}
-				mode = trimmedPayloadString(preset, "mode")
-				target = geodata.CleanTarget(trimmedPayloadString(preset, "target"))
-				geoipURL = trimmedPayloadString(preset, "geoipUrl")
-				geositeURL = trimmedPayloadString(preset, "geositeUrl")
-			}
-		}
-	}
-	if mode == "extra-geosite" {
-		if geositeURL == "" || geositeURL == "<nil>" || target == "" || target == "<nil>" {
-			return map[string]any{"ok": false, "stderr": "Для дополнительного geosite-файла не задана ссылка или имя файла"}
-		}
-		if err := os.MkdirAll(s.cfg.GeoDir, 0o755); err != nil {
-			return map[string]any{"ok": false, "stderr": err.Error()}
-		}
-		geosite := s.downloadGeoFile(target, geositeURL)
-		ok := geosite["ok"].(bool)
-		restart := map[string]any{"ok": true, "stdout": ""}
-		if ok {
-			restart = s.restartGeoService()
-			ok = restart["ok"].(bool)
-		}
-		return map[string]any{"ok": ok, "geosite": geosite, "restart": restart, "status": s.geoStatus(), "stdout": concatCommandOutput(geosite, restart)}
-	}
-	if mode == "geoip-only" {
-		if geoipURL == "" || geoipURL == "<nil>" {
-			return map[string]any{"ok": false, "stderr": "Для источника geoip.dat не задана ссылка"}
-		}
-		if err := os.MkdirAll(s.cfg.GeoDir, 0o755); err != nil {
-			return map[string]any{"ok": false, "stderr": err.Error()}
-		}
-		geoip := s.downloadGeoFile("geoip.dat", geoipURL)
-		ok := geoip["ok"].(bool)
-		restart := map[string]any{"ok": true, "stdout": ""}
-		if ok {
-			restart = s.restartGeoService()
-			ok = restart["ok"].(bool)
-		}
-		return map[string]any{"ok": ok, "geoip": geoip, "restart": restart, "status": s.geoStatus(), "stdout": concatCommandOutput(geoip, restart)}
-	}
-	if geoipURL == "" || geositeURL == "" || geoipURL == "<nil>" || geositeURL == "<nil>" {
-		return map[string]any{"ok": false, "stderr": "Укажите ссылки на geoip.dat и geosite.dat"}
-	}
-	if err := os.MkdirAll(s.cfg.GeoDir, 0o755); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error()}
-	}
-	geoip := s.downloadGeoFile("geoip.dat", geoipURL)
-	geosite := s.downloadGeoFile("geosite.dat", geositeURL)
-	ok := geoip["ok"].(bool) && geosite["ok"].(bool)
-	restart := map[string]any{"ok": true, "stdout": ""}
-	if ok {
-		restart = s.restartGeoService()
-		ok = restart["ok"].(bool)
-	}
-	return map[string]any{"ok": ok, "geoip": geoip, "geosite": geosite, "restart": restart, "status": s.geoStatus(), "stdout": concatCommandOutput(geoip, geosite, restart)}
+	return result
 }
 
 func (s *serverState) cleanupGeoBackups() map[string]any {
@@ -370,6 +269,30 @@ func (s *serverState) deleteGeoFiles(payload map[string]any) map[string]any {
 	if len(files) == 0 {
 		return map[string]any{"ok": false, "stderr": "Выберите dat-файл для удаления", "status": s.geoStatus()}
 	}
+	audit := s.geoAudit()
+	if audit["error"] != nil {
+		return map[string]any{"ok": false, "stderr": audit["error"]}
+	}
+	used := map[string]bool{}
+	for _, item := range audit["items"].([]map[string]any) {
+		used[fmt.Sprint(item["file"])] = true
+	}
+	if body, err := os.ReadFile(ruOpenRayFirewallNftPath); err == nil {
+		meta := parseFirewallStatusMeta(string(body))
+		for _, prefix := range []string{"direct", "proxy", "killSwitch"} {
+			if len(stringList(meta[prefix+"Geoip"])) > 0 {
+				used["geoip.dat"] = true
+			}
+			if len(stringList(meta[prefix+"Geosite"])) > 0 {
+				used["geosite.dat"] = true
+			}
+			for _, ref := range stringList(meta[prefix+"Ext"]) {
+				used[extDatFile(ref)] = true
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
 	deleted := []map[string]any{}
 	errors := []string{}
 	var freed int64
@@ -379,8 +302,12 @@ func (s *serverState) deleteGeoFiles(payload map[string]any) map[string]any {
 			errors = append(errors, fmt.Sprintf("Некорректное имя файла: %s", raw))
 			continue
 		}
+		if used[name] {
+			errors = append(errors, name+" используется действующей конфигурацией Xray или firewall")
+			continue
+		}
 		target := filepath.Join(s.cfg.GeoDir, name)
-		info, err := os.Stat(target)
+		info, err := os.Lstat(target)
 		if err != nil {
 			errors = append(errors, fmt.Sprintf("%s: %s", name, err.Error()))
 			continue
@@ -412,7 +339,7 @@ func (s *serverState) downloadGeoFile(name string, rawURL string, keepBackup ...
 		return map[string]any{"ok": false, "file": name, "stderr": "Некорректное имя целевого DAT-файла", "sourceUrl": rawURL}
 	}
 	downloadURL := s.mirrorURL(rawURL)
-	if _, err := validateExternalURL(downloadURL, false); err != nil {
+	if _, err := validateExternalURL(downloadURL, geoRequireHTTPS(downloadURL)); err != nil {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": err.Error(), "url": downloadURL, "sourceUrl": rawURL}
 	}
 	resp, cleanupClient, resolver, err := s.downloadGeoResponse(downloadURL)
@@ -427,13 +354,17 @@ func (s *serverState) downloadGeoFile(name string, rawURL string, keepBackup ...
 	if err := os.MkdirAll(s.cfg.GeoDir, 0o755); err != nil {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": err.Error(), "url": downloadURL, "sourceUrl": rawURL}
 	}
+	limit, err := geoDownloadLimit(s.cfg.GeoDir, resp.ContentLength)
+	if err != nil {
+		return map[string]any{"ok": false, "file": name, "stderr": err.Error()}
+	}
 	tmp, err := os.CreateTemp(s.cfg.GeoDir, ".ruopenray-geo-dl-*")
 	if err != nil {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": err.Error(), "url": downloadURL, "sourceUrl": rawURL}
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
-	size, copyErr := io.Copy(tmp, io.LimitReader(resp.Body, maxGeoDataBytes+1))
+	size, copyErr := io.Copy(tmp, io.LimitReader(resp.Body, limit+1))
 	if copyErr == nil {
 		copyErr = tmp.Sync()
 	}
@@ -447,6 +378,9 @@ func (s *serverState) downloadGeoFile(name string, rawURL string, keepBackup ...
 	if size < 1024 {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": "файл слишком маленький, похоже на ошибку загрузки", "url": downloadURL, "sourceUrl": rawURL}
 	}
+	if size > limit && limit < maxGeoDataBytes {
+		return map[string]any{"ok": false, "file": name, "stderr": "недостаточно места для загрузки DAT"}
+	}
 	if size > maxGeoDataBytes {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": "DAT превышает допустимый размер 64 МиБ", "url": downloadURL, "sourceUrl": rawURL}
 	}
@@ -455,7 +389,7 @@ func (s *serverState) downloadGeoFile(name string, rawURL string, keepBackup ...
 	}
 	target := filepath.Join(s.cfg.GeoDir, cleanName)
 	backup := len(keepBackup) == 0 || keepBackup[0]
-	if backup {
+	if backup && !s.geoStaging {
 		if err := os.MkdirAll(s.cfg.BackupDir, 0o755); err != nil {
 			return map[string]any{"ok": false, "file": cleanName, "stderr": err.Error(), "url": downloadURL, "sourceUrl": rawURL}
 		}
@@ -520,8 +454,12 @@ func geoUpdateError(updates []map[string]any, restart map[string]any) string {
 	return prefix + "\n" + strings.Join(failed, "\n")
 }
 
+func geoRequireHTTPS(raw string) bool {
+	return !(allowLoopbackExternalHTTP && strings.HasPrefix(raw, "http://127.0.0.1:"))
+}
+
 func (s *serverState) downloadGeoResponse(downloadURL string) (*http.Response, func(), string, error) {
-	client, cleanup := newSafeExternalHTTPClient(90*time.Second, false, nil)
+	client, cleanup := newSafeExternalHTTPClient(90*time.Second, geoRequireHTTPS(downloadURL), nil)
 	resp, err := client.Get(downloadURL)
 	if err == nil {
 		return resp, cleanup, "", nil
@@ -532,7 +470,7 @@ func (s *serverState) downloadGeoResponse(downloadURL string) (*http.Response, f
 	}
 	firstErr := err
 	for _, dnsServer := range geoFallbackDNSServers() {
-		fallback, fallbackCleanup := newSafeExternalHTTPClient(90*time.Second, false, geoFallbackResolver(dnsServer))
+		fallback, fallbackCleanup := newSafeExternalHTTPClient(90*time.Second, geoRequireHTTPS(downloadURL), geoFallbackResolver(dnsServer))
 		resp, err := fallback.Get(downloadURL)
 		if err == nil {
 			return resp, fallbackCleanup, dnsServer, nil
@@ -584,8 +522,4 @@ func geoFallbackResolver(dnsServer string) *net.Resolver {
 			return dialer.DialContext(ctx, "udp", net.JoinHostPort(dnsServer, "53"))
 		},
 	}
-}
-
-func geoResolverDialContext(dnsServer string) func(context.Context, string, string) (net.Conn, error) {
-	return safeExternalDialContext(geoFallbackResolver(dnsServer), 15*time.Second)
 }

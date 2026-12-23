@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -418,6 +419,7 @@ func (s *serverState) loadAmneziaProfileRegistry() amneziaProfileRegistry {
 	}
 	var reg amneziaProfileRegistry
 	if err := json.Unmarshal(body, &reg); err != nil {
+		log.Print("amnezia: invalid JSON data")
 		return amneziaProfileRegistry{}
 	}
 	return normalizeAmneziaProfileRegistry(reg)
@@ -642,17 +644,28 @@ func (s *serverState) applyAmneziaPolicy(payload map[string]any) map[string]any 
 	if blocked := s.firewallConfirmation(firewallPayload); blocked != nil {
 		return blocked
 	}
-	steps := []map[string]any{
-		runTimeout(4*time.Second, "ip", "route", "replace", "default", "dev", amneziaInterfaceName, "table", amneziaRouteTable),
-		runTimeout(4*time.Second, "sh", "-c", amneziaPolicyRuleCleanupCommand()),
-		runTimeout(4*time.Second, "ip", "rule", "add", "fwmark", amneziaFwMark, "table", amneziaRouteTable, "pref", amneziaRouteTable),
+	previousMark := trimmedPayloadString(firewallStatus, "amneziaPolicyMark")
+	steps := []map[string]any{runTimeout(4*time.Second, "ip", "route", "replace", "default", "dev", amneziaInterfaceName, "table", amneziaRouteTable)}
+	if amneziaStepsOK(steps) {
+		current := runTimeout(4*time.Second, "ip", "rule", "show")
+		steps = append(steps, current)
+		found := false
+		for _, line := range strings.Split(trimmedPayloadString(current, "stdout"), "\n") {
+			if strings.Contains(line, "fwmark "+amneziaFwMark+" ") && strings.HasSuffix(strings.TrimSpace(line), "lookup "+amneziaRouteTable) {
+				found = true
+				break
+			}
+		}
+		if current["ok"] == true && !found {
+			steps = append(steps, runTimeout(4*time.Second, "ip", "rule", "add", "fwmark", amneziaFwMark, "table", amneziaRouteTable, "pref", amneziaRouteTable))
+		}
 	}
 	firewallResult := map[string]any{"ok": false}
 	if amneziaStepsOK(steps) {
 		firewallResult = s.applyFirewall(firewallPayload)
 	}
 	ok := amneziaStepsOK(steps) && firewallResult["ok"] == true
-	if !ok {
+	if !ok && previousMark == "" {
 		steps = append(steps,
 			runTimeout(4*time.Second, "sh", "-c", amneziaPolicyRuleCleanupCommand()),
 			runTimeout(4*time.Second, "ip", "route", "flush", "table", amneziaRouteTable),
@@ -694,7 +707,10 @@ func (s *serverState) rollbackAmneziaPolicy(payload map[string]any) map[string]a
 			return firewallResult
 		}
 	}
-	routeNftsetSteps := applyRouteNftsets("amnezia4", nil, false)
+	var routeNftsetSteps []map[string]any
+	if firewallResult["skipped"] == true {
+		routeNftsetSteps = applyFirewallDNSMasqProtection(map[string]any{})
+	}
 	s.clearAmneziaCache()
 	status := s.amneziaStatus()
 	ok := (firewallResult["skipped"] == true || firewallResult["ok"] == true) && rfw.AllStepsOK(routeNftsetSteps)
@@ -1101,7 +1117,7 @@ func amneziaFirewallPayloadFromStatus(status map[string]any) map[string]any {
 		"blockQuic", "dnsIntercept", "transparentPort", "lanInterface", "ipv6Policy",
 		"killSwitch", "killSwitchDeviceMode", "killSwitchDevices", "killSwitchDomainMode",
 		"killSwitchIps", "killSwitchDomains", "directIps", "proxyIps", "routerBypassIps",
-		"dnatReplyBypass", "serviceBypass", "directDomains", "proxyDomains", "amneziaPolicyDomains",
+		"dnatReplyBypass", "serviceBypass", "directDomains", "proxyDomains", "amneziaPolicyDomains", "p2pUdpBypass", "killSwitchGeoip", "killSwitchGeosite", "killSwitchExt", "proxyGeosite", "proxyGeoip", "proxyExt", "directGeosite", "directGeoip", "directExt",
 	}
 	for _, key := range keys {
 		if value, ok := status[key]; ok {
@@ -1318,8 +1334,13 @@ func (s *serverState) startAmnezia(payload map[string]any) map[string]any {
 		if command == "" {
 			return map[string]any{"ok": false, "error": "amneziawg-go не найден.", "preflight": preflight}
 		}
+		if info, err := os.Stat(s.amneziaRuntimePath("amneziawg-go.log")); err == nil && info.Size() >= 512<<10 {
+			if err := rotateLogFile(s.amneziaRuntimePath("amneziawg-go.log"), 1, 512<<10); err != nil {
+				return map[string]any{"ok": false, "error": err.Error()}
+			}
+		}
 		steps = append(steps, runTimeout(6*time.Second, "sh", "-c", fmt.Sprintf(
-			"(%s -f %s </dev/null >%s 2>&1 & echo $! >%s); sleep 1",
+			"(%s -f %s </dev/null >>%s 2>&1 & echo $! >%s); sleep 1",
 			amneziaShellQuote(command),
 			amneziaShellQuote(amneziaInterfaceName),
 			amneziaShellQuote(s.amneziaRuntimePath("amneziawg-go.log")),
@@ -1525,7 +1546,13 @@ func (s *serverState) stopAmneziaRuntimeStep() map[string]any {
 	}
 	script := strings.Join([]string{
 		fmt.Sprintf("pidfile=%s", amneziaShellQuote(s.amneziaRuntimePath("amneziawg-go.pid"))),
-		"if [ -s \"$pidfile\" ]; then kill \"$(cat \"$pidfile\")\" 2>/dev/null || true; rm -f \"$pidfile\"; fi",
+		fmt.Sprintf(`if [ -s "$pidfile" ]; then
+ pid=$(cat "$pidfile")
+ case "$pid" in ''|*[!0-9]*|0|1) ;; *)
+  if [ -r "/proc/$pid/cmdline" ] && [ "$(tr '\000' '\n' < "/proc/$pid/cmdline" | sed -n '1{s|.*/||;p;}')" = amneziawg-go ] && [ "$(tr '\000' ' ' < "/proc/$pid/cmdline" | cut -d' ' -f2-)" = "-f %s " ]; then kill "$pid" 2>/dev/null || true; fi ;;
+ esac
+ rm -f "$pidfile"
+fi`, amneziaInterfaceName),
 		amneziaPolicyRuleCleanupCommand(),
 		fmt.Sprintf("ip route flush table %s 2>/dev/null || true", amneziaRouteTable),
 		fmt.Sprintf("ip link del dev %s 2>/dev/null || true", amneziaShellQuote(amneziaInterfaceName)),
@@ -1590,7 +1617,7 @@ func (s *serverState) amneziaPreflightForConfig(raw string) map[string]any {
 		amneziaCheck("backend", backendReady, "Backend запуска", amneziaBackendDetail(kernelReady, glinetReady, userspaceReady)),
 		amneziaCheck("awg", boolMap(commands, "awg"), "Утилита awg", "Нужна для awg setconf и проверки интерфейса."),
 		amneziaCheck("keys", len(keyWarnings) == 0, "Ключи WireGuard", strings.Join(keyWarnings, " ")),
-		amneziaCheck("endpoint", endpointHost != "" && endpointPort != "", "Endpoint", "Нужен host:port, чтобы до policy routing закрепить маршрут к серверу через WAN."),
+		amneziaCheck("endpoint", endpointHost != "" && endpointPort != "", "Endpoint", "Укажите host:port. Маршрут к серверу определяется системной таблицей, отдельный маршрут через WAN не создаётся."),
 		amneziaCheck("defaultRoute", !boolMap(routing, "defaultViaTunnel"), "Default route", "Туннель не должен забирать весь роутер без явного выбора."),
 		amneziaCheck("mtuMss", true, "MTU и TCPMSS", "Планируем MTU 1280 и MSS clamp, чтобы снизить риск зависаний на некоторых провайдерах."),
 	}
@@ -2423,7 +2450,7 @@ func (s *serverState) amneziaUserspaceStatus() map[string]any {
 		"mark":           amneziaFwMark,
 		"rollback": []string{
 			"Удалить ip rule/fwmark для таблицы AmneziaWG.",
-			"Очистить route table 5200 и endpoint route.",
+			"Очистить route table 5200.",
 			"Удалить awg-интерфейс или остановить amneziawg-go.",
 			"Откатить временные nft-правила и MSS clamp.",
 		},

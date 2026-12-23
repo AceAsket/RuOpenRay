@@ -27,6 +27,14 @@ type appConfig struct {
 }
 
 type serverState struct {
+	stopping             <-chan struct{}
+	fallbackRunning      sync.Mutex
+	monitorMu            sync.Mutex
+	monitorOther         map[int]*integrationStatusCache
+	resourceMu           sync.Mutex
+	resources            map[string]any
+	resourceAt           time.Time
+	resourcePID          string
 	cfg                  appConfig
 	sessionsMu           sync.RWMutex
 	draftMu              sync.Mutex
@@ -60,9 +68,7 @@ type serverState struct {
 	ipv6CacheAt          time.Time
 	b4StatusCache        integrationStatusCache
 	amneziaStatusCache   integrationStatusCache
-	logCacheKey          string
-	logCacheText         string
-	logCacheAt           time.Time
+	logCache             map[string]logCacheEntry
 	fallbackMu           sync.Mutex
 	adguardMu            sync.Mutex
 	backupMu             sync.Mutex

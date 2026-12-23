@@ -150,6 +150,10 @@ func (s *serverState) expandFirewallGeoPayload(payload map[string]any) map[strin
 	if len(killSwitchDomains) >= firewallGeoDomainLimit || len(directDomains) >= firewallGeoDomainLimit || len(proxyDomains) >= firewallGeoDomainLimit {
 		expansion.Warnings = append(expansion.Warnings, fmt.Sprintf("список доменов ограничен %d записями", firewallGeoDomainLimit))
 	}
+	next["geoOriginal"] = map[string][]string{}
+	for _, k := range []string{"directIps", "proxyIps", "killSwitchIps", "directDomains", "proxyDomains", "killSwitchDomains"} {
+		next["geoOriginal"].(map[string][]string)[k] = stringList(payload[k])
+	}
 	next["killSwitchIps"] = killSwitchIPs
 	next["killSwitchDomains"] = killSwitchDomains
 	next["directIps"] = directIPs

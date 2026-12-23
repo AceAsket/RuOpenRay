@@ -1,5 +1,5 @@
 export function isAuthError(error) {
-  return /Authentication|authorization|авторизац/i.test(String(error?.message || ''));
+  return error?.status === 401 || /Authentication|authorization|авторизац/i.test(String(error?.message || ''));
 }
 
 function timeoutError(path) {

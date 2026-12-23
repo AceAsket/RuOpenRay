@@ -37,7 +37,7 @@ function geoRequiredSpace(selectedPresets, geo, withBackup = true) {
   installable.forEach((preset) => {
     required += Number(preset.estimatedBytes || 0);
     if (!withBackup) return;
-    if (preset.mode === 'extra-geosite') {
+    if (['extra-geosite', 'extra-geoip'].includes(preset.mode)) {
       required += Number((geo.extras || []).find((item) => item.id === preset.id)?.file?.size || 0);
     } else if (preset.mode === 'separate') {
       const clean = String(preset.target || '').replace(/\.dat$/i, '');
@@ -81,7 +81,7 @@ function geoActionLabel(preset) {
   if (state.geoUpdating) return 'Обновляю...';
   if (!preset || state.geoBasePreset === 'custom') return 'Обновить geo';
   if (!preset.installable) return 'Справочный источник';
-  if (preset.mode === 'extra-geosite') return 'Поставить dat-файл';
+  if (['extra-geosite', 'extra-geoip'].includes(preset.mode)) return 'Поставить dat-файл';
   if (preset.mode === 'geoip-only') return 'Обновить geoip.dat';
   return 'Обновить geo';
 }
@@ -630,8 +630,8 @@ function geoPanel() {
   const presets = geo.presets || [];
   const installedFiles = geo.files || [];
   const selected = selectedGeoPreset();
-  const basePresets = presets.filter((preset) => preset.mode !== 'extra-geosite');
-  const extraPresets = presets.filter((preset) => preset.mode === 'extra-geosite');
+  const basePresets = presets.filter((preset) => !['extra-geosite', 'extra-geoip'].includes(preset.mode));
+  const extraPresets = presets.filter((preset) => ['extra-geosite', 'extra-geoip'].includes(preset.mode));
   const selectedPresets = geoSelectedPresets();
   const custom = state.geoBasePreset === 'custom';
   const customSelected = state.geoCustomSourceIds.length > 0;

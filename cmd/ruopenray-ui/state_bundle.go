@@ -304,6 +304,25 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 		}
 	}
 
+	if selected["subscriptions"] && bundle.Subscriptions != nil {
+		for _, pool := range bundle.Subscriptions.Pools {
+			if pool.URL != "" {
+				if _, e := validateExternalURL(pool.URL, false); e != nil {
+					return map[string]any{"ok": false, "error": "URL подписки: " + e.Error()}
+				}
+			}
+		}
+	}
+	if selected["adguard"] && bundle.AdGuard != nil && bundle.AdGuard.URL != "" {
+		if e := validateAdGuardURL(bundle.AdGuard.URL); e != nil {
+			return map[string]any{"ok": false, "error": e.Error()}
+		}
+	}
+	if selected["failover"] && bundle.Failover != nil && bundle.Failover.ProbeURL != "" {
+		if _, e := validateExternalURL(bundle.Failover.ProbeURL, false); e != nil {
+			return map[string]any{"ok": false, "error": "probeUrl: " + e.Error()}
+		}
+	}
 	if selected["config"] && bundle.Config != nil {
 		test := s.validateConfig(bundle.Config)
 		if test["ok"] != true {
@@ -328,7 +347,9 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 			saved++
 		}
 		if bundle.ActiveProfile != "" {
-			_ = s.writeActiveProfileName(bundle.ActiveProfile)
+			if err := s.writeActiveProfileName(bundle.ActiveProfile); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
 		}
 		steps = append(steps, map[string]any{"component": "profiles", "ok": true, "count": saved})
 	}
@@ -336,23 +357,41 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 	if selected["routingMeta"] {
 		if bundle.ServerMeta != nil {
 			items := sanitizeServerMeta(bundle.ServerMeta)
-			if body, err := json.MarshalIndent(items, "", "  "); err == nil {
-				_ = os.MkdirAll(s.cfg.DataDir, 0o755)
-				_ = writeFileAtomic(s.serverMetaPath(), body, 0o600)
+			body, err := json.MarshalIndent(items, "", "  ")
+			if err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
+			if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
+			if err := writeFileAtomic(s.serverMetaPath(), body, 0o600); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
 			}
 		}
 		if bundle.RouteNames != nil {
 			names := sanitizeRouteNames(bundle.RouteNames)
-			if body, err := json.MarshalIndent(names, "", "  "); err == nil {
-				_ = os.MkdirAll(s.cfg.DataDir, 0o755)
-				_ = writeFileAtomic(s.routeNamesPath(), body, 0o600)
+			body, err := json.MarshalIndent(names, "", "  ")
+			if err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
+			if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
+			if err := writeFileAtomic(s.routeNamesPath(), body, 0o600); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
 			}
 		}
 		if bundle.RoutePresets != nil {
 			presets := sanitizeRoutePresets(bundle.RoutePresets)
-			if body, err := json.MarshalIndent(map[string]any{"presets": presets}, "", "  "); err == nil {
-				_ = os.MkdirAll(s.cfg.DataDir, 0o755)
-				_ = writeFileAtomic(s.routePresetsPath(), body, 0o600)
+			body, err := json.MarshalIndent(map[string]any{"presets": presets}, "", "  ")
+			if err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
+			if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
+			if err := writeFileAtomic(s.routePresetsPath(), body, 0o600); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
 			}
 		}
 		if bundle.DisabledRoutes != nil {
@@ -360,7 +399,9 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 			for _, item := range bundle.DisabledRoutes {
 				rawRules = append(rawRules, item)
 			}
-			_, _ = rrouting.SaveDisabledRules(s.disabledRouteRulesPath(), rawRules)
+			if _, err := rrouting.SaveDisabledRules(s.disabledRouteRulesPath(), rawRules); err != nil {
+				return map[string]any{"ok": false, "error": err.Error(), "steps": steps}
+			}
 		}
 		steps = append(steps, map[string]any{"component": "routingMeta", "ok": true})
 	}
@@ -421,6 +462,7 @@ func (s *serverState) restorePortableBundle(payload map[string]any) map[string]a
 	}
 
 	if selected["logging"] && len(bundle.Logging) > 0 {
+		bundle.Logging = map[string]any{"level": validLogLevel(trimmedPayloadString(bundle.Logging, "level")), "maxSizeMb": min(200, max(1, number(bundle.Logging["maxSizeMb"], 2))), "rotateCopies": min(5, max(0, number(bundle.Logging["rotateCopies"], 1))), "clearOnRestart": boolPayload(bundle.Logging, "clearOnRestart", false), "accessLogInRam": boolPayload(bundle.Logging, "accessLogInRam", false)}
 		if err := s.writeLoggingRuntimeSettings(bundle.Logging); err != nil {
 			return map[string]any{"ok": false, "error": "логирование: " + err.Error(), "steps": steps}
 		}

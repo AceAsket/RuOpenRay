@@ -196,12 +196,13 @@ export function createFirewallActions({
     render();
   }
 
-  function toggleFirewallDevice(ip, enabled) {
+  function toggleFirewallDevice(ip, enabled, p2p = false) {
     resetFirewallSafetyAccept();
-    const selected = new Set(state.firewallSelectedDevices);
+    const key = p2p ? 'firewallP2PUdp' : 'firewallSelectedDevices';
+    const selected = new Set(state[key]);
     if (enabled) selected.add(ip);
     else selected.delete(ip);
-    state.firewallSelectedDevices = [...selected];
+    state[key] = [...selected];
     render();
   }
 

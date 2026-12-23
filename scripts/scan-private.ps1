@@ -10,10 +10,16 @@ $repoRoot = $repoRoot.Trim()
 $checks = @(
   [pscustomobject]@{
     Name = 'proxy share link'
-    Pattern = '(?i)\b(?:vless|vmess|trojan|ss)://(?<value>[^\s"''<>]+)'
+    Pattern = '(?i)\b(?:vless|vmess|trojan|ss|hysteria2|hy2|awg|tuic)://(?<value>[^\s"''<>]+)'
     ValueGroup = 'value'
     # Reserved example names and documentation-only IP ranges are test fixtures.
     Allow = '(?i)^\.\.\.$|^[^/?#\\]*@(?:(?:[a-z0-9-]+\.)*example(?:\.(?:com|net|org|test))?|localhost|127\.0\.0\.1|(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}|\[2001:db8:[a-f0-9:]*\])(?::\d+)?(?:[/?#\\]|$)'
+  },
+  [pscustomobject]@{
+    Name = 'private key or access token'
+    Pattern = '(?m)^\s*-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----\s*$|\b(?:gh[pousr]_[a-zA-Z0-9]{36,}|github_pat_[a-zA-Z0-9_]{64,}|[0-9]{7,12}:[a-zA-Z0-9_-]{35})\b'
+    ValueGroup = ''
+    Allow = ''
   },
   [pscustomobject]@{
     Name = 'AmneziaWG private key'
@@ -36,7 +42,7 @@ $checks = @(
 )
 
 if ($env:RUOPENRAY_PRIVATE_PATTERNS) {
-  $extraPatterns = $env:RUOPENRAY_PRIVATE_PATTERNS -split "[\r\n,;]+" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+  $extraPatterns = $env:RUOPENRAY_PRIVATE_PATTERNS -split "[\r\n]+" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
   foreach ($extra in $extraPatterns) {
     $checks += [pscustomobject]@{
       Name = 'custom private pattern'

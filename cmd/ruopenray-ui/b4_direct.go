@@ -232,6 +232,8 @@ func (s *serverState) saveB4Settings(cfg b4Settings) error {
 			stored.Password = reused
 		} else if enc, err := s.encryptSecret(stored.Password); err == nil {
 			stored.Password = enc
+		} else {
+			return err
 		}
 	}
 	body, err := json.MarshalIndent(stored, "", "  ")

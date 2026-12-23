@@ -66,9 +66,16 @@ func TestHandleStaticInlinesCSSSupportsETagGzipAndBlocksDirs(t *testing.T) {
 	}
 
 	req304 := httptest.NewRequest(http.MethodGet, "/styles.css", nil)
-	req304.Header.Set("If-None-Match", etag)
+	req304.Header.Set("Accept-Encoding", "gzip")
+	req304.Header.Set("If-None-Match", "\"other\", W/"+etag)
 	rec304 := httptest.NewRecorder()
 	s.handleStatic(rec304, req304)
+	identity := httptest.NewRecorder()
+	req304.Header.Del("Accept-Encoding")
+	s.handleStatic(identity, req304)
+	if identity.Code != http.StatusOK || identity.Header().Get("ETag") == etag || identity.Header().Get("Vary") != "Accept-Encoding" || rec304.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatal("caches must distinguish gzip and identity")
+	}
 	if rec304.Code != http.StatusNotModified {
 		t.Fatalf("matching ETag should return 304, got %d", rec304.Code)
 	}

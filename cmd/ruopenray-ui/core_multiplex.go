@@ -30,8 +30,8 @@ func migrateMultiplex(out, settings map[string]any, modern bool) error {
 		if _, ok := mux[field].(string); ok {
 			return 0, fmt.Errorf("ожидалось число в %s", field)
 		}
-		n, err := strconv.ParseInt(fmt.Sprint(mux[field]), 10, 16)
-		if err != nil {
+		n, err := strconv.ParseInt(fmt.Sprint(mux[field]), 10, 32)
+		if err != nil || n < -32768 || n > 65535 {
 			return 0, fmt.Errorf("ошибка в %s", field)
 		}
 		return int(n), nil

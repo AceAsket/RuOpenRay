@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -299,30 +301,110 @@ func (s *serverState) runtimeHealthConfig(path string) map[string]any {
 }
 
 func (s *serverState) waitXrayReady() map[string]any {
-	var last string
-	stable := 0
-	// Poll quickly at 300ms intervals so healthy restarts confirm in ~1.2s
-	// instead of spending 4+ seconds sleeping, while keeping a 12s budget.
-	for i := 0; i < 40; i++ {
-		if i > 0 {
-			time.Sleep(300 * time.Millisecond)
+	cfg, err := s.readActiveConfig()
+	if err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
+	return waitManagedXray(cfg, 15*time.Second, 300*time.Millisecond, s.xrayServiceStatusWithTimeout)
+}
+
+// Checking procfs avoids taking the port away from Xray while it is starting.
+// For a very large UDP table or inaccessible procfs use a short bind probe.
+func managedDNSUDPReady(pid, addr string, port int) bool {
+	if runtime.GOOS == "linux" {
+		targets := map[string]bool{}
+		readable := false
+		for _, suffix := range []string{"", "6"} {
+			if !procNetUDPCountSafe("/proc/net/sockstat"+suffix, "UDP"+suffix) {
+				readable = false
+				break
+			}
+			f, err := os.Open("/proc/net/udp" + suffix)
+			if err != nil {
+				continue
+			}
+			mergeInodeSet(targets, parseProcNetListenInodes(f, port, true))
+			f.Close()
+			readable = true
 		}
-		now := s.xrayServiceStatus()
-		pid := fmt.Sprint(now["pid"])
-		if now["managed"] == true && pid != "<nil>" && pid != "0" {
-			if pid == last {
-				stable++
-			} else {
-				stable = 0
-			}
-			last = pid
-			if stable >= 3 {
-				return map[string]any{"ok": true, "pid": now["pid"]}
-			}
-		} else {
-			stable = 0
-			last = ""
+		if readable {
+			return len(targets) > 0 && pidOwnsAnySocket(pid, targets)
 		}
 	}
-	return map[string]any{"ok": false, "stderr": "Xray не подтвердил стабильный управляемый процесс"}
+	conn, err := net.ListenPacket("udp", addr)
+	if err == nil {
+		conn.Close()
+	}
+	// Winsock reports WSAEADDRINUSE, which differs from Go's EADDRINUSE.
+	const wsaEAddrInUse = syscall.Errno(10048)
+	return errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, wsaEAddrInUse)
+}
+
+func waitManagedXray(cfg map[string]any, budget, poll time.Duration, status func(time.Duration) map[string]any) map[string]any {
+	var endpoints []string
+	if proxy := runtimeHealthProxy(cfg); proxy != nil {
+		endpoints = append(endpoints, proxy.Host)
+	}
+	var udp string
+	var udpPort int
+	if host, port, found := xrayDNSInboundEndpoint(cfg); found {
+		for _, item := range anySlice(cfg["inbounds"]) {
+			in := mapValue(item)
+			if in["tag"] != "ruopenray_dns_in" {
+				continue
+			}
+			if in["listen"] == "::" {
+				host = "::1"
+			}
+			ip := net.ParseIP(host)
+			if ip == nil || !ip.IsLoopback() && !ip.IsPrivate() {
+				break
+			}
+			addr := net.JoinHostPort(host, fmt.Sprint(port))
+			network := strings.ToLower(trimmedPayloadString(mapValue(in["settings"]), "network"))
+			if strings.Contains(network, "udp") {
+				udp, udpPort = addr, port
+			}
+			if network != "udp" {
+				endpoints = append(endpoints, addr)
+			}
+			break
+		}
+	}
+	deadline := time.Now().Add(budget)
+	last, waiting := "", "стабильный управляемый процесс"
+	stable := 0
+	for time.Now().Before(deadline) {
+		now := status(min(5*time.Second, time.Until(deadline)))
+		pid := fmt.Sprint(now["pid"])
+		if now["managed"] != true || pid == "<nil>" || pid == "0" || pid == "" {
+			pid = ""
+		}
+		if pid != "" && pid == last {
+			stable++
+		} else {
+			stable = 0
+		}
+		last = pid
+		waiting = "стабильный управляемый процесс"
+		if stable >= 3 {
+			waiting = ""
+			for _, addr := range endpoints {
+				c, err := net.DialTimeout("tcp", addr, min(250*time.Millisecond, time.Until(deadline)))
+				if err != nil {
+					waiting = "TCP " + addr
+					break
+				}
+				c.Close()
+			}
+			if udp != "" && waiting == "" && !managedDNSUDPReady(pid, udp, udpPort) {
+				waiting = "UDP " + udp
+			}
+			if waiting == "" && time.Now().Before(deadline) {
+				return map[string]any{"ok": true, "pid": now["pid"]}
+			}
+		}
+		time.Sleep(min(poll, time.Until(deadline)))
+	}
+	return map[string]any{"ok": false, "stderr": "Xray не подтвердил готовность: " + waiting}
 }

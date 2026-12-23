@@ -2,6 +2,7 @@ package routing
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -15,6 +16,7 @@ func LoadDisabledRules(path string) []map[string]any {
 		return rules
 	}
 	if err := json.Unmarshal(body, &rules); err != nil {
+		log.Print("disabled_rules: invalid JSON data")
 		return []map[string]any{}
 	}
 	return CleanDisabledRules(rules)

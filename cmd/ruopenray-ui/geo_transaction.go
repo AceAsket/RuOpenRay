@@ -222,13 +222,8 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 	if err != nil {
 		return fail(err)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".dat") {
-			if err := copyGeoFile(filepath.Join(s.cfg.GeoDir, entry.Name()), filepath.Join(stageDir, entry.Name())); err != nil {
-				return fail(err)
-			}
-		}
-	}
+	// Stage only replacements. Existing DATs are exposed to Xray after
+	// prepare, so writers never follow a link into the live asset directory.
 	stage := &serverState{cfg: s.cfg, geoStaging: true}
 	stage.cfg.GeoDir = stageDir
 	stage.cfg.BackupDir = filepath.Join(stageDir, "backups")
@@ -242,6 +237,9 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		return fail(err)
 	}
 	for _, entry := range stagedEntries {
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fail(fmt.Errorf("недопустимая ссылка в обновлении DAT"))
+		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".dat") {
 			continue
 		}
@@ -261,8 +259,42 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 	}
 	if len(changed) == 0 {
 		result["unchanged"] = true
+		result["audit"] = s.geoAudit()
 		result["status"] = s.geoStatus()
 		return result
+	}
+	var reserve uint64
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".dat") {
+			continue
+		}
+		path := filepath.Join(s.cfg.GeoDir, entry.Name())
+		if containsString(changed, entry.Name()) {
+			if entry.Type()&os.ModeSymlink == 0 {
+				info, e := entry.Info()
+				if e != nil {
+					return fail(e)
+				}
+				reserve += uint64(info.Size())
+			}
+			continue
+		}
+		staged := filepath.Join(stageDir, entry.Name())
+		if _, e := os.Lstat(staged); !os.IsNotExist(e) {
+			continue
+		}
+		live, e := filepath.Abs(path)
+		if e != nil {
+			return fail(e)
+		}
+		if e = os.Symlink(live, staged); e != nil {
+			if e = copyGeoFile(path, staged); e != nil {
+				return fail(e)
+			}
+		}
+	}
+	if e := s.checkGeoStorageHeadroom(minGeoUpdateFreeBytes + reserve); e != nil {
+		return fail(e)
 	}
 	cfg, err := s.readActiveConfig()
 	if err != nil {
@@ -271,26 +303,51 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 	if test := stage.validateConfig(cfg); test["ok"] != true {
 		return map[string]any{"ok": false, "stderr": "Xray не принимает конфигурацию с новыми geo-базами; рабочие файлы сохранены", "test": test}
 	}
-	if err := os.MkdirAll(s.cfg.BackupDir, 0700); err != nil {
-		return fail(err)
-	}
-	backup, err := os.MkdirTemp(s.cfg.BackupDir, "geo-transaction-")
-	if err != nil {
-		return fail(err)
-	}
-	keepBackupDir := false
-	defer func() {
-		if !keepBackupDir {
-			_ = os.RemoveAll(backup)
+	// The full Xray test covered all referenced DATs, including unchanged links.
+	result["audit"] = stage.geoAuditForConfig(cfg)
+	journalReady := false
+	var backup string
+	if keep {
+		if err := os.MkdirAll(s.cfg.BackupDir, 0700); err != nil {
+			return fail(err)
 		}
-	}()
-	for _, name := range changed {
-		path := filepath.Join(s.cfg.GeoDir, name)
-		if _, err := os.Stat(path); err == nil {
-			if err := copyGeoFile(path, filepath.Join(backup, name)); err != nil {
+		if err := checkStorage(s.cfg.BackupDir, reserve+minGeoUpdateFreeBytes); err != nil {
+			return fail(err)
+		}
+		backup, err = os.MkdirTemp(s.cfg.BackupDir, "geo-transaction-")
+		if err != nil {
+			return fail(err)
+		}
+
+		defer func() {
+			if backup != "" && !journalReady {
+				_ = os.RemoveAll(backup)
+			}
+		}()
+		for _, name := range changed {
+			path := filepath.Join(s.cfg.GeoDir, name)
+			if info, err := os.Lstat(path); err == nil {
+				if info.Mode()&os.ModeSymlink != 0 {
+					target, e := os.Readlink(path)
+					if e != nil {
+						return fail(e)
+					}
+					if e = writeFileAtomic(filepath.Join(backup, name+".symlink"), []byte(target), 0600); e != nil {
+						return fail(e)
+					}
+					continue
+				}
+				if err := copyGeoFile(path, filepath.Join(backup, name)); err != nil {
+					return fail(err)
+				}
+			} else if !os.IsNotExist(err) {
 				return fail(err)
 			}
-		} else if !os.IsNotExist(err) {
+		}
+	}
+	// Re-check after optional user backups on a shared filesystem.
+	if keep {
+		if err := s.checkGeoStorageHeadroom(minGeoUpdateFreeBytes + reserve); err != nil {
 			return fail(err)
 		}
 	}
@@ -299,7 +356,7 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		return fail(err)
 	}
 	var snapshots []recoveryFile
-	journalReady := false
+
 	cleanupRecovery := func() {
 		retired, err := retireRecoveryDirectory(journalDir)
 		if err != nil {
@@ -329,7 +386,7 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		return fail(err)
 	}
 	journalReady = true
-	keepBackupDir = true
+
 	rollback := func() error {
 		var errors []string
 		for _, f := range snapshots {
@@ -364,7 +421,12 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		return map[string]any{"ok": false, "stderr": "Новые geo-базы не активированы; выполнен откат", "restart": activation, "rollback": restored, "rollbackError": fmt.Sprint(restoreErr), "rollbackBackup": backup}
 	}
 	if err := commitTransactionRecovery(journalDir); err != nil {
-		return map[string]any{"ok": false, "stderr": err.Error(), "rollbackError": fmt.Sprint(rollback()), "rollbackBackup": backup}
+		restoreErr := rollback()
+		var restored map[string]any
+		if restart && restoreErr == nil {
+			restored = s.serviceAction("restart")
+		}
+		return map[string]any{"ok": false, "stderr": err.Error(), "rollback": restored, "rollbackError": fmt.Sprint(restoreErr), "rollbackBackup": backup}
 	}
 	if keep {
 		if err := completeGeoBackup(backup); err != nil {
@@ -373,18 +435,9 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		}
 	}
 	cleanupRecovery()
-	if !keep {
-		_ = os.RemoveAll(backup)
-	} else {
+	if keep {
 		result["rollbackBackup"] = backup
 	}
 	result["restart"], result["status"], result["changedFiles"] = activation, s.geoStatus(), changed
 	return result
-}
-
-func (s *serverState) restartGeoService() map[string]any {
-	if s.geoStaging {
-		return map[string]any{"ok": true, "skipped": true}
-	}
-	return s.serviceAction("restart")
 }

@@ -1,3 +1,4 @@
+import { modalNoticeView } from './notice-view.js';
 import { byteSize } from './formatters.js';
 import { proxyDisplayName } from './proxy-label.js';
 
@@ -88,6 +89,7 @@ export function configHistoryDialogView({ state, escapeHtml }) {
           </article>`;
         }).join('')}
       </div>` : ''}
+      ${modalNoticeView(state, escapeHtml, 'configHistory')}
       <div class="modal-actions">
         <button type="button" class="btn secondary" data-action="refreshConfigHistory" ${loading ? 'disabled' : ''}>Обновить список</button>
         <button type="button" class="btn primary" data-action="closeConfigHistory">Закрыть</button>
@@ -134,6 +136,7 @@ export function deviceRegistryDialogView({ state, escapeHtml }) {
           <input id="deviceEditNote" value="${escapeHtml(state.deviceEditNote || '')}" placeholder="Например: всегда через EU сервер" maxlength="160" />
         </div>
       </div>
+      ${modalNoticeView(state, escapeHtml, 'deviceEditor')}
       <div class="modal-actions">
         ${editingExisting ? `<button type="button" class="btn danger secondary" data-action="deleteDeviceRegistryEntry" ${saving ? 'disabled' : ''}>Удалить имя</button>` : ''}
         <button type="button" class="btn secondary" data-action="closeDeviceEditor" ${saving ? 'disabled' : ''}>Отмена</button>
@@ -181,17 +184,17 @@ export function ruleLogicPreviewMarkup({ state, routeKinds, outboundTargetOption
     });
     conditionText = `трафик с устройства ${summarizeList(named, false)}`;
   } else if (kind === 'domain') {
-    conditionText = `запрос к домену ${summarizeList(values, false)}`;
+    conditionText = `запрос к домену ${summarizeList(values, state.privacyMode)}`;
   } else if (kind === 'ip') {
-    conditionText = `трафик на IP/подсеть ${summarizeList(values, false)}`;
+    conditionText = `трафик на IP/подсеть ${summarizeList(values, state.privacyMode)}`;
   } else if (kind === 'port') {
-    conditionText = `${netLabel}-трафик на порт ${summarizeList(values, false)}`;
+    conditionText = `${netLabel}-трафик на порт ${summarizeList(values, state.privacyMode)}`;
   } else if (kind === 'protocol') {
-    conditionText = `протокол ${summarizeList(values, false)}`;
+    conditionText = `протокол ${summarizeList(values, state.privacyMode)}`;
   } else if (kind === 'inboundTag') {
-    conditionText = `входящий поток ${summarizeList(values, false)}`;
+    conditionText = `входящий поток ${summarizeList(values, state.privacyMode)}`;
   } else {
-    conditionText = `${routeKinds?.[kind] || kind}: ${summarizeList(values, false)}`;
+    conditionText = `${routeKinds?.[kind] || kind}: ${summarizeList(values, state.privacyMode)}`;
   }
 
   return `<div class="route-logic-preview" aria-live="polite">

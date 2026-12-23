@@ -1,12 +1,12 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -25,8 +25,8 @@ func domainProbeURL(rawHost string, rawURL string) (string, string, string, stri
 	if !strings.Contains(value, "://") {
 		value = "https://" + strings.Trim(value, "/")
 	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	parsed, err := validateExternalURL(value, false)
+	if err != nil || parsed.User != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return "", "", "", "", fmt.Errorf("нужен домен или http/https URL")
 	}
 	port := parsed.Port()
@@ -50,9 +50,9 @@ func directHTTPProbe(rawURL string, timeoutMs int, attempts int) map[string]any 
 	if attempts < 1 {
 		attempts = 1
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Timeout: time.Duration(timeoutMs) * time.Millisecond, Transport: transport}
+	client, cleanup := newSafeExternalHTTPClient(time.Duration(timeoutMs)*time.Millisecond, false, nil)
+	defer cleanup()
+	client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	var best int64 = -1
 	var bestStatus int
 	var lastLatency int64
@@ -121,7 +121,7 @@ func directTCPProbe(host string, port string, timeoutMs int, attempts int) map[s
 	for attempt := 0; attempt < attempts+1; attempt++ {
 		measured := attempt > 0
 		started := time.Now()
-		conn, err := dialTCPPreferIPv4(address, time.Duration(timeoutMs)*time.Millisecond)
+		conn, err := safeProbeDial("tcp", address, timeoutMs)
 		latency := time.Since(started).Milliseconds()
 		lastLatency = latency
 		if err != nil {
@@ -264,7 +264,11 @@ func (s *serverState) domainProxyProbe(payload map[string]any) map[string]any {
 	if timeoutMs > 15000 {
 		timeoutMs = 15000
 	}
-	ping := directPingProbe(host, timeoutMs)
+	ip, err := externalProbeIP(host, timeoutMs)
+	if err != nil {
+		return map[string]any{"ok": false, "stderr": err.Error()}
+	}
+	ping := directPingProbe(ip, timeoutMs)
 	directAttempts := 3
 	directTCP := directTCPProbe(host, port, timeoutMs, directAttempts)
 	direct := directHTTPProbe(rawURL, timeoutMs, directAttempts)
@@ -317,4 +321,28 @@ func (s *serverState) domainProxyProbe(payload map[string]any) map[string]any {
 		"checks":   checks,
 		"verdict":  verdict,
 	}
+}
+
+func safeProbeDial(network, address string, timeoutMs int) (net.Conn, error) {
+	d := time.Duration(timeoutMs) * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return safeExternalDialContext(nil, d)(ctx, network, address)
+}
+func externalProbeIP(host string, timeoutMs int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	if len(ips) == 0 {
+		return "", fmt.Errorf("Нет внешнего адреса")
+	}
+	for _, ip := range ips {
+		if isDisallowedExternalIP(ip.IP) {
+			return "", fmt.Errorf("Локальные адреса запрещены")
+		}
+	}
+	return ips[0].IP.String(), nil
 }

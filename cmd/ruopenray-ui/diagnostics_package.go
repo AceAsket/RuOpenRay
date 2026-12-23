@@ -2,7 +2,6 @@ package main
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
@@ -17,16 +16,13 @@ import (
 )
 
 func (s *serverState) downloadDiagnosticsPackage(w http.ResponseWriter, r *http.Request) {
-	var buffer bytes.Buffer
-	if err := s.buildDiagnosticsPackage(&buffer); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
 	name := "ruopenray-diagnostics-" + time.Now().Format("20060102-150405") + ".tar.gz"
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.Copy(w, &buffer)
+	if err := s.buildDiagnosticsPackage(w); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (s *serverState) buildDiagnosticsPackage(out io.Writer) error {
@@ -132,8 +128,8 @@ func (s *serverState) diagnosticsStatusPayloads() []diagnosticsNamedPayload {
 		{name: "status/server-mode.json", payload: redactDiagnosticAny(s.serverModeReport(), nil, "", "")},
 		{name: "status/geo.json", payload: s.supportGeoSummary()},
 		{name: "status/subscriptions.json", payload: redactDiagnosticAny(s.subscriptionReport(), nil, "", "")},
-		{name: "status/subscription-schedule.json", payload: s.subscriptionSchedule()},
-		{name: "status/route-presets.json", payload: s.routePresetsReport()},
+		{name: "status/subscription-schedule.json", payload: redactDiagnosticAny(s.subscriptionSchedule(), nil, "", "")},
+		{name: "status/route-presets.json", payload: redactDiagnosticAny(s.routePresetsReport(), nil, "", "")},
 	}
 }
 
@@ -164,8 +160,8 @@ func (s *serverState) diagnosticsCommands() []diagnosticsCommand {
 		{name: "commands/ip-link-awg-wg.txt", timeout: 5 * time.Second, command: "sh", args: []string{"-c", "ip -o link show | grep -Ei '(^[0-9]+: (a?wg|.*amnezia))' || true"}},
 		{name: "commands/ip-route-amnezia.txt", timeout: 5 * time.Second, command: "ip", args: []string{"route", "show", "table", amneziaRouteTable}},
 		{name: "commands/nft-ruopenray.txt", timeout: 5 * time.Second, command: "nft", args: []string{"list", "table", "inet", "ruopenray"}},
-		{name: "commands/nft-b4-grep.txt", timeout: 8 * time.Second, command: "sh", args: []string{"-c", "nft list ruleset 2>/dev/null | grep -Ei 'b4|nfqueue| queue | dport 53|redirect' | head -n 240"}},
-		{name: "commands/nft-ruleset.txt", timeout: 8 * time.Second, command: "nft", args: []string{"list", "ruleset"}},
+		{name: "commands/nft-b4-grep.txt", timeout: 8 * time.Second, command: "sh", args: []string{"-c", "nft -t list ruleset 2>/dev/null | grep -Ei 'b4|nfqueue| queue | dport 53|redirect' | head -n 240"}},
+		{name: "commands/nft-ruleset.txt", timeout: 8 * time.Second, command: "nft", args: []string{"-t", "list", "ruleset"}},
 		{name: "commands/iptables-save.txt", timeout: 8 * time.Second, command: "iptables-save"},
 		{name: "commands/uci-ruopenray-ui.txt", timeout: 5 * time.Second, command: "uci", args: []string{"show", "ruopenray-ui"}},
 		{name: "commands/uci-xray.txt", timeout: 5 * time.Second, command: "uci", args: []string{"show", "xray"}},
@@ -187,11 +183,17 @@ func (s *serverState) diagnosticsLogFiles() []diagnosticsLogFile {
 	paths := append([]string{}, s.configuredLogPaths()...)
 	sort.Strings(paths)
 	out := []diagnosticsLogFile{}
+	seen := map[string]int{}
 	for _, path := range paths {
 		if path == "" || !fileExists(path) {
 			continue
 		}
-		name := "logs/" + diagnosticsSafeName(filepath.Base(path)) + ".tail.log"
+		base := diagnosticsSafeName(filepath.Base(path))
+		seen[base]++
+		name := "logs/" + base + ".tail.log"
+		if seen[base] > 1 {
+			name = fmt.Sprintf("logs/%d/%s.tail.log", seen[base], base)
+		}
 		body := "$ tail -n 500 " + path + "\n\n" + fmt.Sprint(runTimeout(5*time.Second, "tail", "-n", "500", path)["stdout"]) + "\n"
 		out = append(out, diagnosticsLogFile{name: name, body: redactSupportText(body)})
 	}
@@ -307,6 +309,9 @@ func cloneConfigMap(value map[string]any) map[string]any {
 }
 
 func redactDiagnosticAny(value any, tags map[string]string, key string, parentKey string) any {
+	if strings.EqualFold(key, "headers") {
+		return "[masked]"
+	}
 	switch typed := value.(type) {
 	case map[string]any:
 		out := map[string]any{}
@@ -358,15 +363,15 @@ func diagnosticsSensitiveKey(key string, parentKey string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", ""))
 	parent := strings.ToLower(parentKey)
 	switch normalized {
-	case "password", "pass", "secret", "secretkey", "token", "accesstoken", "privatekey", "presharedkey", "apikey", "authorization", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "accountid", "address", "addressv4", "addressv6", "endpoint", "server", "servername", "sni", "host", "hosts", "dest", "publickey", "peerpublickey", "email", "url", "geoipurl", "geositeurl", "subscriptionurl", "mac", "customname", "licensekey":
+	case "password", "pass", "secret", "secretkey", "token", "accesstoken", "privatekey", "presharedkey", "apikey", "authorization", "shortid", "shortids", "spiderx", "id", "uuid", "alterid", "accountid", "address", "addressv4", "addressv6", "endpoint", "server", "servername", "sni", "host", "hosts", "dest", "publickey", "peerpublickey", "email", "url", "geoipurl", "geositeurl", "subscriptionurl", "mac", "customname", "licensekey", "chatid", "telegramchatid", "bottoken", "telegrambottoken", "webhookurl", "webhooktoken", "ntfytopic", "probeurl", "mirrorprefix", "hwid", "passphrase", "psk", "headers":
 		return true
 	}
 	return parent == "headers" && normalized == "host"
 }
 
 var supportRedactors = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(://)[^/@\s:]+:[^/@\s]+@`),
-	regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)\S+`),
+	regexp.MustCompile(`(?i)(://)[^/@\s]+@`),
+	regexp.MustCompile(`(?i)(authorization\s*:\s*(?:bearer|basic)\s+)\S+`),
 	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*')[^']*'`),
 	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*")[^"]*"`),
 	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)[=:\s]+)[^'"\s]+`),

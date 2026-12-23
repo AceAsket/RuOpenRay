@@ -170,6 +170,9 @@ func (s *serverState) serverModeAWGRuntimeApply(payload map[string]any) map[stri
 	}
 
 	backup := s.backupFirewallUCI("server-mode-awg-runtime")
+	if backup["ok"] != true {
+		return map[string]any{"ok": false, "error": firstNonEmpty(trimmedPayloadString(backup, "error"), "Не удалось сохранить копию firewall"), "backup": backup}
+	}
 	steps := []map[string]any{}
 	serviceBody := serverModeAWGServiceScript(s.serverModeAWGRuntimeDir())
 	if err := writeServerModeRuntimeFile(serverModeAWGServicePath, []byte(serviceBody), 0o755); err != nil {
@@ -191,10 +194,7 @@ func (s *serverState) serverModeAWGRuntimeApply(payload map[string]any) map[stri
 			steps = append(steps, serverModeAWGFirewallSetSteps(awg, routerIPs)...)
 		}
 	}
-	steps = append(steps, runTimeout(10*time.Second, "uci", "commit", "firewall"))
-	if fileExists("/etc/init.d/firewall") {
-		steps = append(steps, runTimeout(20*time.Second, "/etc/init.d/firewall", "reload"))
-	}
+	steps = commitServerFirewall(steps)
 	if !serverModeStepsOK(steps) {
 		rollback := s.serverModeAWGRuntimeRollback(storedMode, serviceOwnsInterfaces, backup)
 		return map[string]any{"ok": false, "error": "Не удалось применить firewall для AWG runtime; выполнен откат к предыдущей конфигурации.", "backup": backup, "plan": plan, "steps": steps, "rollback": rollback, "status": s.serverModeAWGRuntimeStatus(storedMode)}
@@ -313,8 +313,15 @@ func (s *serverState) serverModeAWGRuntimeDisable() map[string]any {
 	if runtime.GOOS == "windows" || !commandExists("uci") {
 		return map[string]any{"ok": false, "available": false, "error": "AWG runtime недоступен на этой системе."}
 	}
-	mode, _ := s.loadServerModeConfig()
+	mode, err := s.loadServerModeConfig()
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	wasEnabled := s.serverModeAWGRuntimeStatus(mode)["enabled"] == true
 	backup := s.backupFirewallUCI("server-mode-awg-runtime-disable")
+	if backup["ok"] != true {
+		return map[string]any{"ok": false, "error": firstNonEmpty(trimmedPayloadString(backup, "error"), "Не удалось сохранить копию firewall"), "backup": backup}
+	}
 	steps := []map[string]any{}
 	if fileExists(serverModeAWGServicePath) {
 		steps = append(steps,
@@ -322,13 +329,14 @@ func (s *serverState) serverModeAWGRuntimeDisable() map[string]any {
 			runTimeout(10*time.Second, serverModeAWGServicePath, "disable"),
 		)
 	}
-	steps = append(steps, serverModeAWGFirewallClearStep(), runTimeout(10*time.Second, "uci", "commit", "firewall"))
-	if fileExists("/etc/init.d/firewall") {
-		steps = append(steps, runTimeout(20*time.Second, "/etc/init.d/firewall", "reload"))
-	}
+	steps = append(steps, serverModeAWGFirewallClearStep())
+	steps = commitServerFirewall(steps)
 	status := s.serverModeAWGRuntimeStatus(mode)
-	return map[string]any{
-		"ok":     serverModeStepsOK(steps) && status["active"] != true && status["enabled"] != true,
+	if !serverModeStepsOK(steps) || status["active"] == true || status["enabled"] == true {
+		rollback := s.serverModeAWGRuntimeRollback(mode, wasEnabled, backup)
+		return map[string]any{"ok": false, "error": "Ошибка отключения AWG", "steps": steps, "backup": backup, "rollback": rollback}
+	}
+	return map[string]any{"ok": true,
 		"backup": backup, "steps": steps, "status": status,
 		"message": "AmneziaWG server runtime остановлен, его managed firewall удален.",
 	}
@@ -701,15 +709,7 @@ func (s *serverState) serverModeAWGRuntimeRollback(previous serverModeConfig, pr
 		runTimeout(10*time.Second, serverModeAWGServicePath, "stop"),
 		runTimeout(10*time.Second, serverModeAWGServicePath, "disable"),
 	}
-	if backup != nil && backup["ok"] == true && strings.TrimSpace(fmt.Sprint(backup["path"])) != "" {
-		path := strings.TrimSpace(fmt.Sprint(backup["path"]))
-		steps = append(steps, runTimeout(15*time.Second, "sh", "-c", serverModeFirewallRestoreCommand(path)))
-	} else {
-		steps = append(steps, serverModeAWGFirewallClearStep(), runTimeout(10*time.Second, "uci", "commit", "firewall"))
-	}
-	if fileExists("/etc/init.d/firewall") {
-		steps = append(steps, runTimeout(20*time.Second, "/etc/init.d/firewall", "reload"))
-	}
+	steps = append(steps, restoreServerFirewall(backup)...)
 	if err := s.saveServerModeConfig(previous); err != nil {
 		steps = append(steps, map[string]any{"ok": false, "action": "restore-server-mode-config", "error": err.Error()})
 	} else {

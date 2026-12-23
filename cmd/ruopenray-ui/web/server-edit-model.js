@@ -22,8 +22,8 @@ function primaryEndpoint(outbound = {}) {
 
 function primaryUser(outbound = {}) {
   const protocol = outbound?.protocol;
-  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0]?.users?.[0] || outbound?.settings || {};
-  if (protocol === 'http' || protocol === 'socks') return outbound?.settings?.servers?.[0]?.users?.[0] || outbound?.settings || {};
+  if (protocol === 'vless' || protocol === 'vmess') return outbound?.settings?.vnext?.[0]?.users?.[0] || primaryEndpoint(outbound);
+  if (protocol === 'http' || protocol === 'socks') return outbound?.settings?.servers?.[0]?.users?.[0] || primaryEndpoint(outbound);
   if (protocol === 'trojan' || protocol === 'shadowsocks') return primaryEndpoint(outbound);
   return {};
 }
@@ -245,6 +245,9 @@ export function validateServerEndpoint(outbound) {
 
 export function patchServerEditField(outbound, field, value) {
   const next = clone(outbound);
+  for (const key of ['vnext', 'servers']) {
+    if (next.settings?.[key] === null) delete next.settings[key];
+  }
   const raw = ['pass', 'password'].includes(field) ? String(value ?? '') : String(value ?? '').trim();
   const protocol = field === 'protocol' ? raw : (next.protocol || 'vless');
 
@@ -256,7 +259,7 @@ export function patchServerEditField(outbound, field, value) {
     if (previous.servers?.length > 1 || previous.vnext?.length > 1 || primaryEndpoint(next).users?.length > 1) {
       throw new Error('Для смены протокола с несколькими адресами или пользователями используйте JSON.');
     }
-    const endpoint = { address, port };
+    const endpoint = { address, port: /^\d+$/.test(port) ? Number(port) : port };
     const usesId = raw === 'vmess' || raw === 'vless';
     const user = raw === 'vless' ? { encryption: 'none' } : {};
     next.settings = flat ? { ...endpoint, ...user } : usesId
@@ -266,7 +269,7 @@ export function patchServerEditField(outbound, field, value) {
 
   if (['address', 'port', 'id', 'password', 'userSecurity', 'flow', 'user', 'pass'].includes(field)) {
     const settings = ensureObject(next, 'settings');
-    const flat = !settings.servers && !settings.vnext && ['address', 'port', 'id', 'password'].some((key) => key in settings);
+    const flat = !settings.servers && !settings.vnext && ['address', 'port', 'id', 'password', 'user', 'pass'].some((key) => key in settings);
     if (['trojan', 'shadowsocks', 'http', 'socks'].includes(protocol)) {
       delete settings.vnext;
       const server = flat ? settings : ensureArrayItem(settings, 'servers');

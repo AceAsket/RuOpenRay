@@ -80,6 +80,8 @@ func (s *serverState) serveSSE(w http.ResponseWriter, r *http.Request, eventName
 
 	for {
 		select {
+		case <-s.stopping:
+			return
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:

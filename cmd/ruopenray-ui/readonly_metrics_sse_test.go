@@ -183,6 +183,7 @@ func TestStaticHandlerServesIndexAndStyles(t *testing.T) {
 		t.Fatal("missing ETag on /styles.css")
 	}
 	css304Req := httptest.NewRequest(http.MethodGet, "/styles.css", nil)
+	css304Req.Header.Set("Accept-Encoding", "gzip")
 	css304Req.Header.Set("If-None-Match", etag)
 	css304Rec := httptest.NewRecorder()
 	s.handleStatic(css304Rec, css304Req)

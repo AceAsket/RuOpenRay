@@ -31,6 +31,11 @@ type geoBackupManifest struct {
 
 // This ownership marker is written only after the live transaction commits.
 // Unmarked or damaged snapshots remain available for manual recovery.
+func validGeoBackupName(name string) bool {
+	name = strings.TrimSuffix(name, ".symlink")
+	return strings.HasSuffix(name, ".dat") && geodata.CleanFileName(name) == name
+}
+
 func completeGeoBackup(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -38,7 +43,7 @@ func completeGeoBackup(dir string) error {
 	}
 	manifest := geoBackupManifest{Version: 1, Kind: "ruopenray-geo-backup", State: "complete"}
 	for _, entry := range entries {
-		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() || geodata.CleanFileName(entry.Name()) != entry.Name() {
+		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() || !validGeoBackupName(entry.Name()) {
 			return fmt.Errorf("необычный файл geo-бэкапа")
 		}
 		sha, err := regularFileSHA(filepath.Join(dir, entry.Name()))
@@ -111,7 +116,7 @@ func removeCompletedGeoBackup(root, dir string) (int64, error) {
 	allowed := map[string]bool{geoBackupManifestName: true}
 	var freed int64
 	for _, file := range manifest.Files {
-		if allowed[file.Name] || geodata.CleanFileName(file.Name) != file.Name || !strings.HasSuffix(file.Name, ".dat") {
+		if allowed[file.Name] || !validGeoBackupName(file.Name) {
 			return 0, fmt.Errorf("неразрешённый файл geo-бэкапа")
 		}
 		allowed[file.Name] = true

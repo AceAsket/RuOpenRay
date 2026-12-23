@@ -264,9 +264,14 @@ func (s *serverState) loadWarpAccount() (*WarpAccount, error) {
 	if acc.MTU < 1000 || acc.MTU > 1500 {
 		acc.MTU = warpDefaultMTU
 	}
+	if acc.PrivateKey, err = s.decryptSecret(acc.PrivateKey); err != nil {
+		return nil, err
+	}
+	if acc.AccessToken, err = s.decryptSecret(acc.AccessToken); err != nil {
+		return nil, err
+	}
 	return &acc, nil
 }
-
 func (s *serverState) saveWarpAccount(acc *WarpAccount) error {
 	if err := os.MkdirAll(s.cfg.DataDir, 0o700); err != nil {
 		return err
@@ -282,17 +287,20 @@ func (s *serverState) saveWarpAccount(acc *WarpAccount) error {
 		acc.CreatedAt = now
 	}
 	acc.UpdatedAt = now
-	body, err := json.MarshalIndent(acc, "", "  ")
+	stored := *acc
+	var err error
+	if stored.PrivateKey, err = s.encryptSecret(stored.PrivateKey); err != nil {
+		return err
+	}
+	if stored.AccessToken, err = s.encryptSecret(stored.AccessToken); err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
 		return err
 	}
 	body = append(body, '\n')
-	target := s.warpStatePath()
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, target)
+	return writeFileAtomic(s.warpStatePath(), body, 0600)
 }
 
 func buildWarpXrayOutbound(acc *WarpAccount) map[string]any {
@@ -404,7 +412,9 @@ func registerCloudflareWarp(ctx context.Context, regURL string, client *http.Cli
 		regURL = warpRegisterURL
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 12 * time.Second}
+		var cleanup func()
+		client, cleanup = newSafeExternalHTTPClient(12*time.Second, true, nil)
+		defer cleanup()
 	}
 	privKey, pubKey, err := generateWarpKeypair()
 	if err != nil {
@@ -494,7 +504,17 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 	case subpath == "" && r.Method == http.MethodGet:
 		writeJSON(w, 200, s.warpStatusMap())
 	case subpath == "/register" && r.Method == http.MethodPost:
-		payload, _ := readJSON(w, r)
+		payload, err := readJSON(w, r)
+		if ep := trimmedPayloadString(payload, "endpoint"); err == nil && ep != "" {
+			err = validateWarpEndpoint(ep)
+		}
+		if dp := trimmedPayloadString(payload, "dialerProxy"); dp != "" && (!safeGroupTag(dp) || dp == "out-warp") {
+			err = fmt.Errorf("Некорректный dialerProxy")
+		}
+		if err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 		acc, err := registerCloudflareWarp(r.Context(), warpRegisterURL, nil)
 		if err != nil {
 			s.recordAudit(r, "warp-register", false, err.Error())
@@ -586,6 +606,10 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 			if clean == "<nil>" {
 				clean = ""
 			}
+			if clean != "" && (!safeGroupTag(clean) || clean == "out-warp") {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "Некорректный dialerProxy"})
+				return
+			}
 			candidate.DialerProxy = clean
 		}
 		if resRaw, ok := payload["reserved"]; ok {
@@ -639,6 +663,10 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 			clean := strings.TrimSpace(fmt.Sprint(dp))
 			if clean == "<nil>" {
 				clean = ""
+			}
+			if clean != "" && (!safeGroupTag(clean) || clean == "out-warp") {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "Некорректный dialerProxy"})
+				return
 			}
 			acc.DialerProxy = clean
 			if err := s.saveWarpAccount(acc); err != nil {

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type routeExplainInput struct {
@@ -34,7 +35,7 @@ type routeExplainRuleResult struct {
 	Missing     []string `json:"missing,omitempty"`
 }
 
-var explainSlots = make(chan struct{}, 2)
+var explainSlots = make(chan struct{}, 1)
 
 func (s *serverState) explainRoutePayload(payload map[string]any) map[string]any {
 	select {
@@ -140,7 +141,7 @@ func (s *serverState) explainRouteConfig(cfg map[string]any, input routeExplainI
 		}
 	}
 
-	budget := explainBudget{dir: s.cfg.GeoDir, remaining: 64 << 20, items: 250000, regex: 1024, cache: map[string]geoCatalogReport{}, files: map[string]map[string][]byte{}}
+	budget := explainBudget{dir: s.cfg.GeoDir, remaining: 24 << 20, items: 250000, regex: 1024, cache: map[string]geoCatalogReport{}, files: map[string]map[string][]byte{}}
 	limitError := map[string]any{"ok": false, "error": "Превышен лимит проверки маршрута. Уменьшите число правил или размер Geo-списков."}
 	if len(rawRules) > 4096 {
 		return limitError
@@ -528,6 +529,31 @@ func matchDomainItems(items []string, domain string) (bool, string) {
 	return false, ""
 }
 
+// Limit both the number and input size of retained expressions.
+var explainRegexCache = struct {
+	sync.Mutex
+	items map[string]*regexp.Regexp
+}{items: make(map[string]*regexp.Regexp)}
+
+func explainPattern(val string) (*regexp.Regexp, error) {
+	if len(val) > 256 {
+		return regexp.Compile(val)
+	}
+	explainRegexCache.Lock()
+	defer explainRegexCache.Unlock()
+	if re := explainRegexCache.items[val]; re != nil {
+		return re, nil
+	}
+	re, err := regexp.Compile(val)
+	if err == nil {
+		if len(explainRegexCache.items) >= 64 {
+			clear(explainRegexCache.items)
+		}
+		explainRegexCache.items[val] = re
+	}
+	return re, err
+}
+
 func matchSingleDomainPattern(pattern, domain string) bool {
 	clean := strings.TrimSpace(pattern)
 	if clean == "" {
@@ -550,7 +576,7 @@ func matchSingleDomainPattern(pattern, domain string) bool {
 	case "dotless":
 		return !strings.Contains(domain, ".") && strings.Contains(domain, valLower)
 	case "regexp":
-		re, err := regexp.Compile(val)
+		re, err := explainPattern(val)
 		if err != nil {
 			return false
 		}

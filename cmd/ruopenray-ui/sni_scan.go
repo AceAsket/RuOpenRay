@@ -19,7 +19,9 @@ func (s *serverState) scanSNI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "Укажите IP или домен для поиска"})
 		return
 	}
-	targetIP, err := resolveIPv4(target)
+	lookupCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	targetIP, err := resolveIPv4(lookupCtx, target)
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -66,6 +68,12 @@ func (s *serverState) scanSNI(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	ips, network := cidrHosts(targetIP, cidr, limit)
+	for _, ip := range ips {
+		if isDisallowedExternalIP(ip) {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "В диапазоне есть локальные адреса"})
+			return
+		}
+	}
 	jobs := make(chan net.IP)
 	results := make(chan map[string]any, len(ips))
 	for worker := 0; worker < threads; worker++ {
@@ -102,11 +110,11 @@ func (s *serverState) scanSNI(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func resolveIPv4(value string) (net.IP, error) {
+func resolveIPv4(ctx context.Context, value string) (net.IP, error) {
 	if ip := net.ParseIP(value).To4(); ip != nil {
 		return ip, nil
 	}
-	ips, err := net.LookupIP(value)
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", value)
 	if err != nil {
 		return nil, err
 	}

@@ -125,7 +125,7 @@ function serverCard(outbound, index, activeTag) {
   const plan = state.coreMigration;
   const migration = plan && plan.original === state.jsonDraft && plan.token === state.token &&
     plan.version === String(state.status?.core?.version || '').trim() &&
-    plan.changes?.find((item) => item.tag === outbound?.tag);
+    plan.changes?.find((item) => item.index === index);
   return `<article class="server-row server-card ${active ? 'is-active' : ''} ${validationIssue ? 'has-xray-error' : ''}">
     <div class="server-identity">
       <span class="server-protocol">${escapeHtml(outbound?.protocol || 'unknown')}</span>

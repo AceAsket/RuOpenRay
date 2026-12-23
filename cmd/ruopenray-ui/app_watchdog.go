@@ -283,7 +283,7 @@ func (s *serverState) scheduleAppUpdateWithScript(staged, target, expected strin
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	defer cmd.Process.Release()
+
 	watching := false
 	for i := 0; i < 40; i++ {
 		if _, e := os.Stat(path + ".watching"); e == nil {
@@ -293,27 +293,32 @@ func (s *serverState) scheduleAppUpdateWithScript(staged, target, expected strin
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !watching {
-		cmd.Process.Kill()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, fmt.Errorf("независимый watchdog не подтвердил запуск")
 	}
 	p.WatchdogPID = cmd.Process.Pid
 	b, _ = json.Marshal(p)
 	if err = writeFileAtomic(path, b, 0600); err != nil {
-		cmd.Process.Kill()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, err
 	}
 	if err = replaceExecutableAcrossFilesystems(staged, target); err != nil {
-		cmd.Process.Kill()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		restored, failure := restoreUnarmedAppReplacement(p, err)
 		cleanup = restored
 		return nil, failure
 	}
 	if err = renameDurable(path+".waiting", path+".armed"); err != nil {
-		cmd.Process.Kill()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		restored, failure := restoreUnarmedAppReplacement(p, err)
 		cleanup = restored
 		return nil, failure
 	}
 	cleanup = false
+	_ = cmd.Process.Release()
 	return map[string]any{"ok": true, "watchdogPID": cmd.Process.Pid, "backup": backup, "readinessTimeoutSeconds": 45, "state": "pending", "updateId": p.UpdateID}, nil
 }

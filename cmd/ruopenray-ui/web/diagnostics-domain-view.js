@@ -228,17 +228,17 @@ function diagnosticsDomainView() {
       <div class="diagnostic-list">
         ${logRows.length ? logRows.map((item) => `<article class="diagnostic-row">
           <div>
-            <strong>${escapeHtml(item.host)}</strong>
+            <strong>${escapeHtml(state.privacyMode ? 'Домен' : item.host)}</strong>
             <span>${item.devices.size || 'нет'} устройств · ${escapeHtml([...item.protocols].join('/') || 'protocol ?')} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
           </div>
           <em>${item.hits} событий</em>
-          <button class="btn secondary" data-domain-to-route="${escapeHtml(item.host)}">В правило</button>
+          <button class="btn secondary" data-domain-to-route="${escapeHtml(state.privacyMode ? 'Домен' : item.host)}">В правило</button>
         </article>`).join('') : rows.map(({ info, index }) => `<article class="diagnostic-row">
           <div>
             <strong>${escapeHtml(info.value)}</strong>
             <span>${escapeHtml(info.detail || 'domain rule')}</span>
           </div>
-          <em>${escapeHtml(info.outbound)}</em>
+          <em>${escapeHtml(state.privacyMode ? 'Выход' : info.outbound)}</em>
           <button class="btn secondary" data-route-focus="${index}">Найти</button>
         </article>`).join('') || '<p class="muted">В логах и маршрутизации пока нет доменов. Включите access-логи или добавьте доменное правило.</p>'}
       </div>
@@ -307,13 +307,13 @@ function domainMonitorDeviceFilterChips(item = {}) {
   if (!chips.length) {
     const ip = item.sourceIp || 'router';
     const label = item.sourceDevice || ip;
-    return `<button class="domain-monitor-device-chip" type="button" data-domain-device-events="${escapeHtml(ip)}">${escapeHtml(label)}</button>`;
+    return `<button class="domain-monitor-device-chip" data-sensitive type="button" data-domain-device-events="${escapeHtml(ip)}">${escapeHtml(label)}</button>`;
   }
   return chips.map((device) => {
     const ip = device.ip || 'router';
     const label = device.name || device.ip || 'router';
     const hits = Number(device.hits || 0);
-    return `<button class="domain-monitor-device-chip" type="button" data-domain-device-events="${escapeHtml(ip)}">${escapeHtml(label)}${hits ? ` <b>${hits.toLocaleString('ru-RU')}</b>` : ''}</button>`;
+    return `<button class="domain-monitor-device-chip" data-sensitive type="button" data-domain-device-events="${escapeHtml(ip)}">${escapeHtml(label)}${hits ? ` <b>${hits.toLocaleString('ru-RU')}</b>` : ''}</button>`;
   }).join('');
 }
 
@@ -604,17 +604,17 @@ function domainMonitorRowsHtml(monitored, fallbackRows, rows, eventsList = null)
   }
   const domainHtml = monitored.length ? monitored.slice(0, 80).map((item) => domainMonitorItemHtml(item)).join('') : fallbackRows.length && state.domainMonitorFilter === 'all' ? fallbackRows.map((item) => `<article class="diagnostic-row">
     <div>
-      <strong>${escapeHtml(item.host)}</strong>
+      <strong>${escapeHtml(state.privacyMode ? 'Домен' : item.host)}</strong>
       <span>${item.devices.size || 'нет'} устройств · ${escapeHtml([...item.protocols].join('/') || 'protocol ?')} · ${escapeHtml([...item.outbound].map(proxyName).join(', ') || 'направление ?')}</span>
     </div>
     <em>${item.hits} событий</em>
-    <button class="btn secondary" data-domain-to-route="${escapeHtml(item.host)}">В правило</button>
+    <button class="btn secondary" data-domain-to-route="${escapeHtml(state.privacyMode ? 'Домен' : item.host)}">В правило</button>
   </article>`).join('') : rows.map(({ info, index }) => `<article class="diagnostic-row">
     <div>
       <strong>${escapeHtml(info.value)}</strong>
       <span>${escapeHtml(info.detail || 'domain rule')}</span>
     </div>
-    <em>${escapeHtml(info.outbound)}</em>
+    <em>${escapeHtml(state.privacyMode ? 'Выход' : info.outbound)}</em>
     <button class="btn secondary" data-route-focus="${index}">Найти</button>
   </article>`).join('') || '<p class="muted">Домены пока не пойманы. Включите access/DNS-логи Xray или dnsmasq parser.</p>';
   return `<div class="domain-monitor-scroll-window ${windowSize} domains">${domainHtml}</div>`;
