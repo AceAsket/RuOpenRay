@@ -40,7 +40,6 @@ export function createInitialState() {
   warpStatus: null,
   warpLoading: false,
   warpError: '',
-  warpManualOpen: false,
   warpDialerProxy: '',
   warpEndpoint: '',
   warpMtu: '',

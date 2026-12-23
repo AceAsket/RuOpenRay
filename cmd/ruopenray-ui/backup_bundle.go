@@ -505,6 +505,9 @@ func applyBackupContentWithWriter(content []backupContent, write func(string, []
 				break
 			}
 		}
+		if _, exists := previous[file.path]; exists {
+			continue
+		}
 		f, err := prepareRecoveryFile(file.path, ".ruopenray-restore-")
 		if err != nil {
 			return err

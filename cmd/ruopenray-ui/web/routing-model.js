@@ -206,23 +206,26 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
     return { kind: 'other', values: ['особое правило'] };
   }
   
+  function legacyRouteRuleKey(rule) {
+    const { kind, values } = routeTarget(rule || {});
+    return JSON.stringify({ type: rule?.type || 'field', outboundTag: rule?.outboundTag || '',
+      balancerTag: rule?.balancerTag || '', network: rule?.network || '', kind, values });
+  }
+
   function routeRuleKey(rule) {
     if (rule?.ruleTag && (rule.ruleTag.startsWith('ruopenray-rule:') || state.routeNames?.[`@group:${rule.ruleTag}`])) return `@rule:${rule.ruleTag}`;
-    const key = JSON.stringify(rule || {}, (_, value) => {
+    return JSON.stringify(rule || {}, (_, value) => {
       if (!value || Array.isArray(value) || typeof value !== 'object') return value;
       return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
     });
-    // Older drafts stored the first condition only. Carry the label forward.
-    if (state.routeNames && !Object.hasOwn(state.routeNames, key)) {
-      const { kind, values } = routeTarget(rule || {});
-      const legacy = JSON.stringify({ type: rule?.type || 'field', outboundTag: rule?.outboundTag || '',
-        balancerTag: rule?.balancerTag || '', network: rule?.network || '', kind, values });
-      if (state.routeNames[legacy]) {
-        state.routeNames[key] = state.routeNames[legacy];
-        delete state.routeNames[legacy];
-      }
-    }
-    return key;
+  }
+
+  function savedRouteRuleName(rule) {
+    if (!state.routeNames) return '';
+    const key = routeRuleKey(rule);
+    if (Object.hasOwn(state.routeNames, key)) return state.routeNames[key];
+    const legacy = legacyRouteRuleKey(rule);
+    return Object.hasOwn(state.routeNames, legacy) ? state.routeNames[legacy] : '';
   }
   
   function saveRouteNames() {
@@ -343,7 +346,7 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
   }
   
   function routeRuleName(rule, info) {
-    const saved = state.routeNames[routeRuleKey(rule)];
+    const saved = savedRouteRuleName(rule);
     return saved || guessRouteRuleName(rule, info);
   }
   
@@ -357,7 +360,7 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
   
   function copyRouteRuleName(fromRule, toRule) {
     const oldKey = routeRuleKey(fromRule);
-    const name = state.routeNames[oldKey];
+    const name = savedRouteRuleName(fromRule);
     if (!name) return;
     state.routeNames[routeRuleKey(toRule)] = name;
     if (oldKey !== routeRuleKey(toRule)) delete state.routeNames[oldKey];
@@ -472,7 +475,7 @@ export function createRoutingModel({ state, managedRouteTags, routeBundles, rout
       if (matched) return matched;
     }
     if (Array.isArray(rule?.source) && rule.source.length) return 'Устройство LAN';
-    if (state.routeNames[routeRuleKey(rule)]) return 'Пользовательское правило';
+    if (savedRouteRuleName(rule)) return 'Пользовательское правило';
     return 'Из профиля';
   }
   

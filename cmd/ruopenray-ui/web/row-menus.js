@@ -39,7 +39,11 @@ export function bindRowMenusAndFoldableHelp() {
     });
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      document.querySelectorAll('.row-more-menu[open]').forEach((openMenu) => {
+      const openMenus = [...document.querySelectorAll('.row-more-menu[open]')];
+      if (!openMenus.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openMenus.forEach((openMenu) => {
         closeMenu(openMenu);
         openMenu.querySelector(".row-more-trigger")?.focus();
       });

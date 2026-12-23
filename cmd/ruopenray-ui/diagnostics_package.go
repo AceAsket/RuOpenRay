@@ -341,7 +341,12 @@ func redactDiagnosticAny(value any, tags map[string]string, key string, parentKe
 		return out
 	case string:
 		return redactDiagnosticString(typed, tags, key, parentKey)
+	case bool:
+		return typed
 	default:
+		if typed != nil && diagnosticsSensitiveKey(key, parentKey) {
+			return "[masked]"
+		}
 		return typed
 	}
 }
@@ -371,10 +376,11 @@ func diagnosticsSensitiveKey(key string, parentKey string) bool {
 
 var supportRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(://)[^/@\s]+@`),
+	regexp.MustCompile(`(?i)("authorization"\s*:\s*"(?:bearer|basic)\s+)[^"]+`),
 	regexp.MustCompile(`(?i)(authorization\s*:\s*(?:bearer|basic)\s+)\S+`),
-	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*')[^']*'`),
-	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)\s*=\s*")[^"]*"`),
-	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token)[=:\s]+)[^'"\s]+`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token|bot_?token|chat_?id|webhook_?url|ntfy_?topic)\s*=\s*')[^']*'`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token|bot_?token|chat_?id|webhook_?url|ntfy_?topic)\s*=\s*")[^"]*"`),
+	regexp.MustCompile(`(?i)((?:password|passwd|private_?key|private\s+key|secret_?key|preshared_?key|preshared\s+key|api_?key|short_?id|token|bot_?token|chat_?id|webhook_?url|ntfy_?topic)[=:\s]+)[^'"\s]+`),
 	regexp.MustCompile(`(\[/)[^/\]]+(?:/[^/\]]+)*(/\]\S*)`),
 }
 

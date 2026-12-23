@@ -243,7 +243,7 @@ func (s *serverState) firewallStatus() map[string]any {
 	}
 	ipRouteActive := strings.Contains(fmt.Sprint(ipRoutes["stdout"]), "local") && strings.Contains(fmt.Sprint(ipRoutes["stdout"]), "dev lo")
 	routerMode := "unknown"
-	if strings.Contains(statusBody, " tproxy ") {
+	if nftUsesTproxy(statusBody) {
 		routerMode = "tproxy"
 	} else if strings.Contains(statusBody, " redirect ") {
 		routerMode = "redirect"
@@ -342,7 +342,7 @@ func parseFirewallStatusMeta(nftBody string) map[string]any {
 		}
 		return meta
 	}
-	if strings.Contains(nftBody, " tproxy ") {
+	if nftUsesTproxy(nftBody) {
 		meta["routerMode"] = "tproxy"
 	} else if strings.Contains(nftBody, " redirect ") {
 		meta["routerMode"] = "redirect"

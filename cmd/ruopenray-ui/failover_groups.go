@@ -32,6 +32,7 @@ type groupHealth struct {
 	since      time.Time
 	// A different connection behind the same tag must earn a new recovery window.
 	revision string
+	timedOut bool
 }
 
 func sameFailoverConfig(a, b failoverSettings) bool { return reflect.DeepEqual(a, b) }
@@ -46,9 +47,12 @@ func (h *groupHealth) sample(now time.Time, interval time.Duration, active, favo
 	h.FavoriteOK = favorite
 	if !favorite || h.Active == h.Favorite {
 		h.since = time.Time{}
+	} else if h.timedOut && !h.since.IsZero() && now.After(h.CheckedAt) && now.Sub(h.CheckedAt) > interval {
+		h.since = h.since.Add(now.Sub(h.CheckedAt))
 	} else if h.since.IsZero() || now.Before(h.CheckedAt) || now.Sub(h.CheckedAt) > interval+interval/2+5*time.Second {
 		h.since = now
 	}
+	h.timedOut = false
 	h.StableSec = 0
 	if !h.since.IsZero() {
 		h.StableSec = int(now.Sub(h.since) / time.Second)
@@ -257,6 +261,7 @@ func (s *serverState) inspectGroup(ctx context.Context, active map[string]any, s
 	before := h
 	failure := func(err error) (groupHealth, string) {
 		if ctx.Err() != nil {
+			before.timedOut = true
 			before.Error = ctx.Err().Error()
 			return before, ""
 		}

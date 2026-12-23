@@ -93,3 +93,13 @@ func TestCleanCheckHost(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDNSWireAnswersRejectsQueryPacket(t *testing.T) {
+	query, err := dnsWireQuery("example.com", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseDNSWireAnswers(query, 1); err == nil {
+		t.Fatal("expected query packet (QR=0) to be rejected")
+	}
+}

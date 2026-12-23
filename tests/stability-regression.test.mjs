@@ -195,3 +195,15 @@ test('settingsPanel prefers state.status.failover over stale state.failoverRunti
   assert.doesNotMatch(html, /stale-err/);
   assert.match(html, /<strong>7<\/strong>/);
 });
+
+test('routeRuleKey does not mutate legacy routeNames while both rules resolve their label', () => {
+  const legacy = JSON.stringify({ type: 'field', outboundTag: 'proxy', balancerTag: '', network: '', kind: 'domain', values: ['example.org'] });
+  const state = { routeNames: { [legacy]: 'LegacyLabel' } };
+  const model = createRoutingModel({ state });
+  const a = { type: 'field', outboundTag: 'proxy', domain: ['example.org'], port: '80' };
+  const b = { type: 'field', outboundTag: 'proxy', domain: ['example.org'], port: '443' };
+  assert.equal(model.routeRuleName(a), 'LegacyLabel');
+  assert.equal(model.routeRuleName(b), 'LegacyLabel');
+  assert.equal(Object.hasOwn(state.routeNames, legacy), true);
+  assert.equal(Object.keys(state.routeNames).length, 1);
+});

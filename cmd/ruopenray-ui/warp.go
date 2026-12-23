@@ -499,6 +499,18 @@ func registerCloudflareWarp(ctx context.Context, regURL string, client *http.Cli
 	}, nil
 }
 
+func safeWarpDialerTag(v string) bool {
+	if v == "" || v == "out-warp" || len(v) > 128 {
+		return false
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subpath string) {
 	switch {
 	case subpath == "" && r.Method == http.MethodGet:
@@ -508,7 +520,7 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 		if ep := trimmedPayloadString(payload, "endpoint"); err == nil && ep != "" {
 			err = validateWarpEndpoint(ep)
 		}
-		if dp := trimmedPayloadString(payload, "dialerProxy"); dp != "" && (!safeGroupTag(dp) || dp == "out-warp") {
+		if dp := trimmedPayloadString(payload, "dialerProxy"); dp != "" && !safeWarpDialerTag(dp) {
 			err = fmt.Errorf("Некорректный dialerProxy")
 		}
 		if err != nil {
@@ -606,7 +618,7 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 			if clean == "<nil>" {
 				clean = ""
 			}
-			if clean != "" && (!safeGroupTag(clean) || clean == "out-warp") {
+			if clean != "" && !safeWarpDialerTag(clean) {
 				writeJSON(w, 400, map[string]any{"ok": false, "error": "Некорректный dialerProxy"})
 				return
 			}
@@ -664,7 +676,7 @@ func (s *serverState) handleWarpAPI(w http.ResponseWriter, r *http.Request, subp
 			if clean == "<nil>" {
 				clean = ""
 			}
-			if clean != "" && (!safeGroupTag(clean) || clean == "out-warp") {
+			if clean != "" && !safeWarpDialerTag(clean) {
 				writeJSON(w, 400, map[string]any{"ok": false, "error": "Некорректный dialerProxy"})
 				return
 			}

@@ -618,7 +618,7 @@ func reloadFirewallPreservingRuOpenRayWith(hadRuOpenRay bool) error {
 				return errors.New("После перезагрузки firewall пропала таблица inet ruopenray")
 			}
 		}
-		if data, e := os.ReadFile(ruOpenRayFirewallNftPath); e == nil && strings.Contains(string(data), " tproxy ") {
+		if data, e := os.ReadFile(ruOpenRayFirewallNftPath); e == nil && nftUsesTproxy(string(data)) {
 			t := firewallTransaction{run: runTimeout}
 			rules, err := t.command("ip", "-4", "rule", "show")
 			if err != nil {

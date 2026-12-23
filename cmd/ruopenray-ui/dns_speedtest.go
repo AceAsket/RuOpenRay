@@ -53,6 +53,9 @@ func buildDNSAQuery(domain string) ([]byte, uint16, error) {
 	if clean == "" {
 		clean = "cloudflare.com"
 	}
+	if len(clean) > 253 {
+		return nil, 0, fmt.Errorf("некорректный домен для DNS-проверки")
+	}
 	var idBytes [2]byte
 	_, _ = rand.Read(idBytes[:])
 	txID := binary.BigEndian.Uint16(idBytes[:])
@@ -73,6 +76,9 @@ func buildDNSAQuery(domain string) ([]byte, uint16, error) {
 	buf.WriteByte(0)
 	_ = binary.Write(buf, binary.BigEndian, uint16(1)) // QTYPE A
 	_ = binary.Write(buf, binary.BigEndian, uint16(1)) // QCLASS IN
+	if buf.Len() > 65535 {
+		return nil, 0, fmt.Errorf("некорректный домен для DNS-проверки")
+	}
 	return buf.Bytes(), txID, nil
 }
 

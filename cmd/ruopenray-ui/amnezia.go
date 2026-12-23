@@ -36,6 +36,29 @@ const (
 	amneziaUserspaceMin   = 128 * 1024
 )
 
+func amneziaHasPolicyRule(output string) bool {
+	wantMark, err := strconv.ParseUint(amneziaFwMark, 0, 32)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(strings.ToLower(strings.TrimSpace(line)))
+		if len(fields) < 7 || fields[1] != "from" || fields[2] != "all" || fields[3] != "fwmark" {
+			continue
+		}
+		markRaw := strings.SplitN(fields[4], "/", 2)[0]
+		gotMark, markErr := strconv.ParseUint(markRaw, 0, 32)
+		if markErr != nil || gotMark != wantMark {
+			continue
+		}
+		if (fields[5] == "lookup" || fields[5] == "table") &&
+			(fields[6] == strings.ToLower(amneziaRouteTable) || fields[6] == strings.ToLower(amneziaRouteTableName)) {
+			return true
+		}
+	}
+	return false
+}
+
 func amneziaPolicyRuleCleanupCommand() string {
 	return fmt.Sprintf("for mark in %s %s; do while ip rule del fwmark $mark table %s 2>/dev/null; do :; done; done", amneziaFwMark, amneziaLegacyFwMark, amneziaRouteTable)
 }
@@ -649,13 +672,7 @@ func (s *serverState) applyAmneziaPolicy(payload map[string]any) map[string]any 
 	if amneziaStepsOK(steps) {
 		current := runTimeout(4*time.Second, "ip", "rule", "show")
 		steps = append(steps, current)
-		found := false
-		for _, line := range strings.Split(trimmedPayloadString(current, "stdout"), "\n") {
-			if strings.Contains(line, "fwmark "+amneziaFwMark+" ") && strings.HasSuffix(strings.TrimSpace(line), "lookup "+amneziaRouteTable) {
-				found = true
-				break
-			}
-		}
+		found := amneziaHasPolicyRule(trimmedPayloadString(current, "stdout"))
 		if current["ok"] == true && !found {
 			steps = append(steps, runTimeout(4*time.Second, "ip", "rule", "add", "fwmark", amneziaFwMark, "table", amneziaRouteTable, "pref", amneziaRouteTable))
 		}

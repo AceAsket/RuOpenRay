@@ -3909,7 +3909,8 @@ body[data-theme] .subscription-empty-state span {
 }
 body[data-privacy="on"] :is(.sensitive, .server-mode-export, .domain-monitor-table, .fm-spot-detail,
   .subscription-preview, .server-mode-panel code, .device-row-meta, .log-console, pre, textarea,
-  input:not([type]), input:is([type="text"], [type="url"], [type="search"], [type="email"]),
+  input:not([type]):not(#commandPaletteInput):not(#geoCatalogSearch):not(#logQuery),
+  input:is([type="text"], [type="url"], [type="search"], [type="email"]):not(#commandPaletteInput):not(#geoCatalogSearch):not(#logQuery),
   [data-sensitive]) {
   filter: blur(7px);
   user-select: none;

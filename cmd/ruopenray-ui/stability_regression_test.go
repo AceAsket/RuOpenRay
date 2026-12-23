@@ -340,3 +340,84 @@ func TestCheckDownloadStorageUnknownLength(t *testing.T) {
 		t.Fatalf("chunked download rejected against full cap: %v", err)
 	}
 }
+
+func TestNftUsesTproxyIgnoresCommentsAndQuotes(t *testing.T) {
+	commentOnly := "table inet ruopenray {\n  chain prerouting {\n    # tproxy enabled\n    meta l4proto tcp redirect to :52345 comment \"not tproxy rule\"\n  }\n}\n"
+	if nftUsesTproxy(commentOnly) {
+		t.Fatal("comment or quoted string falsely detected as tproxy")
+	}
+	real := "table inet ruopenray {\n  chain prerouting {\n    meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:52345 meta mark set 1\n  }\n}\n"
+	if !nftUsesTproxy(real) {
+		t.Fatal("real tproxy rule not detected")
+	}
+}
+
+func TestOwnedFirewallRuleAllowsTrailingAttributes(t *testing.T) {
+	if !ownedFirewallRule("32765:\tfrom all fwmark 0x1/0x1 lookup 100 proto static") {
+		t.Fatal("valid owned rule with proto suffix rejected")
+	}
+	if ownedFirewallRule("32765:\tfrom 192.168.1.2 fwmark 0x1/0x1 lookup 100") {
+		t.Fatal("source-scoped rule falsely owned")
+	}
+}
+
+func TestAmneziaHasPolicyRuleStructural(t *testing.T) {
+	if !amneziaHasPolicyRule("5200:\tfrom all fwmark 0x52000000/0xffffffff lookup 5200") {
+		t.Fatal("exact masked rule not matched")
+	}
+	if !amneziaHasPolicyRule("5200:\tfrom all fwmark 0x52000000 lookup ruopenray_awg") {
+		t.Fatal("named table rule not matched")
+	}
+	if amneziaHasPolicyRule("5200:\tfrom 192.168.1.5 fwmark 0x52000000 lookup 5200") {
+		t.Fatal("source-scoped rule falsely matched")
+	}
+}
+
+func TestBuildDNSAQueryRejectsOversizedDomain(t *testing.T) {
+	long := strings.Repeat("a.", 130) + "com"
+	if _, _, err := buildDNSAQuery(long); err == nil {
+		t.Fatal("oversized domain accepted")
+	}
+}
+
+func TestSafeWarpDialerTagAllowsSpaces(t *testing.T) {
+	if !safeWarpDialerTag("NL Server") {
+		t.Fatal("valid outbound tag with space rejected")
+	}
+	for _, bad := range []string{"", "out-warp", "bad\nline"} {
+		if safeWarpDialerTag(bad) {
+			t.Fatalf("invalid tag %q accepted", bad)
+		}
+	}
+}
+
+func TestRedactDiagnosticAnyMasksNonStringSensitiveAndJSONAuth(t *testing.T) {
+	out := redactDiagnosticAny(map[string]any{
+		"chatId":  123456789,
+		"alterId": 64,
+		"enabled": true,
+		"note":    `{"authorization": "Bearer secret-tok-1"} chat_id=987654`,
+	}, nil, "", "").(map[string]any)
+	if out["chatId"] != "[masked]" || out["alterId"] != "[masked]" || out["enabled"] != true {
+		t.Fatalf("unexpected non-string redaction: %#v", out)
+	}
+	if strings.Contains(fmt.Sprint(out["note"]), "secret-tok-1") || strings.Contains(fmt.Sprint(out["note"]), "987654") {
+		t.Fatalf("secret leaked in redacted text: %q", out["note"])
+	}
+}
+
+func TestGroupHealthTimeoutPausesRecoveryWindow(t *testing.T) {
+	base := time.Now().Add(-10 * time.Minute)
+	h := groupHealth{
+		Active:    "backup",
+		Favorite:  "main",
+		since:     base.Add(-200 * time.Second),
+		StableSec: 200,
+		CheckedAt: base,
+		timedOut:  true,
+	}
+	h.sample(base.Add(2*time.Minute), 60*time.Second, true, true)
+	if h.StableSec != 200 || h.timedOut {
+		t.Fatalf("expected recovery window paused across timeout, got StableSec=%d timedOut=%v", h.StableSec, h.timedOut)
+	}
+}

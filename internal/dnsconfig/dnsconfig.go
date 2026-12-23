@@ -229,7 +229,7 @@ func dohLookup(endpoint string, host string, qtype uint16) ([]string, error) {
 		for _, item := range ips {
 			ip := item.IP
 			v4 := ip.To4()
-			if !ip.IsGlobalUnicast() || ip.IsPrivate() || (v4 != nil && v4[0] == 100 && v4[1]&192 == 64) {
+			if !ip.IsGlobalUnicast() || ip.IsPrivate() || (v4 != nil && (v4[0] == 0 || (v4[0] == 100 && v4[1]&192 == 64))) {
 				continue
 			}
 			conn, e := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -255,6 +255,15 @@ func dohLookup(endpoint string, host string, qtype uint16) ([]string, error) {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) < 12 {
+		return nil, errors.New("короткий DNS-ответ")
+	}
+	if body[0] != query[0] || body[1] != query[1] {
+		return nil, errors.New("несовпадение ID ответа DoH")
+	}
+	if ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("content-type"))); ct != "" && !strings.HasPrefix(ct, "application/dns-message") {
+		return nil, fmt.Errorf("неожиданный content-type DoH: %s", ct)
 	}
 	return parseDNSWireAnswers(body, qtype)
 }
@@ -283,6 +292,9 @@ func dnsWireQuery(host string, qtype uint16) ([]byte, error) {
 func parseDNSWireAnswers(message []byte, qtype uint16) ([]string, error) {
 	if len(message) < 12 {
 		return nil, errors.New("короткий DNS-ответ")
+	}
+	if message[2]&0x80 == 0 {
+		return nil, errors.New("получен запрос вместо DNS-ответа")
 	}
 	rcode := message[3] & 0x0f
 	if rcode != 0 && rcode != 3 {

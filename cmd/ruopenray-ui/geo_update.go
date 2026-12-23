@@ -113,7 +113,7 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 				if sourceKind == "extra" {
 					target := geodata.CleanTarget(fmt.Sprint(source["target"]))
 					rawURL := strings.TrimSpace(fmt.Sprint(source["url"]))
-					if target == "" || rawURL == "" || rawURL == "<nil>" {
+					if target == "" || target == "geoip.dat" || target == "geosite.dat" || rawURL == "" || rawURL == "<nil>" {
 						return map[string]any{"ok": false, "stderr": "Для дополнительного dat-источника не задан URL или имя файла: " + sourceID}
 					}
 					updates = append(updates, s.downloadGeoFile(target, rawURL, backup))

@@ -2433,7 +2433,8 @@ function handleTabLoaded(tab) {
     : tab === 'serverMode' ? ensureServerModeLoaded()
     : tab === 'setup' ? openSetupWizard()
     : tab === 'dns' && state.dnsView === 'adguard' ? adguardActions.adguardRefresh() : null;
-  pending?.catch((error) => { state.message = error.message; render(); });
+  const token = state.token;
+  pending?.catch((error) => { if (token !== state.token) return; state.message = error.message; render(); });
 }
 
 function executeCommandPaletteItem(item) {

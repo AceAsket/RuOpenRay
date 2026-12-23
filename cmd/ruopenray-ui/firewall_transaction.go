@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-var firewallForbiddenDirective = regexp.MustCompile(`(?i)\b(include|define|redefine|undefine|flush|destroy)\b`)
+var (
+	firewallForbiddenDirective = regexp.MustCompile(`(?i)\b(include|define|redefine|undefine|flush|destroy)\b`)
+	nftTproxyPattern           = regexp.MustCompile(`(?i)\btproxy\b`)
+)
 
 // Only our table is replaced. nft checks and commits the delete + create as a
 // single netlink transaction; a failed load leaves the old table installed.
@@ -20,13 +23,7 @@ func firewallBatch(body string, exists bool) string {
 	return body
 }
 
-func validateFirewallTable(body string) error {
-	if strings.TrimSpace(body) == "" {
-		return nil
-	}
-	// Remove comments and quoted strings before checking the outer table.
-	// Linux nftables lexes double-quoted strings as "[^"]*" with no \" escape,
-	// so reject backslashes inside quotes to prevent lexer differentials.
+func stripNftCommentsAndQuotes(body string) (string, error) {
 	var text strings.Builder
 	quoted, comment := false, false
 	for _, c := range body {
@@ -39,7 +36,7 @@ func validateFirewallTable(body string) error {
 		}
 		if quoted {
 			if c == '\\' || c == '\n' || c == '\r' {
-				return fmt.Errorf("недопустимые символы в строке firewall")
+				return "", fmt.Errorf("недопустимые символы в строке firewall")
 			}
 			if c == '"' {
 				quoted = false
@@ -56,7 +53,31 @@ func validateFirewallTable(body string) error {
 		}
 		text.WriteRune(c)
 	}
-	s := strings.TrimSpace(text.String())
+	if quoted {
+		return "", fmt.Errorf("незавершённая таблица firewall")
+	}
+	return strings.TrimSpace(text.String()), nil
+}
+
+func nftUsesTproxy(body string) bool {
+	s, err := stripNftCommentsAndQuotes(body)
+	if err != nil || s == "" {
+		return false
+	}
+	return nftTproxyPattern.MatchString(s)
+}
+
+func validateFirewallTable(body string) error {
+	if strings.TrimSpace(body) == "" {
+		return nil
+	}
+	// Remove comments and quoted strings before checking the outer table.
+	// Linux nftables lexes double-quoted strings as "[^"]*" with no \" escape,
+	// so reject backslashes inside quotes to prevent lexer differentials.
+	s, err := stripNftCommentsAndQuotes(body)
+	if err != nil {
+		return err
+	}
 	if firewallForbiddenDirective.MatchString(s) {
 		return fmt.Errorf("запрещённые директивы в таблице firewall")
 	}
@@ -82,7 +103,7 @@ func validateFirewallTable(body string) error {
 			return fmt.Errorf("неверные скобки firewall")
 		}
 	}
-	if depth != 0 || quoted {
+	if depth != 0 {
 		return fmt.Errorf("незавершённая таблица firewall")
 	}
 	return nil
@@ -177,7 +198,7 @@ func firewallTableRoutes(all string) string {
 
 func ownedFirewallRule(line string) bool {
 	fields := strings.Fields(line)
-	if len(fields) != 7 {
+	if len(fields) < 7 {
 		return false
 	}
 	return fields[1] == "from" && fields[2] == "all" && fields[3] == "fwmark" &&
@@ -465,7 +486,7 @@ func (s *serverState) firewallCommitWith(body, hotplug string, payload map[strin
 			return failed(err)
 		}
 	}
-	if err = t.policy(strings.Contains(body, " tproxy ")); err != nil {
+	if err = t.policy(nftUsesTproxy(body)); err != nil {
 		return failed(err)
 	}
 	dnsSteps := dns()
@@ -479,7 +500,7 @@ func (s *serverState) firewallCommitWith(body, hotplug string, payload map[strin
 	if (body != "" && status["active"] != true) || (body == "" && status["active"] == true) {
 		return failed(fmt.Errorf("таблица firewall не прошла проверку"))
 	}
-	if strings.Contains(body, " tproxy ") && (status["ipRule"] != true || status["ipRoute"] != true) {
+	if nftUsesTproxy(body) && (status["ipRule"] != true || status["ipRoute"] != true) {
 		return failed(fmt.Errorf("policy routing TPROXY не прошёл проверку"))
 	}
 	if err = commitTransactionRecovery(t.dir); err != nil {

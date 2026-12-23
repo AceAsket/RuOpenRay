@@ -108,7 +108,7 @@ func (s *serverState) ipv6StatusCached() map[string]any {
 			fwBody = string(body)
 		}
 		if commandExists("nft") {
-			res := runTimeout(3*time.Second, "nft", "list", "table", "inet", "ruopenray")
+			res := runTimeout(3*time.Second, "nft", "-t", "list", "table", "inet", "ruopenray")
 			if res["ok"] == true {
 				fwActive = true
 				if strings.TrimSpace(fwBody) == "" {
