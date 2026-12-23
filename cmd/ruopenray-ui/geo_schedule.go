@@ -51,8 +51,7 @@ func (s *serverState) saveGeoSchedule(payload map[string]any) map[string]any {
 		"enabled": boolPayload(payload, "enabled", false), "interval": firstNonEmpty(fmt.Sprint(payload["interval"]), "weekly"),
 		"weekday": fmt.Sprint(weekday), "time": fmt.Sprintf("%02d:%02d", hour, minute), "presets": presets,
 		"preset": presets[0], "customSourceIds": stringList(payload["customSourceIds"]), "backup": boolPayload(payload, "backup", false),
-		"skipUnusedGeoip": boolPayload(payload, "skipUnusedGeoip", false),
-		"geoipUrl": trimmedPayloadString(payload, "geoipUrl"), "geositeUrl": trimmedPayloadString(payload, "geositeUrl"),
+		"geoipUrl": trimmedPayloadString(payload, "geoipUrl"), "geositeUrl": trimmedPayloadString(payload, "geositeUrl"), "skipUnusedGeoip": boolPayload(payload, "skipUnusedGeoip", false),
 	}
 	const marker = "# RuOpenRay geo update"
 	line := ""
