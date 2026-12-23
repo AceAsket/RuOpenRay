@@ -1513,34 +1513,75 @@ body[data-theme] .dashboard-workspace .panel {
   margin-bottom: 0;
 }
 
+/* The dashboard can be split into two panes even on a wide screen. */
+.dashboard-connections-panel .dashboard-action-head span {
+  max-width: none;
+}
+
+.dashboard-server-switch {
+  container: dashboard-servers / inline-size;
+}
+
+body[data-theme] .dashboard-server-option:is(.active, .selected) {
+  /* The accent border takes 3px instead of 1px. */
+  padding-left: 10px;
+}
+
 body[data-theme] .dashboard-connections-panel .dashboard-server-traffic.stats-disabled {
   display: none;
 }
 
-body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick {
-  grid-template-columns: 78px minmax(0, 1fr) minmax(0, auto);
+body[data-theme] .dashboard-connections-panel .server-option-pick {
+  grid-template-columns: 78px minmax(0, 1fr) 136px;
+  grid-template-areas: "state main side";
   align-items: center;
   gap: 10px;
 }
 
-body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
-  grid-template-columns: 78px minmax(0, 1fr) 196px minmax(0, auto);
+body[data-theme] .dashboard-connections-panel .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
+  grid-template-columns: 78px minmax(0, 1fr) clamp(244px, 26cqi, 300px) 136px;
+  grid-template-areas: "state main traffic side";
+}
+
+.dashboard-connections-panel .server-option-state {
+  grid-area: state;
+  width: 100%;
+  text-align: center;
+}
+
+.dashboard-connections-panel .server-option-main {
+  grid-area: main;
+}
+
+.dashboard-connections-panel .dashboard-server-traffic {
+  grid-area: traffic;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-connections-panel .dashboard-server-traffic :is(strong, small) {
+  white-space: normal;
+  text-wrap: balance;
 }
 
 body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-side {
+  grid-area: side;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  max-width: 248px;
-  justify-items: end;
-  text-align: right;
+  width: 100%;
+  justify-items: center;
+  text-align: center;
 }
 
 body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-check-pill {
   display: block;
-  max-width: 100%;
+  width: min(100%, 126px);
+  margin-inline: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-tech {
@@ -1550,16 +1591,49 @@ body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-o
   white-space: nowrap;
 }
 
-@media (max-width: 680px) {
-  body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick,
-  body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
-    grid-template-columns: minmax(0, 1fr);
+@container dashboard-servers (475px <= width <= 800px) {
+  body[data-theme] .dashboard-connections-panel .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
+    grid-template-columns: 78px minmax(0, 1fr) 136px;
+    grid-template-areas: "state main side" "traffic traffic traffic";
+    row-gap: 6px;
   }
 
-  body[data-theme] .dashboard-connections-panel .dashboard-server-option .server-option-side {
-    max-width: 100%;
-    justify-items: start;
-    text-align: left;
+  .dashboard-connections-panel .dashboard-server-traffic {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+    text-align: right;
+  }
+
+  .dashboard-server-traffic > span {
+    grid-row: span 2;
+  }
+
+  .dashboard-server-traffic > .xray-traffic-bar {
+    grid-column: 1 / -1;
+  }
+}
+
+@container dashboard-servers (max-width: 580px) {
+  body[data-theme] .dashboard-connections-panel .server-option-actions {
+    flex-direction: column;
+  }
+}
+
+@container dashboard-servers (width < 475px) {
+  body[data-theme] .dashboard-connections-panel .server-option-pick,
+  body[data-theme] .dashboard-connections-panel .server-option-pick:has(.dashboard-server-traffic:not(.stats-disabled)) {
+    grid-template-columns: 78px minmax(0, 1fr);
+    grid-template-areas: "main main" "state side";
+    gap: 6px;
+  }
+
+  .dashboard-connections-panel .dashboard-server-traffic {
+    grid-area: auto / 1 / auto / -1;
+  }
+
+  .dashboard-connections-panel .server-option-state {
+    align-self: center;
   }
 }
 
@@ -2615,13 +2689,14 @@ body[data-theme] .dashboard-server-list {
 }
 
 body[data-theme] .dashboard-server-option {
+  grid-template-columns: minmax(0, 1fr) auto;
   min-height: 54px;
   padding: 8px 12px;
   gap: 10px;
 }
 
-body[data-theme] .dashboard-server-option .server-option-pick {
-  gap: 10px;
+body[data-theme] .dashboard-server-option .server-option-actions {
+  display: flex;
 }
 
 body[data-theme] .dashboard-server-option .server-option-main strong {
