@@ -1,14 +1,14 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ruopenray-ui
-PKG_VERSION:=0.7.5
-APP_VERSION:=v0.7.5
+PKG_VERSION:=0.7.6
+APP_VERSION:=v0.7.6
 PKG_RELEASE:=1
 PKG_MAINTAINER:=AceAsket
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/AceAsket/RuOpenRay.git
-PKG_SOURCE_VERSION:=10826f5f0d2fcc0166b2f52e96030a036b5629c0
+PKG_SOURCE_VERSION:=c6b712ebdf03612bf4816ad73c988da6eba2daf1
 # OpenWrt otherwise reuses name-version.tar.zst when only the Git ref changes.
 PKG_SOURCE_SUBDIR:=$(PKG_NAME)-$(PKG_VERSION)-$(PKG_SOURCE_VERSION)
 PKG_SOURCE:=$(PKG_SOURCE_SUBDIR).tar.zst
