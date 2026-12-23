@@ -8,7 +8,7 @@ PKG_MAINTAINER:=AceAsket
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/AceAsket/RuOpenRay.git
-PKG_SOURCE_VERSION:=c6b712ebdf03612bf4816ad73c988da6eba2daf1
+PKG_SOURCE_VERSION:=d5dab90eb03a81d8ad38b7e8b3b4bdd080ee77a8
 # OpenWrt otherwise reuses name-version.tar.zst when only the Git ref changes.
 PKG_SOURCE_SUBDIR:=$(PKG_NAME)-$(PKG_VERSION)-$(PKG_SOURCE_VERSION)
 PKG_SOURCE:=$(PKG_SOURCE_SUBDIR).tar.zst
