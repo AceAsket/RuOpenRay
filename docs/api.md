@@ -22,7 +22,11 @@ GET /api/version
 
 Пароль панели хранится в виде PBKDF2-SHA256 хеша (в `/etc/ruopenray-ui/auth.json` и UCI; при обновлении со старого plaintext-пароля в UCI выполняется автоматическая миграция). При необходимости панель можно перевести на встроенный HTTPS через UCI (`tls_enabled=1`, опционально `tls_cert`/`tls_key`) или переменные `RUOPENRAY_TLS_ENABLED=1`, `RUOPENRAY_TLS_CERT`, `RUOPENRAY_TLS_KEY` (при отсутствии сертификатов автоматически генерируется локальный ECDSA P-256 сертификат).
 
-Для внешнего мониторинга (Prometheus, Home Assistant) доступен отдельный read-only токен (`GET /api/settings/readonly-token`, `POST /api/settings/readonly-token` с `{"action":"generate"|"revoke"}`). Он разрешает только `GET` к `/api/status`, `/api/metrics`, `/api/health/history`, `/api/domain-monitor`, `/api/firewall/status`, `/api/firewall/map`, `/api/compat/status`, `/api/amnezia/status`, `/api/geo/status` и `/api/storage/report` (на остальные маршруты и любые `POST` возвращается `403`).
+Для мониторинга через Prometheus или Home Assistant можно выпустить токен только для чтения. Проверить его статус можно через `GET /api/settings/readonly-token`. Чтобы создать или отозвать токен, отправьте `POST /api/settings/readonly-token` с телом `{"action":"generate"}` или `{"action":"revoke"}`.
+
+- Для `GET` доступны `/api/auth/check`, `/api/status`, `/api/metrics`, `/api/health/history`, `/api/domain-monitor`, `/api/firewall/status`, `/api/firewall/map`, `/api/compat/status`, `/api/amnezia/status`, `/api/geo/status` и `/api/storage/report`.
+- Для `POST` доступны `/api/mcp` и `/api/routing/explain`. При доступе только для чтения проверяется активная конфигурация. Передача поля `config` с черновиком в `/api/routing/explain` вернёт `403`. Инструмент MCP `explain_route` также отклонит черновик.
+- В 0.7.7 с таким токеном панель возвращает сокращённые статусы интеграций и скрывает признак стандартного пароля в статусе, проверке авторизации и метриках.
 
 Встроенный HTTPS/TLS управляется через `GET /api/settings/tls` и `POST /api/settings/tls` (`{"enabled":true|false}`, опционально `certPath` и `keyPath`) либо переменные `RUOPENRAY_TLS_ENABLED`, `RUOPENRAY_TLS_CERT`, `RUOPENRAY_TLS_KEY`.
 
@@ -34,8 +38,8 @@ GET /api/version
   - `GET /api/auth/sessions` — список активных сессий (`remoteIp`, `userAgent`, `lastSeen`, `current`, `remember`; сырые токены не возвращаются).
   - `POST /api/auth/sessions/revoke-all` (`{"keepCurrent": true|false}`) — завершить все остальные сессии или выйти везде.
   - `GET /api/audit-log?limit=100` — кольцевой журнал административных действий (логины, смена пароля, применение конфигурации/firewall, бэкапы, failover-переключения).
-  - В `GET /api/status` (`app.defaultPassword`) и `GET /api/auth/check` (`defaultPassword`) возвращается признак использования стандартного пароля `admin`.
-- **Шифрование секретов на диске:** пароли интеграций (`adguard.json`, `b4-api.json`), токены уведомлений (`notifications.json`) и Basic Auth в URL подписок (`subscriptions.json`) шифруются AES-256-GCM (`enc:v1:...`) с прозрачной обратной совместимостью со старыми plaintext-файлами.
+  - В административной сессии `GET /api/status` (`app.defaultPassword`) и `GET /api/auth/check` (`defaultPassword`) показывают, используется ли стандартный пароль `admin`.
+- **Шифрование секретов на диске:** пароли интеграций (`adguard.json`, `b4-api.json`), токены уведомлений (`notifications.json`) и полные URL подписок (`subscriptions.json`) шифруются с помощью AES-256-GCM (`enc:v1:...`). При запуске 0.7.7 панель переносит ранее открытые URL в зашифрованный формат. В списке подписок отображаются только схема и хост с портом, если он указан.
 - **Портативный JSON-бэкап и миграция:**
   - `GET /api/backup/portable?includeSecrets=0|1` — выгрузка единого переносимого JSON-пакета (`ruopenray-portable-v1`); по умолчанию секреты скрываются.
   - `POST /api/backup/portable/preview` — валидация формата, `xray -test` и diff без записи на диск.

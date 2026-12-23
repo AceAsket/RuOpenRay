@@ -4,10 +4,10 @@
 
 RuOpenRay UI работает как отдельный сервис через `procd`. В LuCI добавляется только ссылка на панель, а активная конфигурация Xray остается обычным JSON-файлом.
 
-**Стабильный выпуск — [v0.7.6](https://github.com/AceAsket/RuOpenRay/releases/tag/v0.7.6).**
-[Что нового](docs/releases/v0.7.6.md) · [Установка](#быстрая-установка) · [Обновление](#обновление) · [API](docs/api.md).
+**Стабильный выпуск — [v0.7.7](https://github.com/AceAsket/RuOpenRay/releases/tag/v0.7.7).**
+[Что нового](docs/releases/v0.7.7.md) · [Установка](#быстрая-установка) · [Обновление](#обновление) · [API](docs/api.md).
 
-В 0.7.6 панель адаптирует настройки блокировки, Multiplex и фрагментации TCP для Xray 26.12.22. Изменения можно проверить в черновике. [Порядок обновления](#переход-на-xray-261222).
+В 0.7.7 панель шифрует полные адреса подписок и восстанавливает прежние настройки dnsmasq при сбое. Редактор серверов сохраняет адрес и порт при смене протокола. [Переход на Xray 26.12.22](#переход-на-xray-261222).
 Импорт подписок поддерживает Xray JSON и Clash YAML, а идентификатор устройства
 (HWID) отправляется провайдеру только с согласия пользователя. Режим приватности
 скрывает адреса серверов на панели и в списке подключений.
@@ -77,10 +77,10 @@ http://192.168.1.1:9090/
 
 ### Установка конкретной версии
 
-Чтобы установить именно 0.7.6, укажите тег для установщика и бинарника.
+Чтобы установить именно 0.7.7, укажите тег для установщика и бинарника.
 
 ```sh
-release_tag='v0.7.6'
+release_tag='v0.7.7'
 wget -O /tmp/ruopenray-install.sh \
   "https://raw.githubusercontent.com/AceAsket/RuOpenRay/${release_tag}/scripts/install-openwrt.sh" &&
 RUOPENRAY_RELEASE_BASE_URL="https://github.com/AceAsket/RuOpenRay/releases/download/${release_tag}" \
@@ -135,15 +135,15 @@ RUOPENRAY_INSTALL_XRAY=1 sh /tmp/ruopenray-install.sh
 ## Скачивание и архитектуры
 
 Для установки через скрипт вручную выбирать бинарник не требуется.
-Бинарники [v0.7.6](https://github.com/AceAsket/RuOpenRay/releases/tag/v0.7.6).
+Бинарники [v0.7.7](https://github.com/AceAsket/RuOpenRay/releases/tag/v0.7.7).
 
 | Архитектура | Бинарник | Контрольная сумма |
 | --- | --- | --- |
-| x86_64 / amd64 | [Linux amd64](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-amd64) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-amd64.sha256) |
-| ARM64 / aarch64 | [Linux arm64](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-arm64) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-arm64.sha256) |
-| ARMv7 | [Linux armv7](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-armv7) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-armv7.sha256) |
-| MIPS, softfloat | [Linux mips](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-mips-softfloat) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-mips-softfloat.sha256) |
-| MIPS little-endian, softfloat | [Linux mipsle](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-mipsle-softfloat) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.6/ruopenray-ui-linux-mipsle-softfloat.sha256) |
+| x86_64 / amd64 | [Linux amd64](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-amd64) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-amd64.sha256) |
+| ARM64 / aarch64 | [Linux arm64](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-arm64) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-arm64.sha256) |
+| ARMv7 | [Linux armv7](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-armv7) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-armv7.sha256) |
+| MIPS, softfloat | [Linux mips](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-mips-softfloat) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-mips-softfloat.sha256) |
+| MIPS little-endian, softfloat | [Linux mipsle](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-mipsle-softfloat) | [SHA-256](https://github.com/AceAsket/RuOpenRay/releases/download/v0.7.7/ruopenray-ui-linux-mipsle-softfloat.sha256) |
 
 **APK для OpenWrt 25.12.4 x86/64** собирается отдельным workflow `OpenWrt SDK` и скриптом `scripts/build-openwrt-sdk.sh`.
 Подробности описаны в [разделе SDK](#пакет-openwrt-sdk).
@@ -444,6 +444,8 @@ uci commit ruopenray-ui
 
 ## Обновление
 
+Перед переходом на 0.7.7 сохраните конфигурацию Xray и каталог данных панели (по умолчанию `/etc/ruopenray-ui`). При первом запуске 0.7.7 панель шифрует ранее сохранённые адреса подписок. Для восстановления подписок нужны `subscriptions.json` и `auth-signing-key` из одной копии. Храните резервную копию в закрытом каталоге.
+
 Нажмите на версию RuOpenRay в верхней части панели, проверьте обновления
 и выберите «Обновить панель». Либо выполните по SSH:
 
@@ -451,7 +453,7 @@ uci commit ruopenray-ui
 ruopenray-ui update --backup
 ```
 
-Или переустановить последнюю версию через install-скрипт. Существующие адрес, порт, пароль, пути, параметры памяти и дополнительные UCI-опции сохраняются. Для изменения отдельного параметра явно передайте соответствующую переменную `RUOPENRAY_*`:
+Из интерфейса и через `ruopenray-ui update` обновляется только бинарник панели. Чтобы также обновить страницу LuCI и скрипт восстановления, запустите установщик. Существующие адрес, порт, пароль, пути, параметры памяти и дополнительные UCI-опции сохраняются. Для изменения отдельного параметра явно передайте соответствующую переменную `RUOPENRAY_*`:
 
 ```sh
 wget -O /tmp/ruopenray-install.sh \
