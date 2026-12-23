@@ -48,29 +48,39 @@ const titleIconHints = [
   [/youtube|ютуб/i, ['YT', 'youtube']],
   [/discord|дискорд/i, ['DS', 'discord']],
   [/telegram|телеграм/i, ['TG', 'telegram']],
-  [/instagram|инстаграм/i, ['IG', 'meta']],
-  [/whatsapp|ватсап/i, ['WA', 'meta']],
+  [/\bmeta\b/i, ['M', 'meta']],
+  [/instagram|инстаграм/i, ['IG', 'instagram']],
+  [/whatsapp|ватсап/i, ['WA', 'whatsapp']],
   [/facebook|фейсбук/i, ['F', 'facebook']],
-  [/meta/i, ['M', 'meta']],
   [/linkedin/i, ['IN', 'linkedin']],
-  [/patreon/i, ['PT', 'media']],
+  [/patreon/i, ['PT', 'patreon']],
   [/speedtest|ookla/i, ['ST', 'speedtest']],
   [/microsoft|windows|xbox/i, ['MS', 'microsoft']],
-  [/intel/i, ['IN', 'intel']],
-  [/google|gemini/i, ['G', 'google']],
-  [/github/i, ['GH', 'dev']],
-  [/twitter|\bx\b/i, ['X', 'media']],
-  [/tiktok/i, ['TT', 'media']],
-  [/torrent|tracker|rutracker|rutor|kinozal|nnm|lostfilm|tapochek/i, ['TR', 'torrent']],
+  [/\bintel\b/i, ['IN', 'intel']],
+  [/\bapple\b|push\.apple|icloud/i, ['AP', 'apple']],
+  [/alibaba|aliyuncs/i, ['AL', 'alibaba']],
+  [/docker|ghcr\.io|quay\.io/i, ['DK', 'docker']],
+  [/unraid|lime-technology/i, ['UN', 'unraid']],
+  [/blizzard|battle\.?net/i, ['BZ', 'blizzard']],
+  [/google|gemini|8\.8\.8\.8|8\.8\.4\.0/i, ['G', 'google']],
+  [/github/i, ['GH', 'github']],
+  [/twitter|\bx\.com\b|\bx\s*\/\s*twitter/i, ['X', 'xtwitter']],
+  [/tiktok/i, ['TT', 'tiktok']],
+  [/torrent|tracker|торрент|трекер|bittorrent|rutracker|rutor|kinozal|nnm|lostfilm|tapochek/i, ['TR', 'torrent']],
   [/tuya|smart life/i, ['TY', 'tuya']],
-  [/netflix/i, ['NF', 'media']],
-  [/cloudflare|cdn/i, ['CF', 'media']],
-  [/claude|anthropic/i, ['CL', 'ai']],
-  [/chatgpt|openai|ai|dev/i, ['AI', 'ai']],
+  [/netflix/i, ['NF', 'netflix']],
+  [/cloudflare|cdn/i, ['CF', 'cloudflare']],
+  [/claude|anthropic/i, ['CL', 'claude']],
+  [/chatgpt|openai|minimax|elevenlabs|\bai\b|\bии\b/i, ['AI', 'ai']],
   [/nintendo|eshop/i, ['N', 'nintendo']],
-  [/kino|media|кино|медиа/i, ['KP', 'media']],
-  [/direct|lan|локаль|семейн/i, ['LAN', 'direct']],
-  [/ru|рф|runet|antifilter/i, ['RU', 'runet']],
+  [/kinopub|kino\.pub/i, ['KP', 'kinopub']],
+  [/itdog|allow-domains/i, ['IT', 'itdog']],
+  [/runet\s*freedom|ru-blocked/i, ['RF', 'runetfreedom']],
+  [/virustotal|pwned|hibp|browserscan|\b2ip\b|проверка\s*(ip|безопасн)/i, ['SC', 'security']],
+  [/nexusmods|wabbajack|moddb|моды и игры/i, ['GM', 'games']],
+  [/servarr|lidarr|radarr|sonarr|musicbrainz|tmdb|медиа/i, ['M', 'media']],
+  [/прямой выход|\bdirect\b|\blan\b|локаль|семейн/i, ['LAN', 'direct']],
+  [/рф|runet|antifilter|russia-inside/i, ['RU', 'runet']],
 ];
 
 function presetIconPair(key, preset = {}) {
@@ -174,36 +184,120 @@ export function normalizeIconifyIcon(value = '') {
 }
 
 function presetIconSvg(key, tone) {
-  const group = key.toLowerCase();
-  if (group.includes('youtube')) return iconYoutube();
-  if (group.includes('discord')) return iconDiscord();
-  if (group.includes('telegram')) return iconTelegram();
-  if (group.includes('instagram')) return iconCamera();
-  if (group.includes('whatsapp')) return iconChat();
-  if (group.includes('facebook')) return iconFacebook();
-  if (group.includes('meta')) return iconMeta();
-  if (group.includes('linkedin')) return iconLinkedIn();
-  if (group.includes('patreon')) return iconPatreon();
-  if (group.includes('speedtest') || group.includes('ookla')) return iconSpeedtest();
-  if (group.includes('microsoft')) return iconMicrosoft();
-  if (group.includes('intel')) return iconIntel();
-  if (group.includes('github')) return iconGitHub();
-  if (group.includes('xtwitter')) return iconX();
-  if (group.includes('tiktok')) return iconTikTok();
-  if (group.includes('torrent') || group.includes('tracker') || tone === 'torrent') return iconTorrentTrackers();
-  if (group.includes('tuya')) return iconTuya();
-  if (group.includes('netflix')) return iconNetflix();
-  if (group.includes('cloudflare')) return iconCloudflare();
-  if (group.includes('google') || group.includes('gemini')) return iconGoogle();
-  if (group.includes('claude')) return iconClaude();
-  if (group.includes('chatgpt') || group.includes('openai') || tone === 'ai') return iconAi();
-  if (group.includes('nintendo')) return iconGamepad();
-  if (group.includes('direct') || group.includes('family') || tone === 'direct') return iconLan();
+  const group = String(key || '').toLowerCase();
+  const kind = String(tone || '').toLowerCase();
+  if (group.includes('youtube') || kind === 'youtube') return iconYoutube();
+  if (group.includes('discord') || kind === 'discord') return iconDiscord();
+  if (group.includes('telegram') || kind === 'telegram') return iconTelegram();
+  if (group.includes('instagram') || kind === 'instagram') return iconCamera();
+  if (group.includes('whatsapp') || kind === 'whatsapp') return iconChat();
+  if (group.includes('facebook') || kind === 'facebook') return iconFacebook();
+  if (group.includes('meta') || kind === 'meta') return iconMeta();
+  if (group.includes('linkedin') || kind === 'linkedin') return iconLinkedIn();
+  if (group.includes('patreon') || kind === 'patreon') return iconPatreon();
+  if (group.includes('speedtest') || group.includes('ookla') || kind === 'speedtest') return iconSpeedtest();
+  if (group.includes('microsoft') || kind === 'microsoft') return iconMicrosoft();
+  if (group.includes('intel') || kind === 'intel') return iconIntel();
+  if (group.includes('apple') || kind === 'apple') return iconApple();
+  if (group.includes('alibaba') || kind === 'alibaba') return iconAlibaba();
+  if (group.includes('docker') || kind === 'docker') return iconDocker();
+  if (group.includes('unraid') || kind === 'unraid') return iconUnraid();
+  if (group.includes('blizzard') || kind === 'blizzard') return iconBlizzard();
+  if (group.includes('itdog') || kind === 'itdog') return iconItDog();
+  if (group.includes('runetfreedom') || kind === 'runetfreedom') return iconRunetFreedom();
+  if (kind === 'security') return iconSecurityCheck();
+  if (kind === 'games') return iconGames();
+  if (group.includes('github') || kind === 'github') return iconGitHub();
+  if (group.includes('xtwitter') || kind === 'xtwitter') return iconX();
+  if (group.includes('tiktok') || kind === 'tiktok') return iconTikTok();
+  if (group.includes('torrent') || group.includes('tracker') || kind === 'torrent') return iconTorrentTrackers();
+  if (group.includes('tuya') || kind === 'tuya') return iconTuya();
+  if (group.includes('netflix') || kind === 'netflix') return iconNetflix();
+  if (group.includes('cloudflare') || kind === 'cloudflare') return iconCloudflare();
+  if (group.includes('google') || group.includes('gemini') || kind === 'google') return iconGoogle();
+  if (group.includes('claude') || kind === 'claude') return iconClaude();
+  if (group.includes('chatgpt') || group.includes('openai') || kind === 'ai') return iconAi();
+  if (group.includes('nintendo') || kind === 'nintendo') return iconGamepad();
+  if (group.includes('direct') || group.includes('family') || kind === 'direct') return iconLan();
   if (group.includes('ruminimal')) return iconRussiaFlag();
-  if (group.includes('antifilter') || group.includes('r minimal') || tone === 'runet') return iconRunet();
-  if (group.includes('kino')) return iconKinoPub();
-  if (tone === 'media') return iconMedia();
+  if (group.includes('antifilter') || group.includes('r minimal') || kind === 'runet') return iconRunet();
+  if (group.includes('kino') || kind === 'kinopub') return iconKinoPub();
+  if (kind === 'media') return iconMedia();
   return '';
+}
+
+function ruleConditionKind(rule = {}) {
+  const domains = Array.isArray(rule.domain) ? rule.domain.filter(Boolean) : [];
+  const ips = Array.isArray(rule.ip) ? rule.ip.filter(Boolean) : [];
+  const sources = Array.isArray(rule.source) ? rule.source.filter(Boolean) : [];
+  const inbounds = Array.isArray(rule.inboundTag) ? rule.inboundTag.filter(Boolean) : [];
+  const protocols = Array.isArray(rule.protocol) ? rule.protocol.filter(Boolean) : [];
+  const hasPort = Boolean(rule.port);
+  if (!domains.length && !ips.length && !sources.length && !inbounds.length && !protocols.length && !hasPort && !rule.network) {
+    return 'default';
+  }
+  if (domains.length) {
+    const hasList = domains.some((entry) => /^(geosite|ext):/i.test(String(entry).trim()));
+    return hasList ? 'list' : 'domain';
+  }
+  if (ips.length) {
+    const hasList = ips.some((entry) => /^(geoip|ext):/i.test(String(entry).trim()));
+    return hasList ? 'list' : 'ip';
+  }
+  if (sources.length) return 'device';
+  if (inbounds.length) return 'inbound';
+  if (protocols.length) return 'protocol';
+  if (hasPort) return 'port';
+  return 'other';
+}
+
+function ruleConditionIconSvg(kind) {
+  switch (kind) {
+    case 'device':
+      return svg('<rect x="4" y="5" width="16" height="10.5" rx="2"></rect><path d="M12 15.5v3"></path><path d="M8.5 18.5h7"></path>');
+    case 'list':
+      return svg('<rect x="4.5" y="4.5" width="15" height="4" rx="1.2"></rect><rect x="4.5" y="10" width="15" height="4" rx="1.2"></rect><rect x="4.5" y="15.5" width="15" height="4" rx="1.2"></rect>');
+    case 'domain':
+      return svg('<circle cx="12" cy="12" r="7.5"></circle><path d="M4.8 12h14.4"></path><path d="M12 4.5c2.4 2.4 2.4 12.6 0 15"></path><path d="M12 4.5c-2.4 2.4-2.4 12.6 0 15"></path>');
+    case 'ip':
+      return svg('<rect x="9.5" y="4" width="5" height="4" rx="1"></rect><rect x="3.5" y="16" width="5" height="4" rx="1"></rect><rect x="15.5" y="16" width="5" height="4" rx="1"></rect><path d="M12 8v4"></path><path d="M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"></path>');
+    case 'protocol':
+      return svg('<path d="M5 8h14"></path><path d="M5 12h10"></path><path d="M5 16h14"></path><circle cx="18" cy="12" r="1.5"></circle>');
+    case 'port':
+      return svg('<path d="M9 4v4"></path><path d="M15 4v4"></path><path d="M6.5 8h11v3a5.5 5.5 0 0 1-11 0V8Z"></path><path d="M12 16.5V20"></path>');
+    case 'inbound':
+      return svg('<path d="M15 4.5h3a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-3"></path><path d="M4.5 12h10"></path><path d="m11 8.5 3.5 3.5-3.5 3.5"></path>');
+    case 'default':
+      return svg('<circle cx="12" cy="12" r="7.5"></circle><path d="M9 12h6"></path><path d="m12.5 9 3 3-3 3"></path>');
+    default:
+      return svg('<path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z"></path><path d="M12 12v8.5"></path><path d="M4 8l8 4 8-4"></path>');
+  }
+}
+
+export function routeRuleIconView(escapeHtml, rule = {}, name = '', matchedPreset = null, matchedPresetData = null, className = '') {
+  if (matchedPreset) {
+    return routePresetIconView(escapeHtml, matchedPreset.key, matchedPresetData || { title: matchedPreset.title }, className);
+  }
+  const domains = Array.isArray(rule?.domain) ? rule.domain : [];
+  const ips = Array.isArray(rule?.ip) ? rule.ip : [];
+  const protocols = Array.isArray(rule?.protocol) ? rule.protocol : [];
+  const brandHint = [
+    String(name || ''),
+    ...domains.filter((entry) => !/^full:challenges\.cloudflare\.com$/i.test(String(entry || '').trim())),
+    ...protocols,
+    ...ips.slice(0, 4)
+  ].join(' ');
+  const found = titleIconHints.find(([pattern]) => pattern.test(brandHint));
+  if (found) {
+    const [, [, tone]] = found;
+    const icon = presetIconSvg(tone, tone);
+    if (icon) {
+      const brandClass = icon.includes('brand-icon') ? 'route-preset-icon-brand' : '';
+      return `<span class="route-preset-icon tone-${escapeHtml(tone)} ${brandClass} ${className}" aria-hidden="true">${icon}</span>`;
+    }
+  }
+  const kind = ruleConditionKind(rule);
+  return `<span class="route-preset-icon route-kind-icon tone-kind-${escapeHtml(kind)} ${className}" aria-hidden="true">${ruleConditionIconSvg(kind)}</span>`;
 }
 
 function svg(body) {
@@ -324,4 +418,40 @@ function iconMedia() {
 
 function iconKinoPub() {
   return brandSvg('0 0 256 256', '<rect width="256" height="256" fill="#05070a" rx="52"></rect><text x="128" y="110" fill="#2087ff" font-family="Arial, Helvetica, sans-serif" font-size="58" font-weight="950" letter-spacing="0" text-anchor="middle">KINO</text><text x="128" y="170" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="950" letter-spacing="0" text-anchor="middle">PUB</text>');
+}
+
+function iconApple() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#18181b"></rect><path fill="#f8fafc" d="M16.1 12.6c0-1.9 1.5-2.8 1.6-2.9-.9-1.3-2.2-1.4-2.7-1.5-1.1-.1-2.2.7-2.8.7s-1.5-.7-2.4-.7c-1.2 0-2.4.7-3 1.8-1.3 2.2-.3 5.5.9 7.3.6.9 1.3 1.8 2.3 1.8.9 0 1.3-.6 2.4-.6s1.4.6 2.4.6c1 0 1.6-.9 2.2-1.8.7-1 1-2 1-2-.1 0-1.9-.7-1.9-2.7zM14.2 6.8c.5-.6.9-1.5.8-2.3-.8 0-1.7.5-2.2 1.1-.5.5-.9 1.4-.8 2.2.8.1 1.7-.4 2.2-1z"></path>');
+}
+
+function iconAlibaba() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#ff6a00"></rect><path fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M5.5 9.5c0-1.2 1-2 2.2-2h2.1M18.5 9.5c0-1.2-1-2-2.2-2h-2.1M5.5 14.5c0 1.2 1 2 2.2 2h2.1M18.5 14.5c0 1.2-1 2-2.2 2h-2.1M8.5 12h7"></path>');
+}
+
+function iconDocker() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#0db7ed"></rect><path fill="#fff" d="M5 12.2h11.3c1.2-.1 2.2-.5 2.9-1.3-.5-.4-1.3-.5-1.9-.2.2-.8-.1-1.7-.7-2.2-.6.5-.9 1.3-.8 2.1H14.5V8.3h-2.1v2.3h-.5V8.3H9.8v2.3h-.5V6.1H7.2v4.5H5v1.6zm-.3 1.1c.2 2.7 2.2 4.7 5.7 4.7 3.7 0 6.5-1.7 7.6-4.7H4.7z"></path>');
+}
+
+function iconUnraid() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#18181b"></rect><path fill="#f15a24" d="M4.5 9.5h1.8v5H4.5zm3.3-2h1.8v9H7.8zm3.3 1.5h1.8v6h-1.8zm3.3-2.5h1.8v11h-1.8zm3.3 3h1.8v5h-1.8z"></path>');
+}
+
+function iconBlizzard() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#0074e0"></rect><path fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" d="M12 5.2v13.6M6.1 8.6l11.8 6.8M17.9 8.6L6.1 15.4"></path><circle cx="12" cy="12" r="2.1" fill="#93c5fd"></circle>');
+}
+
+function iconItDog() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#0891b2"></rect><path fill="#ecfeff" d="M12 4.6l6.2 2.4v4.4c0 3.9-2.6 6.6-6.2 7.8-3.6-1.2-6.2-3.9-6.2-7.8V7L12 4.6z"></path><path fill="none" stroke="#0e7490" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M9 12l2.1 2.1L15.4 9.8"></path>');
+}
+
+function iconRunetFreedom() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#1d4ed8"></rect><path fill="#dbeafe" d="M12 4.6l6.2 2.4v4.4c0 3.9-2.6 6.6-6.2 7.8-3.6-1.2-6.2-3.9-6.2-7.8V7L12 4.6z"></path><circle cx="12" cy="11.6" r="2.6" fill="#f59e0b"></circle><path fill="#1d4ed8" d="M11 11.6h2v3.6h-2z"></path>');
+}
+
+function iconSecurityCheck() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#0f766e"></rect><path fill="none" stroke="#ccfbf1" stroke-width="1.8" stroke-linejoin="round" d="M12 4.5l6.5 2.6v4.6c0 4.1-2.8 6.8-6.5 7.8-3.7-1-6.5-3.7-6.5-7.8V7.1L12 4.5z"></path><path fill="none" stroke="#5eead4" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M9 12l2.1 2.1 4-4.1"></path>');
+}
+
+function iconGames() {
+  return brandSvg('0 0 24 24', '<rect width="24" height="24" rx="6" fill="#4f46e5"></rect><path fill="#e0e7ff" d="M7.8 9h8.4a3.2 3.2 0 0 1 3.1 3.9l-.6 2.6a1.9 1.9 0 0 1-3.1 1l-1.9-1.6H10.3l-1.9 1.6a1.9 1.9 0 0 1-3.1-1l-.6-2.6A3.2 3.2 0 0 1 7.8 9z"></path><path stroke="#4f46e5" stroke-width="1.5" stroke-linecap="round" d="M8.5 11v2.6M7.2 12.3h2.6"></path><circle cx="15.3" cy="11.6" r=".8" fill="#4f46e5"></circle><circle cx="16.8" cy="13" r=".8" fill="#4f46e5"></circle>');
 }

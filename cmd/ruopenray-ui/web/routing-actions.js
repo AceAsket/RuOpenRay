@@ -1,5 +1,5 @@
 import { createRoutingMoves } from './routing-moves.js';
-import { routePresetExportIcon, routePresetIconView } from './route-visuals.js';
+import { routePresetExportIcon, routePresetIconView, routeRuleIconView } from './route-visuals.js';
 import { routingListTargetOptions } from './routing-dsl.js';
 import { assignRouteGroup, migrateNamedRouteGroups, routeGroupId } from './routing-group-identity.js';
 import { analyzeRuleImport } from './routing-insights.js';
@@ -1643,8 +1643,8 @@ export function createRoutingActions({
     const matchedPresetData = matchedPreset
       ? (externalRoutePreset(matchedPreset.key) || routeBundles[matchedPreset.key] || routePresets[matchedPreset.key] || customRoutePreset(matchedPreset.key) || { title: matchedPreset.title })
       : null;
-    const presetIcon = matchedPreset
-      ? routePresetIconView(escapeHtml, matchedPreset.key, matchedPresetData, 'compact route-row-preset-icon')
+    const presetIcon = !nested
+      ? routeRuleIconView(escapeHtml, item.rule, name, matchedPreset, matchedPresetData, 'compact route-row-preset-icon')
       : '<span class="route-preset-icon compact route-row-preset-icon route-row-preset-icon-empty" aria-hidden="true"></span>';
     return `<article class="route-row route-row-${escapeHtml(category)} ${managed ? 'route-row-managed' : ''} ${nested ? 'route-row-nested' : ''} ${selectedForGroup ? 'route-row-selected' : ''}" draggable="${dragLocked ? 'false' : 'true'}" ${dragAttrs}>
       <div class="route-order">

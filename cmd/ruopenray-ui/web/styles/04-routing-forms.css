@@ -709,6 +709,28 @@
 .route-preset-icon.tone-runet { background: linear-gradient(135deg, #8ef6df, #f5c350); }
 .route-preset-icon.tone-direct { background: linear-gradient(135deg, #95f0a0, #4fd16a); }
 .route-preset-icon.tone-default { background: linear-gradient(135deg, #a3b9b5, #7ee6d8); }
+.route-preset-icon.route-kind-icon {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.route-preset-icon.route-kind-icon svg:not(.brand-icon) {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  width: 21px;
+  height: 21px;
+}
+.route-preset-icon.tone-kind-device { color: #86efac; background: rgba(34, 197, 94, 0.14); border-color: rgba(74, 222, 128, 0.30); }
+.route-preset-icon.tone-kind-list { color: #67e8f9; background: rgba(6, 182, 212, 0.14); border-color: rgba(34, 211, 238, 0.32); }
+.route-preset-icon.tone-kind-domain { color: #7dd3fc; background: rgba(56, 189, 248, 0.13); border-color: rgba(56, 189, 248, 0.30); }
+.route-preset-icon.tone-kind-ip { color: #a5b4fc; background: rgba(99, 102, 241, 0.15); border-color: rgba(129, 140, 248, 0.32); }
+.route-preset-icon.tone-kind-protocol { color: #fcd34d; background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.30); }
+.route-preset-icon.tone-kind-port { color: #fdba74; background: rgba(249, 115, 22, 0.14); border-color: rgba(251, 146, 60, 0.30); }
+.route-preset-icon.tone-kind-inbound { color: #5eead4; background: rgba(20, 184, 166, 0.14); border-color: rgba(45, 212, 191, 0.30); }
+.route-preset-icon.tone-kind-default { color: #cbd5e1; background: rgba(148, 163, 184, 0.13); border-color: rgba(148, 163, 184, 0.28); }
+.route-preset-icon.tone-kind-other { color: #94a3b8; background: rgba(100, 116, 139, 0.14); border-color: rgba(148, 163, 184, 0.26); }
 .route-preset-icon.route-preset-icon-brand {
   background: transparent;
 }
