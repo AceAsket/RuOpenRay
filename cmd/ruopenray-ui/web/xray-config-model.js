@@ -1,4 +1,4 @@
-import { fragmentOutboundDetail, isFragmentOutboundTag } from './outbound-tags.js';
+import { isBlockOutbound, fragmentOutboundDetail, isFragmentOutboundTag } from './outbound-tags.js';
 
 export function createXrayConfigModel(state) {
   function ensureConfigObject() {
@@ -68,8 +68,8 @@ export function createXrayConfigModel(state) {
     if (protocol === 'dns') {
       return [outbound?.settings?.address, outbound?.settings?.port].filter(Boolean).join(':') || 'DNS';
     }
+    if (isBlockOutbound(outbound)) return 'блокировка';
     if (protocol === 'freedom') return 'напрямую';
-    if (protocol === 'blackhole') return 'блокировка';
     return outbound?.sendThrough || 'служебное направление';
   }
   
@@ -78,8 +78,8 @@ export function createXrayConfigModel(state) {
     const network = stream.network || 'tcp';
     const security = stream.security || 'none';
     if (isFragmentOutboundTag(outbound?.tag)) return 'fragment';
+    if (isBlockOutbound(outbound)) return 'block';
     if (outbound?.protocol === 'freedom') return 'direct';
-    if (outbound?.protocol === 'blackhole') return 'block';
     if (outbound?.protocol === 'dns') return 'dns';
     return `${network} / ${security}`;
   }

@@ -122,6 +122,10 @@ function serverCard(outbound, index, activeTag) {
   const checking = state.serverChecking && (!state.serverCheckingTags.length || state.serverCheckingTags.includes(tag));
   const meta = serverMetaChips(outbound, usage, check);
   const validationIssue = serverValidationIssue(state, outbound);
+  const plan = state.coreMigration;
+  const migration = plan && plan.original === state.jsonDraft && plan.token === state.token &&
+    plan.version === String(state.status?.core?.version || '').trim() &&
+    plan.changes?.find((item) => item.tag === outbound?.tag);
   return `<article class="server-row server-card ${active ? 'is-active' : ''} ${validationIssue ? 'has-xray-error' : ''}">
     <div class="server-identity">
       <span class="server-protocol">${escapeHtml(outbound?.protocol || 'unknown')}</span>
@@ -129,6 +133,10 @@ function serverCard(outbound, index, activeTag) {
         <strong title="${state.privacyMode ? 'Сервер' : escapeHtml(proxyDisplayName(tag, state.serverMeta?.[tag]))}">${serverLocationChip(outbound)}${escapeHtml(displayName)}</strong>
         <span data-sensitive>${escapeHtml(outboundAddress(outbound))}</span>
         ${meta}
+        ${migration ? `<div class="server-config-rejection" role="status">
+          <span class="server-chip warn">${escapeHtml(migration.message)}</span>
+          <button type="button" class="btn secondary" data-action="fixCoreSettings">Исправить все в черновике</button>
+        </div>` : ''}
         ${validationIssue ? `<div class="server-config-rejection" role="status">
           <span class="server-chip bad"><i></i>Xray не принимает</span>
           <small data-sensitive title="${state.privacyMode ? '' : escapeHtml(validationIssue.message)}">${escapeHtml(humanServerValidationReason(validationIssue.message))}</small>

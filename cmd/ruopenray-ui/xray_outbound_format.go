@@ -98,21 +98,12 @@ func flattenOutbounds(cfg map[string]any) (int, error) {
 }
 
 func (s *serverState) needsCoreMigration(cfg map[string]any) bool {
-	for _, item := range anySlice(cfg["outbounds"]) {
-		settings := mapValue(mapValue(item)["settings"])
-		if settings["vnext"] == nil && settings["servers"] == nil {
-			continue
-		}
-		return flatCoreVersion(fmt.Sprint(s.cachedXrayVersion()["stdout"]))
-	}
-	return false
+	changes, err := convertCoreConfig(maps.Clone(cfg), s.installedCoreFormat())
+	return err != nil || len(changes) > 0
 }
 
 func (s *serverState) prepareCoreConfig(cfg map[string]any) error {
-	if !s.needsCoreMigration(cfg) {
-		return nil
-	}
-	_, err := flattenOutbounds(cfg)
+	_, err := convertCoreConfig(cfg, s.installedCoreFormat())
 	return err
 }
 

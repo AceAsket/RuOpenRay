@@ -339,12 +339,18 @@ export function createDnsActions({
 
   async function checkDnsServer() {
     const normalized = normalizeDnsAddressInput(dnsAddressWithAuth(state.dnsAddress));
+    if (normalized.unsupported) {
+      state.message = normalized.error;
+      render();
+      return;
+    }
     const result = await request('/api/dns/check', {
       method: 'POST',
       body: JSON.stringify({ server: normalized.check || dnsAddressWithAuth(state.dnsAddress), host: state.dnsCheckHost })
     });
     state.dnsCheckResult = result;
     state.message = result.ok ? 'DNS проверен' : 'DNS не ответил';
+    if (/^udp(\+local)?:\/\//.test(normalized.check)) state.message += '. Проверка выполнена с роутера без правил Xray.';
     render();
   }
 

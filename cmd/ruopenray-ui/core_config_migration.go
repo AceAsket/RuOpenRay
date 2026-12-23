@@ -89,7 +89,7 @@ func (m *coreConfigMigration) apply(rollback bool) error {
 	return restoreErr
 }
 
-func (s *serverState) prepareCoreMigration(m *coreConfigMigration, binary string, flat, startup bool) error {
+func (s *serverState) prepareCoreMigration(m *coreConfigMigration, binary string, level coreFormat, startup bool) error {
 	config, err := os.ReadFile(s.cfg.ActiveConfig)
 	if err != nil {
 		return err
@@ -99,14 +99,16 @@ func (s *serverState) prepareCoreMigration(m *coreConfigMigration, binary string
 		return err
 	}
 	testPath := s.cfg.ActiveConfig
-	if flat {
+	if level != coreUnknown {
 		var cfg map[string]any
 		d := json.NewDecoder(bytes.NewReader(config))
 		d.UseNumber()
 		if err = d.Decode(&cfg); err != nil {
 			return err
 		}
-		if m.count, err = flattenOutbounds(cfg); err != nil {
+		changes, err := convertCoreConfig(cfg, level)
+		m.count = len(changes)
+		if err != nil {
 			return err
 		}
 		if m.count > 0 {
@@ -153,12 +155,13 @@ func (s *serverState) migrateInstalledCore() error {
 	if _, err := os.Stat(s.cfg.ActiveConfig); os.IsNotExist(err) {
 		return nil
 	}
-	if !flatCoreVersion(fmt.Sprint(s.cachedXrayVersion()["stdout"])) {
+	level := s.installedCoreFormat()
+	if level == coreUnknown {
 		return nil
 	}
 	var m coreConfigMigration
 	defer m.cleanup()
-	if err := s.prepareCoreMigration(&m, "xray", true, true); err != nil {
+	if err := s.prepareCoreMigration(&m, "xray", level, true); err != nil {
 		return err
 	}
 	if err := m.apply(false); err != nil {

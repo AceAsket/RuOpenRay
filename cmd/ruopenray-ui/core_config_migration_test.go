@@ -185,7 +185,7 @@ func TestCoreConfigMigrationTransaction(t *testing.T) {
 				var m coreConfigMigration
 				defer m.cleanup()
 				_, err = replaceCoreTransaction(target, staged, false, func() error {
-					if err := s.prepareCoreMigration(&m, staged, true, false); err != nil {
+					if err := s.prepareCoreMigration(&m, staged, coreModern, false); err != nil {
 						return err
 					}
 					if scenario == "concurrent" {

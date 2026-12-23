@@ -36,7 +36,8 @@ func (s *serverState) testXrayConfig(ctx context.Context, cfg map[string]any) ma
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
 	cfg = maps.Clone(cfg)
-	if err := s.prepareCoreConfig(cfg); err != nil {
+	changes, err := convertCoreConfig(cfg, s.installedCoreFormat())
+	if err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
 	body, err := json.MarshalIndent(cfg, "", "  ")
@@ -55,7 +56,11 @@ func (s *serverState) testXrayConfig(ctx context.Context, cfg map[string]any) ma
 	if err := file.Close(); err != nil {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
-	return s.runXrayContext(ctx, "run", "-test", "-config", file.Name())
+	result := s.runXrayContext(ctx, "run", "-test", "-config", file.Name())
+	if len(changes) > 0 {
+		result["coreChanges"] = changes
+	}
+	return result
 }
 
 func (s *serverState) validateConfigWithGeoAudit(cfg map[string]any) map[string]any {

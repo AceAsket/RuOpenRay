@@ -294,7 +294,10 @@ func (s *serverState) installStagedCore(target, staged, version, assetName strin
 	if candidate["ok"] != true {
 		return fail(fmt.Errorf("не удалось проверить версию нового Xray"))
 	}
-	flat := flatCoreVersion(fmt.Sprint(candidate["stdout"]))
+	level := formatForCore(fmt.Sprint(candidate["stdout"]))
+	if level == coreUnknown {
+		return fail(fmt.Errorf("не удалось определить совместимость нового Xray"))
+	}
 	var migration coreConfigMigration
 	defer migration.cleanup()
 	baseline := s.captureRuntimeHealth(s.runtimeHealthConfig(s.cfg.ActiveConfig))
@@ -303,7 +306,7 @@ func (s *serverState) installStagedCore(target, staged, version, assetName strin
 	s.logMaintMu.Lock()
 	defer s.logMaintMu.Unlock()
 	prepare := func() error {
-		if err := s.prepareCoreMigration(&migration, staged, flat, false); err != nil {
+		if err := s.prepareCoreMigration(&migration, staged, level, false); err != nil {
 			return err
 		}
 		latest := s.xrayServiceStatus()

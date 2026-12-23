@@ -1,4 +1,4 @@
-import { isServiceOutbound } from './outbound-tags.js';
+import { isBlockOutbound, isServiceOutbound } from './outbound-tags.js';
 
 // Xray uses prefixes for selectors and one Observatory feature for all groups.
 export function balancerNeedsMonitor(balancer = {}) {
@@ -122,7 +122,7 @@ export function buildBalancerDraft(config, form, targets) {
   if (fallback && !(next.outbounds || []).some((item) => item.tag === fallback)) throw new Error('Резервный выход не найден в конфигурации');
   if (monitored && !fallback) {
     next.outbounds ||= [];
-    fallback = next.outbounds.find((item) => item.protocol === 'blackhole')?.tag;
+    fallback = next.outbounds.find(isBlockOutbound)?.tag;
     if (!fallback) {
       fallback = 'ruopenray-balancer-block';
       while (next.outbounds.some((item) => item.tag === fallback)) fallback += '-1';
@@ -148,6 +148,6 @@ export function buildBalancerDraft(config, form, targets) {
   if (original) balancers[editing] = balancer;
   else balancers.unshift(balancer);
   const fallbackOutbound = (next.outbounds || []).find((outbound) => outbound.tag === fallback);
-  const observed = [...selectors, ...(fallbackOutbound?.protocol === 'blackhole' ? [] : [fallback])];
+  const observed = [...selectors, ...(isBlockOutbound(fallbackOutbound) ? [] : [fallback])];
   return monitored ? configureBalancerMonitor(next, observed, form) : next;
 }

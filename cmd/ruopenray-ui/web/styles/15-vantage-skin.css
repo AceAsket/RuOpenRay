@@ -1849,6 +1849,43 @@ body[data-theme] .pending-changes {
   contain-intrinsic-size: auto 56px;
 }
 
+.route-target-picker .route-target-menu[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+}
+
+.route-target-picker.opens-up .route-target-menu:not([popover]) {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.route-row:has(.route-target-picker.open),
+.route-display-group:has(.route-target-picker.open) {
+  content-visibility: visible;
+  overflow: visible;
+  position: relative;
+  z-index: 46;
+}
+
+.core-migration-plan {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+.core-migration-plan ul {
+  margin: 0;
+  padding-left: 20px;
+  max-height: 12rem;
+  overflow: auto;
+}
+
 .geo-catalog-category-card[hidden],
 .geo-catalog-category[hidden] {
   display: none !important;

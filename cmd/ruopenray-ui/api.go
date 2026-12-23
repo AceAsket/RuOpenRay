@@ -439,7 +439,21 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/config/test" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
 		cfg, _ := payload["config"].(map[string]any)
-		result := s.validateConfigWithGeoAudit(cfg)
+		candidate := cfg
+		if payload["prepareMigration"] == true && cfg != nil {
+			// Validation may normalize unrelated routes or sniffing options.
+			// Only return the requested outbound changes to the draft.
+			candidate = cloneConfigMap(cfg)
+		}
+		result := s.validateConfigWithGeoAudit(candidate)
+		if payload["prepareMigration"] == true && cfg != nil && result["ok"] == true && result["coreChanges"] != nil {
+			ensureFragmentOutboundsInConfig(cfg)
+			if err := s.prepareCoreConfig(cfg); err != nil {
+				writeJSON(w, 422, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			result["config"] = cfg
+		}
 		writeJSON(w, 200, result)
 	case path == "/config/analyze" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)

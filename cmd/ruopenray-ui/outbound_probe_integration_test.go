@@ -72,9 +72,16 @@ func TestTLSSubscriptionTunnelProbe(t *testing.T) {
 	for _, transport := range []struct {
 		protocol, network string
 		allowLAN          bool
-	}{{"vless", "grpc", true}, {"trojan", "tcp", true}, {"vless", "ws", true}, {"vless", "xhttp", true}, {"vless", "tcp", false}} {
+	}{{"vless", "grpc", true}, {"trojan", "tcp", true}, {"vless", "ws", true}, {"vless", "xhttp", true}, {"vless", "tcp", false}, {"vless", "tcp-mux", true}} {
 		protocol, network := transport.protocol, transport.network
 		t.Run(protocol+"-"+network, func(t *testing.T) {
+			mux := network == "tcp-mux"
+			if mux {
+				if formatForCore(string(version)) < coreLegacy {
+					t.Skip("requires Xray 26.11.9 or later")
+				}
+				network = "tcp"
+			}
 			port, err := freeLocalPort()
 			if err != nil {
 				t.Fatal(err)
@@ -125,6 +132,9 @@ func TestTLSSubscriptionTunnelProbe(t *testing.T) {
 				t.Fatalf("start: %v; %s", err, log)
 			}
 			link := fmt.Sprintf("%s://%s@127.0.0.1:%d?security=tls&type=%s&sni=proxy.example.test&serviceName=test-service&path=%%2Ftest&mode=stream-one", protocol, credential, port, network)
+			if mux {
+				link += "&mux=true&muxConcurrency=8"
+			}
 			outbound, err := rproxy.ParseShareLink(link)
 			if err != nil {
 				t.Fatal(err)

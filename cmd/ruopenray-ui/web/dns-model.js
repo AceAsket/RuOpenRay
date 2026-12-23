@@ -1,3 +1,10 @@
+export function explicitUdpSupported(version) {
+  const match = String(version || '').match(/\b(?:v)?(\d+)\.(\d+)\.(\d+)\b/i);
+  if (!match) return false;
+  const [major, minor, patch] = match.slice(1).map(Number);
+  return major > 26 || (major === 26 && (minor > 12 || (minor === 12 && patch >= 22)));
+}
+
 export function createDnsModel({ state }) {
   function dnsConfig() {
     if (!state.config.dns || typeof state.config.dns !== 'object') state.config.dns = {};
@@ -60,12 +67,19 @@ export function createDnsModel({ state }) {
       };
     }
     if (lower.startsWith('https://')) return { raw, config: raw, check: raw };
-    if (lower.startsWith('tcp://') || lower.startsWith('udp://')) {
-      const scheme = lower.startsWith('tcp://') ? 'tcp://' : 'udp://';
+    const scheme = lower.match(/^(tcp|udp|udp\+local):\/\//)?.[0];
+    if (scheme) {
+      const unsupported = (error) => ({ raw, config: '', check: '', unsupported: true, error });
+      const version = state.status?.core?.version;
+      if (scheme.startsWith('udp') && version && !explicitUdpSupported(version)) {
+        return unsupported('Для udp:// и udp+local:// нужен Xray 26.12.22 или новее. Для обычного UDP укажите IP без схемы.');
+      }
       const target = raw.slice(scheme.length);
-      const normalized = dnsAddressHasPort(target) || target.includes(']')
-        ? raw
-        : `${scheme}${target}:53`;
+      if (!target || /[\s\/?#@]/.test(target)) return unsupported('Укажите адрес и порт DNS-сервера.');
+      let url;
+      try { url = new URL(scheme + target); } catch { return unsupported('Проверьте адрес и порт DNS-сервера. Для IPv6 используйте квадратные скобки.'); }
+      if (!url.hostname || url.port === '0' || target.endsWith(':')) return unsupported('Проверьте адрес и порт DNS-сервера.');
+      const normalized = scheme + target + (url.port ? '' : ':53');
       return { raw, config: normalized, check: normalized };
     }
     if (dnsAddressHasPort(raw)) return { raw, config: raw, check: raw };

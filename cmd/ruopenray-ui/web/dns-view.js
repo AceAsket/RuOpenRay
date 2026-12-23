@@ -1,3 +1,4 @@
+import { explicitUdpSupported } from './dns-model.js';
 import { adguardSection } from './adguard-view.js';
 import { dnsSpeedTestCardView } from './topbar-tools-view.js';
 
@@ -303,6 +304,10 @@ function dnsServersSection(dns) {
     ['OpenDNS DoH', 'https://doh.opendns.com/dns-query'],
     ['Cloudflare TCP', 'tcp://1.1.1.1:53'],
     ['Quad9 TCP', 'tcp://9.9.9.9:53'],
+    ...(explicitUdpSupported(state.status?.core?.version) ? [
+      ['Cloudflare UDP по правилам', 'udp://1.1.1.1:53'],
+      ['Cloudflare UDP напрямую', 'udp+local://1.1.1.1:53']
+    ] : []),
     ['Cloudflare UDP', '1.1.1.1'],
     ['Google UDP', '8.8.8.8']
   ];
@@ -331,7 +336,8 @@ function dnsServersSection(dns) {
         <div class="dns-custom-add-body">
       <div class="dns-form">
         <div class="form-row dns-address-field">
-          <label>Адрес DNS-сервера</label>
+          <label for="dnsAddress">Адрес DNS-сервера</label>
+          ${explicitUdpSupported(state.status?.core?.version) ? '<small>udp:// следует правилам Xray. udp+local:// отправляет запрос с роутера в обход правил Xray. Оба режима без шифрования.</small>' : ''}
           <input id="dnsAddress" value="${escapeHtml(state.dnsAddress)}" placeholder="https://dns.google:443/dns-query" />
         </div>
         <label class="check-row dns-auth-toggle">
@@ -412,7 +418,7 @@ function dnsServersSection(dns) {
                 <span>${escapeHtml(info.domains.length ? info.domains.join(', ') : 'для всех доменов')}</span>
               </div>
               <div class="server-meta">
-                <span>${escapeHtml(info.network || (info.address.startsWith('https://') ? 'https' : 'udp/tcp'))}</span>
+                <span>${escapeHtml(info.address.startsWith('udp+local://') ? 'UDP напрямую' : info.address.startsWith('udp://') ? 'UDP по правилам' : info.network || (info.address.startsWith('https://') ? 'https' : 'udp/tcp'))}</span>
                 <span>${escapeHtml(info.port ? `порт ${info.port}` : 'порт из адреса')}</span>
               </div>
               <button class="icon-btn route-action-btn danger" type="button" data-dns-delete="${index}" title="Удалить" aria-label="Удалить DNS">×</button>

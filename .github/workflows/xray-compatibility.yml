@@ -22,6 +22,8 @@ jobs:
             sha256: "0eec3ed4163c273d8c8bf821f7d219e257921cf584aa3fb970715e458e631978"
           - version: "26.10.31"
             sha256: "e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
+          - version: "26.11.9"
+            sha256: "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
           - version: "26.12.22"
             sha256: "70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"
     steps:

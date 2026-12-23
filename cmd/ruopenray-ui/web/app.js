@@ -200,6 +200,7 @@ if (typeof window !== 'undefined' && !window.__ruopenrayPrivacyHotkeyBound) {
 
 function clearAuth() {
   cancelServerDraftSave();
+  state.coreMigration = null;
   state.token = '';
   state.password = '';
   state.settingsCurrentPassword = '';
@@ -2892,6 +2893,7 @@ function bind() {
       reloadUpdatedApp,
       test: testConfig,
       enableHotRouting,
+      fixCoreSettings: configActions.fixCoreSettings,
       apply: applyConfigAndFirewall,
       discardPendingChanges,
       reloadServerDraft,

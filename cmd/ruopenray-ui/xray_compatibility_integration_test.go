@@ -80,7 +80,7 @@ func TestXrayCompatibilityCoreMigration(t *testing.T) {
 	var m coreConfigMigration
 	defer m.cleanup()
 	flat := flatCoreVersion(string(version))
-	if err = s.prepareCoreMigration(&m, binary, flat, false); err != nil {
+	if err = s.prepareCoreMigration(&m, binary, formatForCore(string(version)), false); err != nil {
 		t.Fatal(err)
 	}
 	if flat && m.count != 6 || !flat && m.count != 0 {

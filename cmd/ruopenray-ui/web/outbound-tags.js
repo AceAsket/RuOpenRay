@@ -35,10 +35,18 @@ export function fragmentOutboundDetail(tag) {
   }
 }
 
+export function isBlockOutbound(outbound) {
+  if (['blackhole', 'block'].includes(outbound?.protocol)) return true;
+  if (!['freedom', 'direct'].includes(outbound?.protocol) || outbound.streamSettings?.sockopt?.dialerProxy) return false;
+  const first = (outbound.settings?.firewall ?? outbound.settings?.finalRules)?.[0];
+  return first?.action === 'block' && first.ip == null && first.port == null && first.network == null;
+}
+
 export function serviceOutboundLabel(outbound) {
   const tag = String(outbound?.tag || '');
   const protocol = String(outbound?.protocol || '');
   if (isFragmentOutboundTag(tag)) return 'Фрагментация TLS';
+  if (isBlockOutbound(outbound)) return 'Блокировка';
   if (tag === 'direct' || protocol === 'freedom') return 'Напрямую';
   if (tag === 'block' || protocol === 'blackhole') return 'Блокировка';
   if (tag === 'dns-out' || protocol === 'dns') return 'DNS-выход Xray';

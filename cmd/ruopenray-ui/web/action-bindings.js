@@ -4,6 +4,7 @@ const busyLabels = {
   restart: 'Перезапускаю Xray',
   refresh: 'Обновляю состояние',
   test: 'Проверяю конфигурацию',
+  fixCoreSettings: 'Проверяю обновлённые настройки Xray',
   apply: 'Применяю изменения',
   discardPendingChanges: 'Отменяю изменения',
   applyFirewall: 'Применяю правила перехвата',

@@ -21,6 +21,9 @@ export function createConfigActions({
   async function testConfig() {
     const startedAt = Date.now();
     state.configTesting = true;
+    const original = state.jsonDraft;
+    const token = state.token;
+    state.coreMigration = null;
     state.messageDetails = null;
     state.message = 'Проверяю конфигурацию Xray...';
     state.configTestLog = { ok: false, at: new Date().toISOString(), message: 'Проверка выполняется' };
@@ -48,7 +51,17 @@ export function createConfigActions({
         message: result.message || ''
       };
       state.message = configTestSummary(result, analysis);
+      if (state.jsonDraft === original && state.token === token && result.ok && result.coreChanges?.length) {
+        state.coreMigration = { original, token, version: checkedCoreVersion, changes: result.coreChanges, message: state.message };
+      }
       state.messageDetails = configTestFailureDetails(result, analysis, state.message);
+      const warnings = [result.stdout, result.stderr].join('\n').split(/\r?\n/).filter((line) => /\[warning\]/i.test(line));
+      if (result.ok && warnings.length) {
+        state.messageDetails = {
+          forMessage: state.message, summary: `Предупреждения Xray (${warnings.length})`,
+          technical: state.privacyMode ? 'Подробности скрыты в режиме приватности.' : warnings.join('\n')
+        };
+      }
     } catch (error) {
       state.message = `Проверка не завершена: ${error.message}`;
       state.messageDetails = null;
@@ -202,6 +215,23 @@ export function createConfigActions({
     render();
   }
 
+  async function fixCoreSettings() {
+    const plan = state.coreMigration;
+    const current = () => plan && state.coreMigration === plan && plan.original === state.jsonDraft &&
+      plan.token === state.token && plan.version === String(state.status?.core?.version || '').trim();
+    if (!current()) throw new Error('Черновик или версия Xray изменились. Повторите проверку.');
+    const config = JSON.parse(plan.original);
+    const result = await request('/api/config/test', {
+      method: 'POST', body: JSON.stringify({ config, prepareMigration: true })
+    });
+    if (!current()) throw new Error('Черновик изменился. Повторите проверку.');
+    if (!result.ok || !result.config) throw new Error(result.error || result.stderr || 'Повторите проверку конфигурации Xray.');
+    state.coreMigration = null;
+    syncConfig(result.config);
+    state.message = 'Настройки Xray обновлены в черновике. Проверьте и примените изменения.';
+    render();
+  }
+
   async function enableHotRouting() {
     const original = state.jsonDraft;
     const token = state.token;
@@ -220,6 +250,7 @@ export function createConfigActions({
 
   return {
     enableHotRouting,
+    fixCoreSettings,
     testConfig,
     applyConfig,
     setXrayStats,
@@ -277,6 +308,7 @@ function configTestSummary(result = {}, analysis = {}) {
   const geoTotal = Number(result.geoAudit?.summary?.total || 0);
   if (geoMissing > 0) return `Конфигурация не прошла Geo Doctor: проблем ${geoMissing} из ${geoTotal || geoMissing}`;
   if (result.ok) {
+    if (result.coreChanges?.length) return 'Xray принял конфигурацию после преобразования настроек. При применении панель выполнит перенос автоматически.';
     if (warnings > 0) return `Конфигурация корректна, но есть предупреждения: ${warnings}`;
     return 'Конфигурация корректна. Xray принял черновик без ошибок.';
   }

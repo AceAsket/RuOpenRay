@@ -5,6 +5,35 @@ import { normalizeRouteDisplay, routeDisplayDefaults, saveRouteDisplay } from '.
 
 let routeSearchTimer;
 
+// The list is rendered in the browser's top layer. Offscreen rows may use
+// content-visibility:auto and grouped lists may clip overflowing children.
+export function routeMenuBounds(rect, viewportWidth, viewportHeight) {
+  const edge = 8;
+  const gap = 6;
+  const below = viewportHeight - rect.bottom - edge - gap;
+  const above = rect.top - edge - gap;
+  const upward = below < 260 && above > below;
+  const maxHeight = Math.max(0, Math.min(260, upward ? above : below));
+  const width = Math.max(0, Math.min(Math.max(240, rect.width), viewportWidth - edge * 2));
+  const left = Math.max(edge, Math.min(rect.right - width, viewportWidth - edge - width));
+  return { upward, maxHeight, width, left, offset: upward ? viewportHeight - rect.top + gap : rect.bottom + gap };
+}
+
+function positionRouteMenu(picker) {
+  const menu = picker.querySelector('.route-target-menu');
+  const trigger = picker.querySelector('.route-target-trigger');
+  if (!menu || !trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const bounds = routeMenuBounds(rect, document.documentElement.clientWidth, window.innerHeight);
+  picker.classList.toggle('opens-up', bounds.upward);
+  if (!menu.showPopover) return;
+  Object.assign(menu.style, {
+    left: bounds.left + 'px', width: bounds.width + 'px', maxHeight: bounds.maxHeight + 'px',
+    top: bounds.upward ? 'auto' : bounds.offset + 'px',
+    bottom: bounds.upward ? bounds.offset + 'px' : 'auto'
+  });
+}
+
 export function bindRoutingControls({
   state,
   render,
@@ -447,7 +476,10 @@ export function bindRoutingControls({
       picker.classList.remove('open');
       picker.querySelector('.route-target-trigger')?.setAttribute('aria-expanded', 'false');
       const menu = picker.querySelector('.route-target-menu');
-      if (menu) menu.hidden = true;
+      if (menu) {
+        if (menu.hidePopover && menu.matches(':popover-open')) menu.hidePopover();
+        menu.hidden = true;
+      }
     });
   };
 
@@ -483,6 +515,7 @@ export function bindRoutingControls({
       menu = document.createElement('div');
       menu.className = 'route-target-menu';
       menu.setAttribute('role', 'listbox');
+      if (menu.showPopover) menu.setAttribute('popover', 'manual');
       menu.hidden = true;
       trigger.after(menu);
     }
@@ -544,14 +577,38 @@ export function bindRoutingControls({
       wrapper.classList.toggle('open', open);
       trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
       menu.hidden = !open;
+      if (open) {
+        positionRouteMenu(wrapper);
+        menu.showPopover?.();
+        const active = menu.querySelector('.active') || menu.firstElementChild;
+        if (active) {
+          menu.scrollTop = Math.max(0, active.offsetTop - (menu.clientHeight - active.offsetHeight) / 2);
+          active.focus({ preventScroll: true });
+        }
+      }
+    };
+    menu.onkeydown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeRouteTargetPickers();
+        trigger.focus({ preventScroll: true });
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const item = event.target.closest('[role="option"]');
+        const next = event.key === 'Home' ? menu.firstElementChild : event.key === 'End' ? menu.lastElementChild
+          : event.key === 'ArrowDown' ? item?.nextElementSibling : item?.previousElementSibling;
+        next?.focus();
+      }
     };
     menu.querySelectorAll('[data-route-target-choice]').forEach((button) => {
       button.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
+        closeRouteTargetPickers();
+        trigger.focus({ preventScroll: true });
         select.value = button.dataset.routeTargetChoice || '';
         select.dispatchEvent(new Event('change', { bubbles: true }));
-        closeRouteTargetPickers();
       });
     });
   };
@@ -648,6 +705,12 @@ export function bindRoutingControls({
   if (typeof document.addEventListener === 'function' && !document.__routeTargetPickerCloseBound) {
     document.__routeTargetPickerCloseBound = true;
     document.addEventListener('click', () => closeRouteTargetPickers());
+    document.addEventListener('focusin', (event) => closeRouteTargetPickers(event.target?.closest?.('.route-target-picker')));
+    const reposition = () => document.querySelectorAll('.route-target-picker.open').forEach(positionRouteMenu);
+    window.addEventListener?.('resize', reposition);
+    document.addEventListener('scroll', (event) => {
+      if (!event.target?.closest?.('.route-target-menu')) reposition();
+    }, true);
   }
   document.querySelectorAll('[data-outbound-delete]').forEach((button) => {
     button.addEventListener('click', () => removeOutbound(Number(button.dataset.outboundDelete)));

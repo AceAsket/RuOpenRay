@@ -1,6 +1,32 @@
 package dnsconfig
 
-import "testing"
+import (
+	"context"
+	"net"
+	"testing"
+)
+
+func TestExplicitUDPResolver(t *testing.T) {
+	listener, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	for _, scheme := range []string{"udp://", "udp+local://", "UDP+LOCAL://"} {
+		r, err := resolverForServer(scheme + listener.LocalAddr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := r.Dial(context.Background(), "udp", "unused")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conn.RemoteAddr().String() != listener.LocalAddr().String() || conn.RemoteAddr().Network() != "udp" {
+			t.Fatal("wrong resolver destination")
+		}
+		conn.Close()
+	}
+}
 
 func TestNormalizeDnsmasqServer(t *testing.T) {
 	tests := []struct {

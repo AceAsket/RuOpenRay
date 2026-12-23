@@ -163,17 +163,19 @@ func resolverForServer(server string) (*net.Resolver, error) {
 	}
 	network := "udp"
 	target := server
-	if strings.HasPrefix(strings.ToLower(server), "tcp://") {
-		network = "tcp"
-		target = strings.TrimPrefix(server, "tcp://")
-	} else if strings.HasPrefix(strings.ToLower(server), "udp://") {
-		target = strings.TrimPrefix(server, "udp://")
+	if scheme, addr, ok := strings.Cut(server, "://"); ok {
+		switch strings.ToLower(scheme) {
+		case "tcp":
+			network, target = "tcp", addr
+		case "udp", "udp+local":
+			target = addr
+		}
 	}
 	if strings.Contains(target, "://") {
 		return nil, fmt.Errorf("тип DNS-сервера пока не поддержан: %s", server)
 	}
 	if _, _, err := net.SplitHostPort(target); err != nil {
-		target = net.JoinHostPort(target, "53")
+		target = net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(target, "["), "]"), "53")
 	}
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
 	return &net.Resolver{

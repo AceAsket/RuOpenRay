@@ -29,12 +29,20 @@ export function noticeView(state, escapeHtml, { className = '', style = '', live
   const details = state.messageDetails?.forMessage === state.message
     ? state.messageDetails
     : null;
+  const plan = state.coreMigration;
+  const showPlan = plan?.changes?.length && plan.message === state.message && plan.original === state.jsonDraft &&
+    plan.token === state.token && plan.version === String(state.status?.core?.version || '').trim();
   const classes = ['notice', className].filter(Boolean).join(' ');
   const styleAttr = style ? ` style="${escapeHtml(style)}"` : '';
   const liveAttrs = live ? ' role="status" aria-live="polite" aria-atomic="true"' : '';
   return `
     <div class="${classes}"${styleAttr}${liveAttrs}>
       <div>${escapeHtml(proxyDisplayText(state.message, state))}</div>
+      ${showPlan ? `<div class="core-migration-plan">
+        <strong>Настройки для установленной версии Xray</strong>
+        <ul>${plan.changes.map((change) => `<li><b>${state.privacyMode || !change.tag ? 'Выход №' + (change.index + 1) : escapeHtml(change.tag)}</b> · ${escapeHtml(change.message)}</li>`).join('')}</ul>
+        <button type="button" class="btn secondary" data-action="fixCoreSettings">Исправить в черновике</button>
+      </div>` : ''}
       ${details ? noticeDetails(details, (text) => escapeHtml(proxyDisplayText(text, state))) : ''}
     </div>
   `;
