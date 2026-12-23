@@ -40,6 +40,8 @@ type serverState struct {
 	draftMu              sync.Mutex
 	setupSnapshotMu      sync.Mutex
 	geoStaging           bool
+	geoLiveDir           string
+	geoPendingValidators map[string]geoHTTPValidator
 	sessions             map[string]bool
 	sessionUntil         map[string]time.Time
 	sessionMeta          map[string]sessionMeta

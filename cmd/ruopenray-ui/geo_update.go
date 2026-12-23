@@ -35,6 +35,13 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 		return map[string]any{"ok": false, "stderr": err.Error()}
 	}
 	updates := []map[string]any{}
+	skipGeoip := s.geoUpdateSkipsUnusedGeoip(payload)
+	downloadBaseGeoip := func(url string) map[string]any {
+		if skipGeoip {
+			return map[string]any{"ok": true, "unchanged": true, "skipped": true, "file": "geoip.dat", "stdout": "geoip.dat пропущен: в активных правилах и firewall нет geoip:*"}
+		}
+		return s.downloadGeoFile("geoip.dat", url, backup)
+	}
 	baseCount := 0
 	for _, presetID := range selected {
 		if presetID == "custom" {
@@ -89,7 +96,7 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 				updates = append(updates, s.downloadGeoFile("geoip.dat", url, backup))
 				continue
 			}
-			updates = append(updates, s.downloadGeoFile("geoip.dat", fmt.Sprint(preset["geoipUrl"]), backup))
+			updates = append(updates, downloadBaseGeoip(fmt.Sprint(preset["geoipUrl"])))
 			updates = append(updates, s.downloadGeoFile("geosite.dat", fmt.Sprint(preset["geositeUrl"]), backup))
 		}
 		if !found {
@@ -143,7 +150,7 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 				if geoipURL == "" || geositeURL == "" || geoipURL == "<nil>" || geositeURL == "<nil>" {
 					return map[string]any{"ok": false, "stderr": "Для базового geodata-источника не заданы обе ссылки: " + sourceID}
 				}
-				updates = append(updates, s.downloadGeoFile("geoip.dat", geoipURL, backup))
+				updates = append(updates, downloadBaseGeoip(geoipURL))
 				updates = append(updates, s.downloadGeoFile("geosite.dat", geositeURL, backup))
 			}
 			if !found {
@@ -155,7 +162,7 @@ func (s *serverState) updateGeoStaged(payload map[string]any) map[string]any {
 		if geoipURL == "" || geositeURL == "" || geoipURL == "<nil>" || geositeURL == "<nil>" {
 			return map[string]any{"ok": false, "stderr": "Укажите ссылки на geoip.dat и geosite.dat"}
 		}
-		updates = append(updates, s.downloadGeoFile("geoip.dat", geoipURL, backup))
+		updates = append(updates, downloadBaseGeoip(geoipURL))
 		updates = append(updates, s.downloadGeoFile("geosite.dat", geositeURL, backup))
 	}
 	ok := len(updates) > 0
@@ -342,12 +349,20 @@ func (s *serverState) downloadGeoFile(name string, rawURL string, keepBackup ...
 	if _, err := validateExternalURL(downloadURL, geoRequireHTTPS(downloadURL)); err != nil {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": err.Error(), "url": downloadURL, "sourceUrl": rawURL}
 	}
-	resp, cleanupClient, resolver, err := s.downloadGeoResponse(downloadURL)
+	validator, _ := s.geoValidatorForDownload(cleanName, downloadURL)
+	resp, cleanupClient, resolver, err := s.downloadGeoResponse(downloadURL, validator)
 	if err != nil {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": err.Error(), "url": downloadURL, "sourceUrl": rawURL}
 	}
 	defer cleanupClient()
 	defer resp.Body.Close()
+	if validator != nil && resp.StatusCode == http.StatusNotModified {
+		result := map[string]any{"ok": true, "unchanged": true, "file": cleanName, "stdout": fmt.Sprintf("%s не изменился (HTTP 304)", cleanName), "url": downloadURL, "sourceUrl": rawURL}
+		if resolver != "" {
+			result["resolver"] = resolver
+		}
+		return result
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": fmt.Sprintf("download HTTP %d", resp.StatusCode), "url": downloadURL, "sourceUrl": rawURL}
 	}
@@ -406,6 +421,18 @@ func (s *serverState) downloadGeoFile(name string, rawURL string, keepBackup ...
 	if err := renameDurable(tmpPath, target); err != nil {
 		return map[string]any{"ok": false, "file": cleanName, "stderr": err.Error(), "url": downloadURL, "sourceUrl": rawURL}
 	}
+	etag := strings.TrimSpace(resp.Header.Get("ETag"))
+	lastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+	if etag != "" || lastMod != "" {
+		if sha, shaErr := regularFileSHA(target); shaErr == nil {
+			s.recordGeoPendingValidator(cleanName, geoHTTPValidator{
+				URL:          downloadURL,
+				ETag:         etag,
+				LastModified: lastMod,
+				SHA256:       sha,
+			})
+		}
+	}
 	result := map[string]any{"ok": true, "file": cleanName, "stdout": fmt.Sprintf("%s обновлен: %s", cleanName, byteCount(size)), "url": downloadURL, "sourceUrl": rawURL, "size": int(size)}
 	if resolver != "" {
 		result["resolver"] = resolver
@@ -458,9 +485,24 @@ func geoRequireHTTPS(raw string) bool {
 	return !(allowLoopbackExternalHTTP && strings.HasPrefix(raw, "http://127.0.0.1:"))
 }
 
-func (s *serverState) downloadGeoResponse(downloadURL string) (*http.Response, func(), string, error) {
+func (s *serverState) downloadGeoResponse(downloadURL string, validator *geoHTTPValidator) (*http.Response, func(), string, error) {
+	doGet := func(client *http.Client) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		if validator != nil {
+			if validator.ETag != "" {
+				req.Header.Set("If-None-Match", validator.ETag)
+			}
+			if validator.LastModified != "" {
+				req.Header.Set("If-Modified-Since", validator.LastModified)
+			}
+		}
+		return client.Do(req)
+	}
 	client, cleanup := newSafeExternalHTTPClient(90*time.Second, geoRequireHTTPS(downloadURL), nil)
-	resp, err := client.Get(downloadURL)
+	resp, err := doGet(client)
 	if err == nil {
 		return resp, cleanup, "", nil
 	}
@@ -471,7 +513,7 @@ func (s *serverState) downloadGeoResponse(downloadURL string) (*http.Response, f
 	firstErr := err
 	for _, dnsServer := range geoFallbackDNSServers() {
 		fallback, fallbackCleanup := newSafeExternalHTTPClient(90*time.Second, geoRequireHTTPS(downloadURL), geoFallbackResolver(dnsServer))
-		resp, err := fallback.Get(downloadURL)
+		resp, err := doGet(fallback)
 		if err == nil {
 			return resp, fallbackCleanup, dnsServer, nil
 		}

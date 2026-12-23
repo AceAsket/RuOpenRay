@@ -17,7 +17,7 @@ func (s *serverState) geoSchedulePath() string {
 func (s *serverState) geoSchedule() map[string]any {
 	defaults := map[string]any{
 		"enabled": false, "interval": "weekly", "weekday": "0", "time": "04:20",
-		"preset": "nidelon", "presets": []string{"nidelon"}, "customSourceIds": []string{}, "backup": false,
+		"preset": "nidelon", "presets": []string{"nidelon"}, "customSourceIds": []string{}, "backup": false, "skipUnusedGeoip": false,
 	}
 	body, err := os.ReadFile(s.geoSchedulePath())
 	if err != nil {
@@ -51,6 +51,7 @@ func (s *serverState) saveGeoSchedule(payload map[string]any) map[string]any {
 		"enabled": boolPayload(payload, "enabled", false), "interval": firstNonEmpty(fmt.Sprint(payload["interval"]), "weekly"),
 		"weekday": fmt.Sprint(weekday), "time": fmt.Sprintf("%02d:%02d", hour, minute), "presets": presets,
 		"preset": presets[0], "customSourceIds": stringList(payload["customSourceIds"]), "backup": boolPayload(payload, "backup", false),
+		"skipUnusedGeoip": boolPayload(payload, "skipUnusedGeoip", false),
 		"geoipUrl": trimmedPayloadString(payload, "geoipUrl"), "geositeUrl": trimmedPayloadString(payload, "geositeUrl"),
 	}
 	const marker = "# RuOpenRay geo update"

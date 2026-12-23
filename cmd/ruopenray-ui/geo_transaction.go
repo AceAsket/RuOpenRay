@@ -224,7 +224,7 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 	}
 	// Stage only replacements. Existing DATs are exposed to Xray after
 	// prepare, so writers never follow a link into the live asset directory.
-	stage := &serverState{cfg: s.cfg, geoStaging: true}
+	stage := &serverState{cfg: s.cfg, geoStaging: true, geoLiveDir: s.cfg.GeoDir, geoPendingValidators: map[string]geoHTTPValidator{}}
 	stage.cfg.GeoDir = stageDir
 	stage.cfg.BackupDir = filepath.Join(stageDir, "backups")
 	result := prepare(stage)
@@ -258,6 +258,7 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		changed = append(changed, entry.Name())
 	}
 	if len(changed) == 0 {
+		s.commitGeoPendingValidators(stage.geoPendingValidators)
 		result["unchanged"] = true
 		result["audit"] = s.geoAudit()
 		result["status"] = s.geoStatus()
@@ -436,6 +437,7 @@ func (s *serverState) runGeoTransactionWithRename(keep, restart bool, prepare fu
 		}
 	}
 	cleanupRecovery()
+	s.commitGeoPendingValidators(stage.geoPendingValidators)
 	if keep {
 		result["rollbackBackup"] = backup
 	}
