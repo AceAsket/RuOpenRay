@@ -762,7 +762,7 @@ func (s *serverState) handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.sessionsReport(q.Get("tab"), q.Get("device"), q.Get("route"), q.Get("q")))
 	case path == "/diagnostics/sessions/close" && r.Method == http.MethodPost:
 		payload, _ := readJSON(w, r)
-		res := s.closeSessions(payload)
+		res := s.closeSessions(r.Context(), payload)
 		s.recordAudit(r, "sessions-close", res["ok"] == true, trimmedPayloadString(payload, "mode"))
 		writeJSON(w, 200, res)
 	case path == "/network/tuning" && r.Method == http.MethodGet:

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"container/heap"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -14,11 +16,24 @@ import (
 )
 
 const (
-	sessionsConntrackPath = "/proc/net/nf_conntrack"
-	sessionsClosedLimit   = 200
-	sessionsMaxReturn     = 250
-	sessionsMaxCloseBatch = 200
+	sessionsConntrackPath    = "/proc/net/nf_conntrack"
+	sessionsClosedLimit      = 200
+	sessionsMaxReturn        = 250
+	sessionsMaxCloseAttempts = 200
+	sessionsMaxScanLines     = 50000
+	sessionsCloseBudget      = 15 * time.Second
 )
+
+type compactSession struct {
+	Proto   string
+	State   string
+	SrcIP   string
+	SrcPort int
+	DstIP   string
+	DstPort int
+	Packets uint64
+	Bytes   uint64
+}
 
 type sessionEntry struct {
 	ID      string `json:"id"`
@@ -38,123 +53,236 @@ type sessionEntry struct {
 	At      string `json:"at"`
 }
 
-func parseConntrackSessions(r io.Reader) []sessionEntry {
-	now := time.Now().UTC().Format(time.RFC3339)
-	items := []sessionEntry{}
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 16*1024), 256*1024)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 6 {
-			continue
-		}
-		idx := 0
-		if fields[0] == "ipv4" || fields[0] == "ipv6" {
-			idx = 2
-		}
-		if idx >= len(fields) {
-			continue
-		}
-		proto := strings.ToLower(fields[idx])
-		if proto != "tcp" && proto != "udp" {
-			continue
-		}
-		ttl := 0
-		if idx+2 < len(fields) {
-			ttl, _ = strconv.Atoi(fields[idx+2])
-		}
-		state := ""
-		if proto == "tcp" && idx+3 < len(fields) && !strings.Contains(fields[idx+3], "=") {
-			state = fields[idx+3]
-		}
-		var srcIP, dstIP string
-		var sport, dport int
-		var packets, bytes uint64
-		for _, tok := range fields {
-			if srcIP == "" && strings.HasPrefix(tok, "src=") {
-				srcIP = strings.TrimPrefix(tok, "src=")
-			} else if dstIP == "" && strings.HasPrefix(tok, "dst=") {
-				dstIP = strings.TrimPrefix(tok, "dst=")
-			} else if sport == 0 && strings.HasPrefix(tok, "sport=") {
-				sport, _ = strconv.Atoi(strings.TrimPrefix(tok, "sport="))
-			} else if dport == 0 && strings.HasPrefix(tok, "dport=") {
-				dport, _ = strconv.Atoi(strings.TrimPrefix(tok, "dport="))
-			} else if strings.HasPrefix(tok, "packets=") {
-				v, _ := strconv.ParseUint(strings.TrimPrefix(tok, "packets="), 10, 64)
-				packets += v
-			} else if strings.HasPrefix(tok, "bytes=") {
-				v, _ := strconv.ParseUint(strings.TrimPrefix(tok, "bytes="), 10, 64)
-				bytes += v
-			}
-		}
-		if net.ParseIP(srcIP) == nil || net.ParseIP(dstIP) == nil {
-			continue
-		}
-		if state == "" {
-			if strings.Contains(scanner.Text(), "[ASSURED]") {
-				state = "ASSURED"
-			} else if strings.Contains(scanner.Text(), "[UNREPLIED]") {
-				state = "UNREPLIED"
-			} else {
-				state = "ACTIVE"
-			}
-		}
-		id := fmt.Sprintf("%s:%s:%d->%s:%d", proto, srcIP, sport, dstIP, dport)
-		items = append(items, sessionEntry{
-			ID:      id,
-			Status:  "active",
-			Source:  "conntrack",
-			Proto:   proto,
-			State:   state,
-			SrcIP:   srcIP,
-			SrcPort: sport,
-			DstIP:   dstIP,
-			DstPort: dport,
-			Packets: packets,
-			Bytes:   bytes,
-			TTLSec:  ttl,
-			At:      now,
-		})
+type sessionMinHeap []sessionEntry
+
+func (h sessionMinHeap) Len() int { return len(h) }
+func (h sessionMinHeap) Less(i, j int) bool {
+	if h[i].Bytes != h[j].Bytes {
+		return h[i].Bytes < h[j].Bytes
 	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Bytes != items[j].Bytes {
-			return items[i].Bytes > items[j].Bytes
+	return h[i].Packets < h[j].Packets
+}
+func (h sessionMinHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h *sessionMinHeap) Push(x any)   { *h = append(*h, x.(sessionEntry)) }
+func (h *sessionMinHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
+func parseConntrackLine(line, now string) (sessionEntry, bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 6 {
+		return sessionEntry{}, false
+	}
+	idx := 0
+	if fields[0] == "ipv4" || fields[0] == "ipv6" {
+		idx = 2
+	}
+	if idx >= len(fields) {
+		return sessionEntry{}, false
+	}
+	proto := strings.ToLower(fields[idx])
+	if proto != "tcp" && proto != "udp" {
+		return sessionEntry{}, false
+	}
+	ttl := 0
+	if idx+2 < len(fields) {
+		ttl, _ = strconv.Atoi(fields[idx+2])
+	}
+	state := ""
+	if proto == "tcp" && idx+3 < len(fields) && !strings.Contains(fields[idx+3], "=") {
+		state = fields[idx+3]
+	}
+	var srcIP, dstIP string
+	var sport, dport int
+	var packets, bytes uint64
+	for _, tok := range fields {
+		if srcIP == "" && strings.HasPrefix(tok, "src=") {
+			srcIP = strings.TrimPrefix(tok, "src=")
+		} else if dstIP == "" && strings.HasPrefix(tok, "dst=") {
+			dstIP = strings.TrimPrefix(tok, "dst=")
+		} else if sport == 0 && strings.HasPrefix(tok, "sport=") {
+			sport, _ = strconv.Atoi(strings.TrimPrefix(tok, "sport="))
+		} else if dport == 0 && strings.HasPrefix(tok, "dport=") {
+			dport, _ = strconv.Atoi(strings.TrimPrefix(tok, "dport="))
+		} else if strings.HasPrefix(tok, "packets=") {
+			v, _ := strconv.ParseUint(strings.TrimPrefix(tok, "packets="), 10, 64)
+			packets += v
+		} else if strings.HasPrefix(tok, "bytes=") {
+			v, _ := strconv.ParseUint(strings.TrimPrefix(tok, "bytes="), 10, 64)
+			bytes += v
 		}
-		return items[i].Packets > items[j].Packets
-	})
+	}
+	if net.ParseIP(srcIP) == nil || net.ParseIP(dstIP) == nil {
+		return sessionEntry{}, false
+	}
+	if state == "" {
+		if strings.Contains(line, "[ASSURED]") {
+			state = "ASSURED"
+		} else if strings.Contains(line, "[UNREPLIED]") {
+			state = "UNREPLIED"
+		} else {
+			state = "ACTIVE"
+		}
+	}
+	id := fmt.Sprintf("%s:%s:%d->%s:%d", proto, srcIP, sport, dstIP, dport)
+	return sessionEntry{
+		ID:      id,
+		Status:  "active",
+		Source:  "conntrack",
+		Proto:   proto,
+		State:   state,
+		SrcIP:   srcIP,
+		SrcPort: sport,
+		DstIP:   dstIP,
+		DstPort: dport,
+		Packets: packets,
+		Bytes:   bytes,
+		TTLSec:  ttl,
+		At:      now,
+	}, true
+}
+
+func parseConntrackSessions(r io.Reader) []sessionEntry {
+	items, _, _ := scanConntrackTop(r, sessionsMaxReturn, "", "", false)
 	return items
 }
 
-func (s *serverState) readConntrackSessions() ([]sessionEntry, bool) {
-	if runtime.GOOS == "windows" {
-		return []sessionEntry{}, false
+func scanConntrackTop(r io.Reader, limit int, device, query string, trackSnapshot bool) ([]sessionEntry, map[string]compactSession, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if limit <= 0 {
+		limit = sessionsMaxReturn
 	}
+	h := &sessionMinHeap{}
+	heap.Init(h)
+	var snapshot map[string]compactSession
+	if trackSnapshot {
+		snapshot = make(map[string]compactSession)
+	}
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 16*1024), 256*1024)
+	lines := 0
+	for scanner.Scan() {
+		lines++
+		if lines > sessionsMaxScanLines {
+			break
+		}
+		item, ok := parseConntrackLine(scanner.Text(), now)
+		if !ok {
+			continue
+		}
+		if trackSnapshot {
+			snapshot[item.ID] = compactSession{
+				Proto:   item.Proto,
+				State:   item.State,
+				SrcIP:   item.SrcIP,
+				SrcPort: item.SrcPort,
+				DstIP:   item.DstIP,
+				DstPort: item.DstPort,
+				Packets: item.Packets,
+				Bytes:   item.Bytes,
+			}
+		}
+		if !sessionMatchesFilter(item, device, "", query) {
+			continue
+		}
+		if h.Len() < limit {
+			heap.Push(h, item)
+		} else if h.Len() > 0 && (item.Bytes > (*h)[0].Bytes || (item.Bytes == (*h)[0].Bytes && item.Packets > (*h)[0].Packets)) {
+			(*h)[0] = item
+			heap.Fix(h, 0)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, nil, err
+	}
+	out := make([]sessionEntry, h.Len())
+	for i := len(out) - 1; i >= 0; i-- {
+		out[i] = heap.Pop(h).(sessionEntry)
+	}
+	return out, snapshot, nil
+}
+
+func (s *serverState) appendClosedRingLocked(entry sessionEntry) {
+	if len(s.sessionsClosed) != sessionsClosedLimit {
+		s.sessionsClosed = make([]sessionEntry, sessionsClosedLimit)
+		s.sessionsClosedHead = 0
+		s.sessionsClosedLen = 0
+	}
+	s.sessionsClosed[s.sessionsClosedHead] = entry
+	s.sessionsClosedHead = (s.sessionsClosedHead + 1) % sessionsClosedLimit
+	if s.sessionsClosedLen < sessionsClosedLimit {
+		s.sessionsClosedLen++
+	}
+}
+
+func (s *serverState) snapshotClosedRing() []sessionEntry {
+	s.conntrackSessionsMu.Lock()
+	defer s.conntrackSessionsMu.Unlock()
+	if s.sessionsClosedLen == 0 || len(s.sessionsClosed) != sessionsClosedLimit {
+		return []sessionEntry{}
+	}
+	out := make([]sessionEntry, 0, s.sessionsClosedLen)
+	for i := 0; i < s.sessionsClosedLen; i++ {
+		idx := (s.sessionsClosedHead - 1 - i + sessionsClosedLimit) % sessionsClosedLimit
+		out = append(out, s.sessionsClosed[idx])
+	}
+	return out
+}
+
+func (s *serverState) readConntrackSnapshot(device, query string, limit int) ([]sessionEntry, []string, int, bool, string) {
+	if runtime.GOOS == "windows" {
+		return []sessionEntry{}, []string{}, 0, false, ""
+	}
+	s.conntrackScanMu.Lock()
+	defer s.conntrackScanMu.Unlock()
 	f, err := os.Open(sessionsConntrackPath)
 	if err != nil {
-		return []sessionEntry{}, false
+		return []sessionEntry{}, []string{}, 0, false, err.Error()
 	}
 	defer f.Close()
-	items := parseConntrackSessions(f)
-	now := time.Now().UTC().Format(time.RFC3339)
-
-	currentMap := make(map[string]sessionEntry, len(items))
-	for _, item := range items {
-		currentMap[item.ID] = item
+	items, currentMap, scanErr := scanConntrackTop(f, limit, device, query, true)
+	if scanErr != nil {
+		return []sessionEntry{}, []string{}, 0, false, scanErr.Error()
 	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	devicesMap := make(map[string]struct{})
+	for _, cs := range currentMap {
+		if cs.SrcIP != "" {
+			devicesMap[cs.SrcIP] = struct{}{}
+		}
+	}
+	devices := make([]string, 0, len(devicesMap))
+	for ip := range devicesMap {
+		devices = append(devices, ip)
+	}
+	sort.Strings(devices)
+
 	s.conntrackSessionsMu.Lock()
 	for id, prev := range s.sessionsPrevActive {
 		if _, still := currentMap[id]; !still {
-			prev.Status = "closed"
-			prev.At = now
-			s.sessionsClosed = append(s.sessionsClosed, prev)
+			s.appendClosedRingLocked(sessionEntry{
+				ID:      id,
+				Status:  "closed",
+				Source:  "conntrack",
+				Proto:   prev.Proto,
+				State:   prev.State,
+				SrcIP:   prev.SrcIP,
+				SrcPort: prev.SrcPort,
+				DstIP:   prev.DstIP,
+				DstPort: prev.DstPort,
+				Packets: prev.Packets,
+				Bytes:   prev.Bytes,
+				At:      now,
+			})
 		}
-	}
-	if len(s.sessionsClosed) > sessionsClosedLimit {
-		s.sessionsClosed = s.sessionsClosed[len(s.sessionsClosed)-sessionsClosedLimit:]
 	}
 	s.sessionsPrevActive = currentMap
 	s.conntrackSessionsMu.Unlock()
-	return items, true
+	return items, devices, len(currentMap), true, ""
 }
 
 func sessionMatchesFilter(item sessionEntry, device, route, query string) bool {
@@ -191,8 +319,16 @@ func isProtectedAdminSession(item sessionEntry, panelPort string) bool {
 	return false
 }
 
+func isBlockedRouteTag(route, raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(route))
+	if lower == "block" || lower == "blackhole" || lower == "reject" || strings.HasPrefix(lower, "block:") || strings.HasPrefix(lower, "blackhole:") {
+		return true
+	}
+	return strings.Contains(strings.ToLower(raw), "[block]")
+}
+
 func (s *serverState) xraySessionSnapshots() ([]sessionEntry, []sessionEntry) {
-	closed := []sessionEntry{}
+	logged := []sessionEntry{}
 	blocked := []sessionEntry{}
 	events, _, _, _ := s.domainMonitorEvents(nil, 200)
 	for _, ev := range events {
@@ -206,9 +342,7 @@ func (s *serverState) xraySessionSnapshots() ([]sessionEntry, []sessionEntry) {
 			proto = "tcp"
 		}
 		at := strings.TrimSpace(ev.Time)
-		routeLower := strings.ToLower(route)
-		rawLower := strings.ToLower(ev.Raw)
-		isBlocked := strings.Contains(routeLower, "block") || strings.Contains(routeLower, "blackhole") || strings.Contains(routeLower, "reject") || strings.Contains(rawLower, "blocked")
+		isBlocked := isBlockedRouteTag(route, ev.Raw)
 		state := "logged"
 		if isBlocked {
 			state = "blocked"
@@ -230,30 +364,30 @@ func (s *serverState) xraySessionSnapshots() ([]sessionEntry, []sessionEntry) {
 			entry.Status = "blocked"
 			blocked = append(blocked, entry)
 		} else {
-			entry.Status = "closed"
-			closed = append(closed, entry)
+			entry.Status = "logged"
+			logged = append(logged, entry)
 		}
 	}
-	return closed, blocked
+	return logged, blocked
 }
 
 func (s *serverState) sessionsReport(tab, device, route, query string) map[string]any {
 	tab = strings.ToLower(strings.TrimSpace(tab))
-	if tab != "closed" && tab != "blocked" {
+	if tab != "closed" && tab != "blocked" && tab != "logged" {
 		tab = "active"
 	}
-	activeAll, conntrackOK := s.readConntrackSessions()
-	xrayClosed, xrayBlocked := s.xraySessionSnapshots()
-
-	s.conntrackSessionsMu.Lock()
-	closedAll := make([]sessionEntry, 0, len(s.sessionsClosed)+len(xrayClosed))
-	for i := len(s.sessionsClosed) - 1; i >= 0; i-- {
-		closedAll = append(closedAll, s.sessionsClosed[i])
+	activeRoute := route
+	if tab == "active" || tab == "closed" {
+		activeRoute = ""
 	}
-	s.conntrackSessionsMu.Unlock()
-	closedAll = append(closedAll, xrayClosed...)
+	activeItems, activeDevices, activeTotal, conntrackOK, scanErr := s.readConntrackSnapshot(device, query, sessionsMaxReturn)
+	closedAll := s.snapshotClosedRing()
+	xrayLogged, xrayBlocked := s.xraySessionSnapshots()
 
-	deviceSet := map[string]bool{}
+	deviceSet := make(map[string]bool, len(activeDevices))
+	for _, ip := range activeDevices {
+		deviceSet[ip] = true
+	}
 	routeSet := map[string]bool{}
 	collectMeta := func(list []sessionEntry) {
 		for _, item := range list {
@@ -265,8 +399,8 @@ func (s *serverState) sessionsReport(tab, device, route, query string) map[strin
 			}
 		}
 	}
-	collectMeta(activeAll)
 	collectMeta(closedAll)
+	collectMeta(xrayLogged)
 	collectMeta(xrayBlocked)
 
 	devices := make([]string, 0, len(deviceSet))
@@ -280,10 +414,14 @@ func (s *serverState) sessionsReport(tab, device, route, query string) map[strin
 	}
 	sort.Strings(routes)
 
-	filterList := func(list []sessionEntry) []sessionEntry {
+	filterList := func(list []sessionEntry, useRoute bool) []sessionEntry {
 		out := []sessionEntry{}
+		rf := ""
+		if useRoute {
+			rf = route
+		}
 		for _, item := range list {
-			if sessionMatchesFilter(item, device, route, query) {
+			if sessionMatchesFilter(item, device, rf, query) {
 				out = append(out, item)
 				if len(out) >= sessionsMaxReturn {
 					break
@@ -293,40 +431,51 @@ func (s *serverState) sessionsReport(tab, device, route, query string) map[strin
 		return out
 	}
 
-	activeFiltered := filterList(activeAll)
-	closedFiltered := filterList(closedAll)
-	blockedFiltered := filterList(xrayBlocked)
-
 	var items []sessionEntry
 	switch tab {
 	case "closed":
-		items = closedFiltered
+		items = filterList(closedAll, false)
 	case "blocked":
-		items = blockedFiltered
+		items = filterList(xrayBlocked, true)
+	case "logged":
+		items = filterList(xrayLogged, true)
 	default:
-		items = activeFiltered
+		items = activeItems
 	}
-	return map[string]any{
+	out := map[string]any{
 		"ok":                 true,
 		"tab":                tab,
+		"routeFilterApplied": activeRoute != "",
 		"conntrackAvailable": conntrackOK,
-		"canClose":           runtime.GOOS != "windows" && commandExists("conntrack"),
+		"canClose":           runtime.GOOS != "windows" && commandExists("conntrack") && conntrackOK,
 		"counts": map[string]int{
-			"active":  len(activeAll),
+			"active":  activeTotal,
 			"closed":  len(closedAll),
 			"blocked": len(xrayBlocked),
+			"logged":  len(xrayLogged),
 		},
 		"devices": devices,
 		"routes":  routes,
 		"items":   items,
 	}
+	if scanErr != "" {
+		out["scanError"] = scanErr
+	}
+	return out
 }
 
-func (s *serverState) closeSessions(payload map[string]any) map[string]any {
-	if runtime.GOOS == "windows" || !commandExists("conntrack") {
+func (s *serverState) closeSessions(ctx context.Context, payload map[string]any) map[string]any {
+	return s.closeSessionsWithRunner(ctx, payload, runTimeout)
+}
+
+func (s *serverState) closeSessionsWithRunner(ctx context.Context, payload map[string]any, run func(time.Duration, string, ...string) map[string]any) map[string]any {
+	mode := strings.ToLower(trimmedPayloadString(payload, "mode"))
+	if mode != "single" && mode != "all" {
+		return map[string]any{"ok": false, "error": "Укажите явный режим: mode=single или mode=all"}
+	}
+	if runtime.GOOS != "windows" && !commandExists("conntrack") {
 		return map[string]any{"ok": false, "error": "Утилита conntrack недоступна на этой системе"}
 	}
-	mode := strings.ToLower(trimmedPayloadString(payload, "mode"))
 	if mode == "single" {
 		proto := strings.ToLower(trimmedPayloadString(payload, "proto"))
 		if proto != "tcp" && proto != "udp" {
@@ -343,26 +492,40 @@ func (s *serverState) closeSessions(payload map[string]any) map[string]any {
 		if isProtectedAdminSession(entry, s.cfg.Port) {
 			return map[string]any{"ok": false, "error": "Защищённое соединение управления (SSH/панель/localhost) закрыть нельзя"}
 		}
-		res := runTimeout(4*time.Second, "conntrack", "-D", "-p", proto, "-s", srcIP.String(), "-d", dstIP.String(), "--sport", strconv.Itoa(sport), "--dport", strconv.Itoa(dport))
+		res := run(4*time.Second, "conntrack", "-D", "-p", proto, "-s", srcIP.String(), "-d", dstIP.String(), "--sport", strconv.Itoa(sport), "--dport", strconv.Itoa(dport))
 		if res["ok"] != true {
 			return map[string]any{"ok": false, "error": firstNonEmpty(cleanPayloadString(res, "stderr"), "Не удалось закрыть соединение")}
 		}
-		return map[string]any{"ok": true, "closed": 1}
+		return map[string]any{"ok": true, "closed": 1, "failed": 0, "remaining": 0}
 	}
 
+	if !boolPayload(payload, "confirm", false) {
+		return map[string]any{"ok": false, "error": "Подтвердите массовое закрытие соединений (confirm=true)"}
+	}
+	if trimmedPayloadString(payload, "route") != "" {
+		return map[string]any{"ok": false, "error": "Фильтр по маршруту не поддерживается для активных conntrack-соединений"}
+	}
 	device := trimmedPayloadString(payload, "device")
 	query := trimmedPayloadString(payload, "q")
-	active, ok := s.readConntrackSessions()
+	active, _, _, ok, scanErr := s.readConntrackSnapshot(device, query, sessionsMaxScanLines)
 	if !ok {
-		return map[string]any{"ok": false, "error": "Таблица conntrack недоступна"}
+		return map[string]any{"ok": false, "error": firstNonEmpty(scanErr, "Таблица conntrack недоступна")}
 	}
+	return s.executeBulkSessionClose(ctx, active, device, query, run)
+}
+
+func (s *serverState) executeBulkSessionClose(ctx context.Context, active []sessionEntry, device, query string, run func(time.Duration, string, ...string) map[string]any) map[string]any {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	deadline := time.Now().Add(sessionsCloseBudget)
+	attempts := 0
 	closedCount := 0
 	skippedAdmin := 0
 	failed := 0
+	canceled := false
+	targets := 0
 	for _, item := range active {
-		if closedCount >= sessionsMaxCloseBatch {
-			break
-		}
 		if !sessionMatchesFilter(item, device, "", query) {
 			continue
 		}
@@ -373,18 +536,45 @@ func (s *serverState) closeSessions(payload map[string]any) map[string]any {
 		if item.SrcPort <= 0 || item.DstPort <= 0 {
 			continue
 		}
-		res := runTimeout(2*time.Second, "conntrack", "-D", "-p", item.Proto, "-s", item.SrcIP, "-d", item.DstIP, "--sport", strconv.Itoa(item.SrcPort), "--dport", strconv.Itoa(item.DstPort))
+		targets++
+		if attempts >= sessionsMaxCloseAttempts || ctx.Err() != nil || time.Now().After(deadline) {
+			if ctx.Err() != nil || time.Now().After(deadline) {
+				canceled = true
+			}
+			continue
+		}
+		attempts++
+		res := run(2*time.Second, "conntrack", "-D", "-p", item.Proto, "-s", item.SrcIP, "-d", item.DstIP, "--sport", strconv.Itoa(item.SrcPort), "--dport", strconv.Itoa(item.DstPort))
 		if res["ok"] == true {
 			closedCount++
 		} else {
 			failed++
 		}
 	}
-	s.recordFlightEvent("sessions-close", "info", fmt.Sprintf("Закрыто соединений: %d (защищено: %d, ошибок: %d)", closedCount, skippedAdmin, failed), nil)
-	return map[string]any{
-		"ok":           true,
-		"closed":       closedCount,
-		"skippedAdmin": skippedAdmin,
-		"failed":       failed,
+	remaining := targets - attempts
+	if remaining < 0 {
+		remaining = 0
 	}
+	partial := closedCount > 0 && (failed > 0 || remaining > 0 || canceled)
+	ok := failed == 0 && !canceled
+	s.recordFlightEvent("sessions-close", "info", fmt.Sprintf("Закрытие сессий: закрыто %d, ошибок %d, осталось %d", closedCount, failed, remaining), map[string]any{
+		"closed":       closedCount,
+		"failed":       failed,
+		"remaining":    remaining,
+		"skippedAdmin": skippedAdmin,
+	})
+	out := map[string]any{
+		"ok":           ok,
+		"closed":       closedCount,
+		"failed":       failed,
+		"attempts":     attempts,
+		"remaining":    remaining,
+		"skippedAdmin": skippedAdmin,
+		"partial":      partial,
+		"canceled":     canceled,
+	}
+	if !ok {
+		out["error"] = fmt.Sprintf("Ошибки закрытия соединений: закрыто %d, ошибок %d, не обработано %d", closedCount, failed, remaining)
+	}
+	return out
 }

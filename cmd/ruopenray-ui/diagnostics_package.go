@@ -82,7 +82,11 @@ func (s *serverState) buildDiagnosticsPackage(out io.Writer) error {
 			return err
 		}
 	}
-	for _, item := range s.diagnosticsStatusPayloads() {
+	var tags map[string]string
+	if cfgErr == nil {
+		tags = supportProxyTagMap(cfg)
+	}
+	for _, item := range s.diagnosticsStatusPayloadsWithTags(tags) {
 		if err := addJSON(item.name, item.payload); err != nil {
 			return err
 		}
@@ -112,6 +116,10 @@ type diagnosticsNamedPayload struct {
 }
 
 func (s *serverState) diagnosticsStatusPayloads() []diagnosticsNamedPayload {
+	return s.diagnosticsStatusPayloadsWithTags(nil)
+}
+
+func (s *serverState) diagnosticsStatusPayloadsWithTags(tags map[string]string) []diagnosticsNamedPayload {
 	return []diagnosticsNamedPayload{
 		{name: "status/doctor.json", payload: s.runDoctorChecks()},
 		{name: "status/warp.json", payload: s.supportWarpSummary()},
@@ -130,9 +138,9 @@ func (s *serverState) diagnosticsStatusPayloads() []diagnosticsNamedPayload {
 		{name: "status/subscriptions.json", payload: redactDiagnosticAny(s.subscriptionReport(), nil, "", "")},
 		{name: "status/subscription-schedule.json", payload: redactDiagnosticAny(s.subscriptionSchedule(), nil, "", "")},
 		{name: "status/route-presets.json", payload: redactDiagnosticAny(s.routePresetsReport(), nil, "", "")},
-		{name: "status/switch-history.json", payload: s.switchHistoryReport()},
-		{name: "status/flight-recorder.json", payload: s.flightRecorderReport()},
-		{name: "status/network-tuning.json", payload: s.networkTuningStatus()},
+		{name: "status/switch-history.json", payload: s.redactedSwitchHistoryReport(tags)},
+		{name: "status/flight-recorder.json", payload: s.redactedFlightRecorderReport(tags)},
+		{name: "status/network-tuning.json", payload: s.redactedNetworkTuningStatus()},
 	}
 }
 

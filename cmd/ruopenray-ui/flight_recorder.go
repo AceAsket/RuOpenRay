@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +18,7 @@ const (
 	switchHistoryFile   = "switch-history.json"
 	flightRecorderLimit = 200
 	flightRecorderFile  = "flight-recorder.json"
+	flightDedupWindow   = 10 * time.Minute
 )
 
 type switchHistoryEntry struct {
@@ -47,50 +50,68 @@ func (s *serverState) loadSwitchHistoryLocked() {
 	if s.switchHistoryLoaded {
 		return
 	}
-	s.switchHistoryLoaded = true
 	body, err := os.ReadFile(s.switchHistoryPath())
 	if err != nil {
+		if os.IsNotExist(err) {
+			s.switchHistoryLoaded = true
+			s.switchHistoryErr = ""
+			return
+		}
+		s.switchHistoryErr = err.Error()
 		return
 	}
 	var items []switchHistoryEntry
-	if json.Unmarshal(body, &items) == nil {
-		if len(items) > switchHistoryLimit {
-			items = items[len(items)-switchHistoryLimit:]
-		}
-		s.switchHistory = items
+	if err := json.Unmarshal(body, &items); err != nil {
+		s.switchHistoryErr = err.Error()
+		return
 	}
+	if len(items) > switchHistoryLimit {
+		items = items[len(items)-switchHistoryLimit:]
+	}
+	s.switchHistory = items
+	s.switchHistoryLoaded = true
+	s.switchHistoryErr = ""
 }
 
 func (s *serverState) loadFlightEventsLocked() {
 	if s.flightEventsLoaded {
 		return
 	}
-	s.flightEventsLoaded = true
 	body, err := os.ReadFile(s.flightRecorderPath())
 	if err != nil {
+		if os.IsNotExist(err) {
+			s.flightEventsLoaded = true
+			s.flightEventsErr = ""
+			return
+		}
+		s.flightEventsErr = err.Error()
 		return
 	}
 	var items []flightEvent
-	if json.Unmarshal(body, &items) == nil {
-		if len(items) > flightRecorderLimit {
-			items = items[len(items)-flightRecorderLimit:]
-		}
-		s.flightEvents = items
+	if err := json.Unmarshal(body, &items); err != nil {
+		s.flightEventsErr = err.Error()
+		return
 	}
+	if len(items) > flightRecorderLimit {
+		items = items[len(items)-flightRecorderLimit:]
+	}
+	s.flightEvents = items
+	s.flightEventsLoaded = true
+	s.flightEventsErr = ""
 }
 
-func (s *serverState) saveTelemetryLocked(path string, value any) {
+func (s *serverState) saveTelemetryLocked(path string, value any) error {
 	if s.cfg.DataDir == "" {
-		return
+		return errors.New("каталог данных не задан")
 	}
 	if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
-		return
+		return err
 	}
 	body, err := json.Marshal(value)
 	if err != nil {
-		return
+		return err
 	}
-	_ = writeFileAtomic(path, body, 0o600)
+	return writeFileAtomic(path, body, 0o600)
 }
 
 func (s *serverState) recordSwitchEvent(group, from, to, reason, detail string) {
@@ -105,12 +126,18 @@ func (s *serverState) recordSwitchEvent(group, from, to, reason, detail string) 
 	}
 	s.telemetryMu.Lock()
 	s.loadSwitchHistoryLocked()
-	s.switchHistory = append(s.switchHistory, entry)
-	if len(s.switchHistory) > switchHistoryLimit {
-		s.switchHistory = s.switchHistory[len(s.switchHistory)-switchHistoryLimit:]
+	next := append(append([]switchHistoryEntry(nil), s.switchHistory...), entry)
+	if len(next) > switchHistoryLimit {
+		next = next[len(next)-switchHistoryLimit:]
 	}
-	snapshot := append([]switchHistoryEntry(nil), s.switchHistory...)
-	s.saveTelemetryLocked(s.switchHistoryPath(), snapshot)
+	if err := s.saveTelemetryLocked(s.switchHistoryPath(), next); err != nil {
+		s.switchHistoryErr = err.Error()
+		log.Printf("switch-history save error: %v", err)
+	} else {
+		s.switchHistory = next
+		s.switchHistoryLoaded = true
+		s.switchHistoryErr = ""
+	}
 	s.telemetryMu.Unlock()
 
 	sev := "info"
@@ -132,42 +159,106 @@ func (s *serverState) switchHistoryReport() map[string]any {
 	for i := range s.switchHistory {
 		items[i] = s.switchHistory[len(s.switchHistory)-1-i]
 	}
+	loadErr := s.switchHistoryErr
 	s.telemetryMu.Unlock()
-	return map[string]any{
-		"ok":     true,
+	out := map[string]any{
+		"ok":     loadErr == "",
 		"limit":  switchHistoryLimit,
 		"events": items,
+	}
+	if loadErr != "" {
+		out["error"] = loadErr
+	}
+	return out
+}
+
+func (s *serverState) redactedSwitchHistoryReport(tags map[string]string) map[string]any {
+	alias := func(raw string) string {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			return ""
+		}
+		if tags != nil && tags[clean] != "" {
+			return tags[clean]
+		}
+		if strings.HasPrefix(clean, "#") || clean == "direct" || clean == "block" || clean == "blackhole" {
+			return clean
+		}
+		return "proxy-redacted"
+	}
+	s.telemetryMu.Lock()
+	s.loadSwitchHistoryLocked()
+	items := make([]map[string]any, 0, len(s.switchHistory))
+	for i := len(s.switchHistory) - 1; i >= 0; i-- {
+		ev := s.switchHistory[i]
+		items = append(items, map[string]any{
+			"at":     ev.At,
+			"group":  ev.Group,
+			"from":   alias(ev.From),
+			"to":     alias(ev.To),
+			"reason": ev.Reason,
+		})
+	}
+	s.telemetryMu.Unlock()
+	return map[string]any{
+		"ok":         true,
+		"anonymized": true,
+		"limit":      switchHistoryLimit,
+		"events":     items,
 	}
 }
 
 func (s *serverState) clearSwitchHistory() map[string]any {
 	s.telemetryMu.Lock()
+	empty := []switchHistoryEntry{}
+	if err := s.saveTelemetryLocked(s.switchHistoryPath(), empty); err != nil {
+		s.switchHistoryErr = err.Error()
+		s.telemetryMu.Unlock()
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
 	s.switchHistoryLoaded = true
-	s.switchHistory = []switchHistoryEntry{}
-	s.saveTelemetryLocked(s.switchHistoryPath(), s.switchHistory)
+	s.switchHistory = empty
+	s.switchHistoryErr = ""
 	s.telemetryMu.Unlock()
-	return map[string]any{"ok": true, "events": []switchHistoryEntry{}}
+	return map[string]any{"ok": true, "events": empty}
 }
 
 func (s *serverState) recordFlightEvent(kind, severity, summary string, meta map[string]any) {
 	if severity == "" {
 		severity = "info"
 	}
+	cleanKind := strings.TrimSpace(kind)
+	cleanSummary := strings.TrimSpace(summary)
+	now := time.Now().UTC()
+	dedupKey := cleanKind + "|" + cleanSummary
+
+	s.telemetryMu.Lock()
+	if s.flightLastKey == dedupKey && !s.flightLastAt.IsZero() && now.Sub(s.flightLastAt) < flightDedupWindow {
+		s.telemetryMu.Unlock()
+		return
+	}
+	s.loadFlightEventsLocked()
 	entry := flightEvent{
-		At:       time.Now().UTC().Format(time.RFC3339),
-		Kind:     strings.TrimSpace(kind),
+		At:       now.Format(time.RFC3339),
+		Kind:     cleanKind,
 		Severity: strings.TrimSpace(severity),
-		Summary:  strings.TrimSpace(summary),
+		Summary:  cleanSummary,
 		Meta:     meta,
 	}
-	s.telemetryMu.Lock()
-	s.loadFlightEventsLocked()
-	s.flightEvents = append(s.flightEvents, entry)
-	if len(s.flightEvents) > flightRecorderLimit {
-		s.flightEvents = s.flightEvents[len(s.flightEvents)-flightRecorderLimit:]
+	next := append(append([]flightEvent(nil), s.flightEvents...), entry)
+	if len(next) > flightRecorderLimit {
+		next = next[len(next)-flightRecorderLimit:]
 	}
-	snapshot := append([]flightEvent(nil), s.flightEvents...)
-	s.saveTelemetryLocked(s.flightRecorderPath(), snapshot)
+	if err := s.saveTelemetryLocked(s.flightRecorderPath(), next); err != nil {
+		s.flightEventsErr = err.Error()
+		log.Printf("flight-recorder save error: %v", err)
+	} else {
+		s.flightEvents = next
+		s.flightEventsLoaded = true
+		s.flightEventsErr = ""
+		s.flightLastKey = dedupKey
+		s.flightLastAt = now
+	}
 	s.telemetryMu.Unlock()
 }
 
@@ -178,24 +269,105 @@ func (s *serverState) flightRecorderReport() map[string]any {
 	for i := range s.flightEvents {
 		items[i] = s.flightEvents[len(s.flightEvents)-1-i]
 	}
+	loadErr := s.flightEventsErr
 	s.telemetryMu.Unlock()
-	return map[string]any{
-		"ok":     true,
+	out := map[string]any{
+		"ok":     loadErr == "",
 		"limit":  flightRecorderLimit,
 		"events": items,
+	}
+	if loadErr != "" {
+		out["error"] = loadErr
+	}
+	return out
+}
+
+func (s *serverState) redactedFlightRecorderReport(tags map[string]string) map[string]any {
+	alias := func(raw any) string {
+		clean := strings.TrimSpace(fmt.Sprint(raw))
+		if clean == "" || clean == "<nil>" {
+			return ""
+		}
+		if tags != nil && tags[clean] != "" {
+			return tags[clean]
+		}
+		if clean == "direct" || clean == "block" || clean == "blackhole" {
+			return clean
+		}
+		return "proxy-redacted"
+	}
+	s.telemetryMu.Lock()
+	s.loadFlightEventsLocked()
+	items := make([]map[string]any, 0, len(s.flightEvents))
+	for i := len(s.flightEvents) - 1; i >= 0; i-- {
+		ev := s.flightEvents[i]
+		safe := map[string]any{
+			"at":       ev.At,
+			"kind":     ev.Kind,
+			"severity": ev.Severity,
+		}
+		switch ev.Kind {
+		case "switch":
+			if ev.Meta != nil {
+				safe["group"] = ev.Meta["group"]
+				safe["from"] = alias(ev.Meta["from"])
+				safe["to"] = alias(ev.Meta["to"])
+				safe["reason"] = ev.Meta["reason"]
+			}
+		case "ram-spike":
+			if ev.Meta != nil {
+				safe["usedPercent"] = ev.Meta["usedPercent"]
+				safe["usedMB"] = ev.Meta["usedMB"]
+				safe["totalMB"] = ev.Meta["totalMB"]
+			}
+		case "p2p-guard":
+			if ev.Meta != nil {
+				if devs, ok := ev.Meta["devices"].([]string); ok {
+					safe["deviceCount"] = len(devs)
+				} else if anyDevs, ok := ev.Meta["devices"].([]any); ok {
+					safe["deviceCount"] = len(anyDevs)
+				}
+				if dry, ok := ev.Meta["dryRun"]; ok {
+					safe["dryRun"] = dry
+				}
+			}
+		case "sessions-close", "network-tuning":
+			safe["redacted"] = true
+		}
+		items = append(items, safe)
+	}
+	s.telemetryMu.Unlock()
+	return map[string]any{
+		"ok":         true,
+		"anonymized": true,
+		"limit":      flightRecorderLimit,
+		"events":     items,
 	}
 }
 
 func (s *serverState) clearFlightRecorder() map[string]any {
 	s.telemetryMu.Lock()
+	empty := []flightEvent{}
+	if err := s.saveTelemetryLocked(s.flightRecorderPath(), empty); err != nil {
+		s.flightEventsErr = err.Error()
+		s.telemetryMu.Unlock()
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
 	s.flightEventsLoaded = true
-	s.flightEvents = []flightEvent{}
-	s.saveTelemetryLocked(s.flightRecorderPath(), s.flightEvents)
+	s.flightEvents = empty
+	s.flightEventsErr = ""
+	s.flightLastKey = ""
+	s.flightLastAt = time.Time{}
 	s.telemetryMu.Unlock()
-	return map[string]any{"ok": true, "events": []flightEvent{}}
+	return map[string]any{"ok": true, "events": empty}
 }
 
+// api.go already acquires s.beginMutation() for POST /failover/restore-primary.
+// Never call beginMutation() again here or every HTTP call fails with busy=true.
 func (s *serverState) restoreFailoverPrimary(payload map[string]any) map[string]any {
+	s.failoverControlMu.Lock()
+	defer s.failoverControlMu.Unlock()
+
 	targetGroup := trimmedPayloadString(payload, "balancerTag")
 	cfg := s.loadFailoverSettings()
 	if len(cfg.Groups) == 0 {
@@ -209,13 +381,6 @@ func (s *serverState) restoreFailoverPrimary(payload map[string]any) map[string]
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	s.failoverControlMu.Lock()
-	defer s.failoverControlMu.Unlock()
-	unlock, err := s.beginMutation()
-	if err != nil {
-		return map[string]any{"ok": false, "busy": true, "error": err.Error()}
-	}
-	defer unlock()
 
 	restored := []string{}
 	skipped := []string{}
@@ -255,6 +420,7 @@ func (s *serverState) restoreFailoverPrimary(payload map[string]any) map[string]
 		h.StableSec = 0
 		h.CheckedAt = time.Now()
 		s.failoverGroups[g.BalancerTag] = h
+		s.failoverManualGen++
 		s.failoverSwitchesTotal++
 		s.failoverLastSwitchAt = time.Now()
 		s.failoverMu.Unlock()
@@ -322,7 +488,7 @@ func (s *serverState) startFlightRecorder() {
 				continue
 			}
 			s.telemetryMu.Lock()
-			recent := !s.flightLastRAMSpike.IsZero() && time.Since(s.flightLastRAMSpike) < 10*time.Minute
+			recent := !s.flightLastRAMSpike.IsZero() && time.Since(s.flightLastRAMSpike) < flightDedupWindow
 			if !recent {
 				s.flightLastRAMSpike = time.Now()
 			}

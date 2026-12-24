@@ -5,23 +5,26 @@ export function sessionsPanelView({ state, escapeHtml, byteSize }) {
   const items = Array.isArray(report.items) ? report.items : [];
   const devices = Array.isArray(report.devices) ? report.devices : [];
   const routes = Array.isArray(report.routes) ? report.routes : [];
-  const canClose = report.canClose === true;
+  const routeSupported = tab === 'blocked' || tab === 'logged';
+  const canClose = report.canClose === true && !state.sessionsLoading && !state.sessionsStale;
+  const closeAllDisabled = state.sessionsClosing || !canClose || tab !== 'active' || items.length === 0;
   const formatBytes = (n) => (typeof byteSize === 'function' ? byteSize(Number(n || 0)) : `${Number(n || 0)} B`);
   const tabs = [
     ['active', 'Активные', counts.active ?? 0],
     ['closed', 'Закрытые', counts.closed ?? 0],
-    ['blocked', 'Заблокированные', counts.blocked ?? 0]
+    ['blocked', 'Заблокированные', counts.blocked ?? 0],
+    ['logged', 'Журнал Xray/DNS', counts.logged ?? 0]
   ];
   return `
     <section class="panel diagnostics-sessions-panel">
       <div class="panel-title">
         <div>
           <h2>Монитор сессий (Xray + conntrack)</h2>
-          <span>Живые соединения роутера, недавно завершённые потоки и блокировки из журналов.</span>
+          <span>Живые соединения роутера, исчезнувшие из conntrack, блокировки и отдельные события Xray/DNS.</span>
         </div>
         <div class="split-actions">
           <button type="button" class="btn secondary compact ${state.sessionsLoading ? 'is-busy' : ''}" data-sessions-refresh ${state.sessionsLoading ? 'disabled' : ''}>${state.sessionsLoading ? 'Обновляю...' : 'Обновить'}</button>
-          <button type="button" class="btn danger compact ${state.sessionsClosing ? 'is-busy' : ''}" data-sessions-close-all ${state.sessionsClosing || !canClose || tab !== 'active' ? 'disabled' : ''}>${state.sessionsClosing ? 'Закрываю...' : 'Закрыть все соединения'}</button>
+          <button type="button" class="btn danger compact ${state.sessionsClosing ? 'is-busy' : ''}" data-sessions-close-all ${closeAllDisabled ? 'disabled' : ''}>${state.sessionsClosing ? 'Закрываю...' : `Закрыть показанные (${items.length})`}</button>
         </div>
       </div>
 
@@ -34,15 +37,18 @@ export function sessionsPanelView({ state, escapeHtml, byteSize }) {
           <option value="">Все устройства</option>
           ${devices.map((ip) => `<option value="${escapeHtml(ip)}" ${state.sessionsDevice === ip ? 'selected' : ''} data-sensitive>${escapeHtml(state.privacyMode ? 'Устройство' : ip)}</option>`).join('')}
         </select>
-        <select id="sessionsRouteFilter" aria-label="Фильтр по маршруту">
+        ${routeSupported ? `<select id="sessionsRouteFilter" aria-label="Фильтр по маршруту">
           <option value="">Все маршруты</option>
           ${routes.map((route) => `<option value="${escapeHtml(route)}" ${state.sessionsRoute === route ? 'selected' : ''}>${escapeHtml(route)}</option>`).join('')}
-        </select>
+        </select>` : ''}
         <input id="sessionsQuery" type="search" value="${escapeHtml(state.sessionsQuery || '')}" placeholder="IP, домен, порт или статус…" />
       </div>
 
+      ${state.sessionsActionError ? `<div class="settings-warning danger"><span>${escapeHtml(state.sessionsActionError)}</span></div>` : ''}
+      ${state.sessionsActionMessage ? `<div class="settings-warning compact ok"><span>${escapeHtml(state.sessionsActionMessage)}</span></div>` : ''}
       ${state.sessionsError ? `<div class="settings-warning danger"><span>${escapeHtml(state.sessionsError)}</span></div>` : ''}
-      ${!report.conntrackAvailable && report.ok ? `<div class="settings-warning compact"><span>Таблица /proc/net/nf_conntrack недоступна на этой системе — показаны только события Xray.</span></div>` : ''}
+      ${report.scanError ? `<div class="settings-warning compact"><span>Ошибка чтения conntrack: ${escapeHtml(report.scanError)}</span></div>` : ''}
+      ${!report.conntrackAvailable && report.ok && !report.scanError ? `<div class="settings-warning compact"><span>Таблица /proc/net/nf_conntrack недоступна на этой системе — показаны только события журналов.</span></div>` : ''}
 
       <div class="settings-maintenance">
         ${items.length ? items.map((item) => {
@@ -88,6 +94,8 @@ export function recorderPanelView({ state, escapeHtml }) {
           <button type="button" class="btn secondary compact" data-switch-history-clear ${switches.length ? '' : 'disabled'}>Очистить</button>
         </div>
       </div>
+      ${state.recorderActionError ? `<div class="settings-warning danger"><span>${escapeHtml(state.recorderActionError)}</span></div>` : ''}
+      ${state.recorderActionMessage ? `<div class="settings-warning compact ok"><span>${escapeHtml(state.recorderActionMessage)}</span></div>` : ''}
       ${state.recorderError ? `<div class="settings-warning danger"><span>${escapeHtml(state.recorderError)}</span></div>` : ''}
       <div class="settings-maintenance">
         ${switches.length ? switches.map((ev) => `
@@ -106,7 +114,7 @@ export function recorderPanelView({ state, escapeHtml }) {
       <div class="panel-title">
         <div>
           <h2>Бортовой самописец (Flight Recorder)</h2>
-          <span>Кольцевой буфер до 200 событий: переключения, всплески RAM (&gt;85%), P2P guard и тюнинг сети. Входит в Support Bundle.</span>
+          <span>Кольцевой буфер до 200 событий: переключения, всплески RAM (&gt;85%), P2P guard и тюнинг сети. В Support Bundle экспортируется обезличенная сводка.</span>
         </div>
         <div class="split-actions">
           <a class="btn secondary compact" href="/api/diagnostics/package" download>В Support Bundle</a>

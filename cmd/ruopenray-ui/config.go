@@ -96,12 +96,22 @@ type serverState struct {
 	telemetryMu            sync.Mutex
 	switchHistory          []switchHistoryEntry
 	switchHistoryLoaded    bool
+	switchHistoryErr       string
 	flightEvents           []flightEvent
 	flightEventsLoaded     bool
+	flightEventsErr        string
 	flightLastRAMSpike     time.Time
+	flightLastKey          string
+	flightLastAt           time.Time
+	failoverManualGen      uint64
+	conntrackScanMu        sync.Mutex
 	conntrackSessionsMu    sync.Mutex
-	sessionsPrevActive     map[string]sessionEntry
+	sessionsPrevActive     map[string]compactSession
 	sessionsClosed         []sessionEntry
+	sessionsClosedHead     int
+	sessionsClosedLen      int
+	p2pLastDetectedKey     string
+	p2pLastDetectedAt      time.Time
 	domainMonitorCache1000 integrationStatusCache
 	domainMonitorCache1200 integrationStatusCache
 	logMaintMu             sync.Mutex

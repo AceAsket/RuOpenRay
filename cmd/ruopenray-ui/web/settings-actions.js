@@ -64,7 +64,13 @@ export function clearSensitiveSessionState(state, resetSubscriptionFallback) {
     subscriptionAuthUser: '', subscriptionAuthPassword: '', subscriptionPreview: null, subscriptionPools: [],
     dnsAuthPassword: '', adguardPassword: '', installPassword: '', deviceRegistry: [], deviceEditorOpen: false,
     dnsSpeedTestResult: null, warpPrivateKey: '', warpPeerPublicKey: '', warpStatus: null,
-    warpFormSynced: false, warpSyncedSnapshot: null, warpDirtyFields: {}, doctorReport: null, supportSummaryText: ''
+    warpFormSynced: false, warpSyncedSnapshot: null, warpDirtyFields: {}, doctorReport: null, supportSummaryText: '',
+    sessionsTab: 'active', sessionsDevice: '', sessionsRoute: '', sessionsQuery: '', sessionsReport: null,
+    sessionsLoading: false, sessionsStale: false, sessionsRequestSeq: (state.sessionsRequestSeq || 0) + 1,
+    sessionsClosing: false, sessionsError: '', sessionsActionMessage: '', sessionsActionError: '',
+    switchHistory: [], flightEvents: [], recorderError: '', recorderActionMessage: '', recorderActionError: '',
+    restoringPrimary: false, networkTuning: null, networkTuningDraft: null, networkTuningSaving: false,
+    networkTuningMessage: '', networkTuningError: ''
   });
 }
 

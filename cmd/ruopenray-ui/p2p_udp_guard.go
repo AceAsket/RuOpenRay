@@ -279,7 +279,17 @@ func (s *serverState) runP2PUDPGuardTick(cfg p2pUDPGuardConfig) map[string]any {
 	}
 	if len(detected) == 0 || cfg.DryRun {
 		if len(detected) > 0 && cfg.DryRun {
-			s.recordFlightEvent("p2p-guard", "warn", fmt.Sprintf("P2P UDP (dry-run): обнаружены %s", strings.Join(detected, ", ")), map[string]any{"devices": detected, "dryRun": true})
+			key := strings.Join(detected, ",")
+			s.telemetryMu.Lock()
+			dup := s.p2pLastDetectedKey == key && !s.p2pLastDetectedAt.IsZero() && time.Since(s.p2pLastDetectedAt) < flightDedupWindow
+			if !dup {
+				s.p2pLastDetectedKey = key
+				s.p2pLastDetectedAt = time.Now()
+			}
+			s.telemetryMu.Unlock()
+			if !dup {
+				s.recordFlightEvent("p2p-guard", "warn", fmt.Sprintf("P2P UDP (dry-run): обнаружены %d устройств(а)", len(detected)), map[string]any{"devices": detected, "dryRun": true})
+			}
 		}
 		return result
 	}
@@ -306,7 +316,17 @@ func (s *serverState) runP2PUDPGuardTick(cfg p2pUDPGuardConfig) map[string]any {
 		return result
 	}
 	result["applied"] = true
-	s.recordFlightEvent("p2p-guard", "warn", fmt.Sprintf("P2P UDP: временно выведены мимо Xray (%ds): %s", cfg.TimeoutSec, strings.Join(detected, ", ")), map[string]any{"devices": detected, "timeoutSec": cfg.TimeoutSec})
+	key := strings.Join(detected, ",")
+	s.telemetryMu.Lock()
+	dup := s.p2pLastDetectedKey == key && !s.p2pLastDetectedAt.IsZero() && time.Since(s.p2pLastDetectedAt) < flightDedupWindow
+	if !dup {
+		s.p2pLastDetectedKey = key
+		s.p2pLastDetectedAt = time.Now()
+	}
+	s.telemetryMu.Unlock()
+	if !dup {
+		s.recordFlightEvent("p2p-guard", "warn", fmt.Sprintf("P2P UDP: временно выведены мимо Xray %d устройств(а)", len(detected)), map[string]any{"devices": detected, "timeoutSec": cfg.TimeoutSec})
+	}
 	return result
 }
 

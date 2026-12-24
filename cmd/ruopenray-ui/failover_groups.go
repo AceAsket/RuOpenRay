@@ -378,6 +378,9 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 		}
 		seen[g.BalancerTag] = true
 	}
+	s.failoverMu.Lock()
+	tickManualGen := s.failoverManualGen
+	s.failoverMu.Unlock()
 	for i, g := range cfg.Groups {
 		s.failoverMu.Lock()
 		h := s.failoverGroups[g.BalancerTag]
@@ -408,6 +411,12 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 	groups := make(map[string]groupHealth, len(results))
 	now := time.Now()
 	s.failoverMu.Lock()
+	if s.failoverManualGen != tickManualGen {
+		s.failoverMu.Unlock()
+		s.failoverControlMu.Unlock()
+		notifySwitches()
+		return map[string]any{"ok": false, "skipped": true}
+	}
 	s.failoverConsecutiveFails = 0
 	s.failoverLastError = ""
 	s.failoverLastCheckAt = now
