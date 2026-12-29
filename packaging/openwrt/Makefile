@@ -1,8 +1,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ruopenray-ui
-PKG_VERSION:=0.7.7
-APP_VERSION:=v0.7.7
+PKG_VERSION:=0.7.8
+APP_VERSION:=v0.7.8
 PKG_RELEASE:=1
 PKG_MAINTAINER:=AceAsket
 
