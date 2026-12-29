@@ -126,32 +126,48 @@ func readXrayPressure(pid string) map[string]any {
 			assign("rssKiB", v[1])
 		}
 	}
-	for _, line := range strings.Split(read(pid+"/limits"), "\n") {
-		if v := strings.Fields(line); len(v) >= 4 && strings.HasPrefix(line, "Max open files") {
-			assign("fdLimit", v[3])
-		}
-	}
-	if d, e := os.Open(filepath.Join("/proc", pid, "fd")); e == nil {
-		count := 0
-		for {
-			names, err := d.Readdirnames(256)
-			count += len(names)
-			if err != nil || len(names) == 0 {
-				break
-			}
-		}
-		d.Close()
-		m["fd"] = count
+	if used, limit, ok := readXrayFD(pid); ok {
+		m["fd"], m["fdLimit"] = used, limit
 	}
 	if f, e := os.Open("/proc/net/nf_conntrack"); e == nil {
 		ip, n := busiestUDP(f)
-		f.Close()
+		_ = f.Close()
 		if n > 0 {
 			m["topUdpSource"] = ip
 			m["topUdpFlows"] = n
 		}
 	}
 	return m
+}
+
+func readXrayFD(pid string) (int, int, bool) {
+	if n, err := strconv.Atoi(pid); err != nil || n <= 0 {
+		return 0, 0, false
+	}
+	raw, err := os.ReadFile(filepath.Join("/proc", pid, "limits"))
+	if err != nil {
+		return 0, 0, false
+	}
+	limit := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v := strings.Fields(line); len(v) >= 4 && strings.HasPrefix(line, "Max open files") {
+			limit, _ = strconv.Atoi(v[3])
+			break
+		}
+	}
+	d, err := os.Open(filepath.Join("/proc", pid, "fd"))
+	if err != nil {
+		return 0, 0, false
+	}
+	defer d.Close()
+	count := 0
+	for {
+		names, err := d.Readdirnames(256)
+		count += len(names)
+		if err != nil || len(names) == 0 {
+			return count, limit, limit > 0 && (err == nil || err == io.EOF)
+		}
+	}
 }
 
 func (s *serverState) xrayPressure(svc map[string]any) map[string]any {
@@ -171,7 +187,10 @@ func (s *serverState) xrayPressure(svc map[string]any) map[string]any {
 
 func pressureCheck(m map[string]any) doctorCheck {
 	status := "ok"
-	for _, pair := range [][2]string{{"fd", "fdLimit"}, {"conntrack", "conntrackMax"}, {"fileAllocated", "fileMax"}} {
+	if xrayFDHigh(number(m["fd"], 0), number(m["fdLimit"], 0)) {
+		status = "warn"
+	}
+	for _, pair := range [][2]string{{"conntrack", "conntrackMax"}, {"fileAllocated", "fileMax"}} {
 		used, total := number(m[pair[0]], 0), number(m[pair[1]], 0)
 		if total > 0 && float64(used)/float64(total) >= 0.8 {
 			status = "warn"

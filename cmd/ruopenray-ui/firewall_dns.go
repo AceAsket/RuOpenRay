@@ -142,7 +142,7 @@ func (s *serverState) commitSavedFirewall(body string) map[string]any {
 	needsUpgrade := (strings.Contains(body, "set killswitch4") && !strings.Contains(body, "set killswitch6") && payload["killSwitchDomainMode"] == "nftset") ||
 		(payload["routerMode"] == "redirect" && strings.Contains(body, "set killswitch6") && !strings.Contains(body, "chain killswitch6"))
 	if payload["geoExpansion"] != nil || needsUpgrade {
-		body, payload = rfw.NativeNft(payload)
+		body, payload = s.nativeNft(payload)
 	}
 	return s.firewallCommit(body, rfw.HotplugScript(), payload)
 }

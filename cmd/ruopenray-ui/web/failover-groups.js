@@ -16,10 +16,17 @@ export function groupControls(state, settings, runtime, esc) {
     return esc(name ? name + ' · ' + tag : tag);
   };
   return `<div class="vpn-groups"><h3>Независимые группы VPN</h3>
+    ${groups.length >= 2 ? `<label class="settings-check compact ${settings.fastJointFailure ? 'active' : ''}">
+      <input type="checkbox" id="failoverFastJoint" ${settings.fastJointFailure ? 'checked' : ''} />
+      <span><strong>Ускорить переход при общем сбое</strong><em>Если два фаворита недоступны одновременно, повторно проверить их сразу и выбрать рабочие резервы. Для одиночного сбоя действует обычный порог.</em></span>
+    </label>` : ''}
     <p>Выберите резервы в порядке приоритета. После первой успешной проверки фаворита начинается отсчёт 5 минут. Сбой обнуляет таймер. Если резервов нет ни в одной группе, работает режим одной подписки.</p>
     ${tags.map((tag, i) => {
       const fav = balancers.find(b => b.tag === tag)?.selector[0];
-      const choices = groups.find(g => g.balancerTag === tag)?.reserves || [];
+      const group = groups.find(g => g.balancerTag === tag);
+      const choices = group?.reserves || [];
+      const threshold = Math.min(10, Math.max(2, Number(settings.failThreshold) || 3));
+      const windowSize = threshold * 2 - 1;
       const live = Object.hasOwn(runtime.groups || {}, tag) ? runtime.groups[tag] : null;
       const status = live?.active ? 'Сейчас ' + label(live.active) : 'Нет данных проверки';
       return `<section class="vpn-group">
@@ -27,6 +34,11 @@ export function groupControls(state, settings, runtime, esc) {
         ${fav ? `<div>Фаворит · ${label(fav)}</div>` : '<div class="error">Проверьте балансировщик в активном профиле</div>'}
         ${choices.length ? `<strong>${status}</strong>
           <small>Ошибок подряд · ${esc(live?.consecutiveFails ?? 0)} · Переключений · ${esc(live?.switchesTotal ?? 0)}</small>
+          <label class="settings-check compact ${group.detectInstability ? 'active' : ''}">
+            <input type="checkbox" data-vpn-instability="${esc(tag)}" ${group.detectInstability ? 'checked' : ''} />
+            <span><strong>Учитывать перебои</strong><em>При ${threshold} сбоях за последние ${windowSize} проверок перейти к следующему доступному резерву. Одна попытка за проверку.</em></span>
+          </label>
+          ${group.detectInstability && live?.active ? `<small>Сбоев за последние ${windowSize} проверок · ${esc(live.recentFails ?? 0)}</small>` : ''}
           ${live?.active && live.active !== fav && live.favoriteOk ? `<small>Восстановление фаворита · ${esc(live.stableSec ?? 0)} из 300 сек</small>` : ''}
           ${live?.lastError ? `<small class="error">${esc(state.privacyMode ? 'Ошибка проверки группы' : live.lastError)}</small>` : ''}` : ''}
         ${[...choices, ...(choices.length < 8 ? [''] : [])].map((current, position) => {

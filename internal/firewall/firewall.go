@@ -387,7 +387,28 @@ func ServiceBypassMeta(items []ServiceBypass) []string {
 	return out
 }
 
+// PeerMarker is provisioned locally. A DSCP value alone must never exempt a
+// LAN device from policy. Require the sending host's private IPv4 and MAC.
+type PeerMarker struct {
+	Source string `json:"source"`
+	MAC    string `json:"mac"`
+	DSCP   int    `json:"dscp"`
+}
+
+func (m PeerMarker) rule() string {
+	ip := net.ParseIP(m.Source).To4()
+	mac, err := net.ParseMAC(m.MAC)
+	if !ip.IsPrivate() || err != nil || len(mac) != 6 || mac[0]&1 != 0 || m.DSCP < 1 || m.DSCP > 63 {
+		return ""
+	}
+	return fmt.Sprintf("ip saddr %s ether saddr %s ip dscp 0x%02x ct direction original meta l4proto { tcp, udp } th dport != { 53, 80, 443, 853, 8080, 8085, 8443, 8888 } counter ip dscp set cs0 return comment \"RuOpenRay marked peers\"", ip, mac, m.DSCP)
+}
+
 func NativeNft(payload map[string]any) (string, map[string]any) {
+	return NativeNftWithMarker(payload, PeerMarker{})
+}
+
+func NativeNftWithMarker(payload map[string]any, marker PeerMarker) (string, map[string]any) {
 	routerMode := PayloadString(payload, "routerMode", "tproxy")
 	if routerMode != "redirect" {
 		routerMode = "tproxy"
@@ -571,6 +592,9 @@ func NativeNft(payload map[string]any) (string, map[string]any) {
 			chainLines = append(chainLines, "    ip saddr "+NftSet(p2p)+" udp dport != { 53, 443 } return comment \"RuOpenRay P2P UDP\"")
 		}
 		chainLines = append(chainLines, "    ip saddr @p2p_udp_bypass4 udp dport != { 53, 443 } return comment \"RuOpenRay temporary UDP bypass\"")
+		if rule := marker.rule(); rule != "" {
+			chainLines = append(chainLines, targetPrefix+rule)
+		}
 	}
 	if !selectedModeEmpty && bypassMode == "redirect" {
 		if len(proxyIPs) > 0 {

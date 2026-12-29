@@ -109,6 +109,7 @@ export function bindSettingsControls({
   }
   const failoverFields = {
     failoverEnabled: ['enabled', true],
+    failoverFastJoint: ['fastJointFailure', true],
     failoverIntervalSec: ['intervalSec', false],
     failoverFailThreshold: ['failThreshold', false],
     failoverCooldownSec: ['cooldownSec', false],
@@ -121,6 +122,15 @@ export function bindSettingsControls({
       if (checkbox) render();
     });
   }
+  document.querySelectorAll('[data-vpn-instability]').forEach(input => {
+    input.addEventListener('change', () => {
+      const groups = state.failoverDraft?.groups ?? state.failoverSettings?.groups ?? [];
+      state.failoverDraft = { ...state.failoverDraft, groups: groups.map(group =>
+        group.balancerTag === input.dataset.vpnInstability ? { ...group, detectInstability: input.checked } : group
+      ) };
+      render();
+    });
+  });
   document.querySelectorAll('[data-vpn-group]').forEach(select => {
     select.addEventListener('change', () => {
       const groups = state.failoverDraft?.groups ?? state.failoverSettings?.groups ?? [];

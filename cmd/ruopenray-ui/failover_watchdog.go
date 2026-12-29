@@ -19,6 +19,7 @@ type failoverSettings struct {
 	Enabled          bool            `json:"enabled"`
 	IntervalSec      int             `json:"intervalSec"`
 	FailThreshold    int             `json:"failThreshold"`
+	FastJointFailure bool            `json:"fastJointFailure,omitempty"`
 	CooldownSec      int             `json:"cooldownSec"`
 	TargetTag        string          `json:"targetTag,omitempty"`
 	ProbeURL         string          `json:"probeUrl,omitempty"`
@@ -117,6 +118,7 @@ func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]
 	next.Enabled = boolPayload(payload, "enabled", prev.Enabled)
 	next.IntervalSec = number(payload["intervalSec"], prev.IntervalSec)
 	next.FailThreshold = number(payload["failThreshold"], prev.FailThreshold)
+	next.FastJointFailure = boolPayload(payload, "fastJointFailure", prev.FastJointFailure)
 	next.CooldownSec = number(payload["cooldownSec"], prev.CooldownSec)
 	if _, ok := payload["targetTag"]; ok {
 		next.TargetTag = trimmedPayloadString(payload, "targetTag")
@@ -186,7 +188,8 @@ func (s *serverState) updateFailoverSettings(payload map[string]any) map[string]
 				for _, g := range next.Groups {
 					if g.BalancerTag == old.BalancerTag {
 						if h, ok := s.failoverGroups[g.BalancerTag]; ok {
-							if !slices.Equal(g.Reserves, old.Reserves) {
+							if !slices.Equal(g.Reserves, old.Reserves) || g.DetectInstability != old.DetectInstability ||
+								prev.FailThreshold != next.FailThreshold || prev.ProbeURL != next.ProbeURL || prev.TimeoutMs != next.TimeoutMs {
 								h = groupHealth{Active: h.Active, Favorite: h.Favorite, Switches: h.Switches}
 							}
 							kept[g.BalancerTag] = h
@@ -495,32 +498,45 @@ func failoverTickBudget(cfg failoverSettings) time.Duration {
 	}
 	return budget
 }
+
+const failoverSettingsPoll = 30 * time.Second
+
+// Schedule from the start of the round. Slow probes must not consume the
+// next interval. Skip missed slots instead of running checks back to back.
+func failoverNextDelay(started, now time.Time, interval time.Duration) time.Duration {
+	if started.IsZero() || interval <= 0 {
+		return failoverSettingsPoll
+	}
+	return min(failoverSettingsPoll, interval-now.Sub(started)%interval)
+}
+
 func (s *serverState) startFailoverWatchdog(ctx context.Context) {
 	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		var lastRun time.Time
+		timer := time.NewTimer(failoverSettingsPoll)
+		defer timer.Stop()
+		var lastStart time.Time
 		var lastDiskCheck time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-ticker.C:
+			case <-timer.C:
 				cfg := s.loadFailoverSettings()
+				now := time.Now()
+				interval := time.Duration(cfg.IntervalSec) * time.Second
 				if !cfg.Enabled {
+					lastStart = time.Time{}
 					if lastDiskCheck.IsZero() || now.Sub(lastDiskCheck) >= 5*time.Minute {
 						lastDiskCheck = now
 						s.checkLowDiskAlert(cfg.NotifyLowDiskPct)
 					}
-					continue
+				} else if lastStart.IsZero() || now.Sub(lastStart) >= interval {
+					lastStart = now
+					tickCtx, cancel := context.WithTimeout(ctx, failoverTickBudget(cfg))
+					_ = s.runFailoverTick(tickCtx, nil, true)
+					cancel()
 				}
-				if !lastRun.IsZero() && now.Sub(lastRun)+time.Second < time.Duration(cfg.IntervalSec)*time.Second {
-					continue
-				}
-				tickCtx, cancel := context.WithTimeout(ctx, failoverTickBudget(cfg))
-				_ = s.runFailoverTick(tickCtx, nil, true)
-				lastRun = time.Now()
-				cancel()
+				timer.Reset(failoverNextDelay(lastStart, time.Now(), interval))
 			}
 		}
 	}()

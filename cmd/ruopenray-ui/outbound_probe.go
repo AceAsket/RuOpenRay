@@ -51,6 +51,10 @@ func (s *serverState) httpOutboundProbeStatusWithConfig(outbound map[string]any,
 }
 
 func (s *serverState) httpOutboundProbeStatusWithContext(parent context.Context, outbound map[string]any, all []any, probeURL string, timeoutMs int, attempts int, strict bool) (int64, bool, error) {
+	return s.httpOutboundSamples(parent, outbound, all, probeURL, timeoutMs, max(1, attempts)+1, strict)
+}
+
+func (s *serverState) httpOutboundSamples(parent context.Context, outbound map[string]any, all []any, probeURL string, timeoutMs, totalSamples int, strict bool) (int64, bool, error) {
 	if err := parent.Err(); err != nil {
 		return 0, false, err
 	}
@@ -86,11 +90,6 @@ func (s *serverState) httpOutboundProbeStatusWithContext(parent context.Context,
 	_ = file.Close()
 	defer os.Remove(path)
 
-	samples := attempts
-	if samples < 1 {
-		samples = 1
-	}
-	totalSamples := samples + 1
 	ctx, cancel := context.WithTimeout(parent, time.Duration(timeoutMs*(totalSamples+2))*time.Millisecond+5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "xray", "run", "-config", path)
@@ -144,7 +143,7 @@ func (s *serverState) httpOutboundProbeStatusWithContext(parent context.Context,
 			lastErr = ctx.Err()
 			break
 		}
-		measured := attempt > 0
+		measured := totalSamples == 1 || attempt > 0
 		req, err := newProbeHTTPRequest(probeURL)
 		if err != nil {
 			return 0, false, err

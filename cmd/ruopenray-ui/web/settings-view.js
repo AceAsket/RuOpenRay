@@ -619,7 +619,7 @@ function settingsPanel() {
             <input id="failoverIntervalSec" type="number" min="30" max="3600" value="${escapeHtml(fo.intervalSec)}" />
           </div>
           <div class="settings-field">
-            <label>Порог отказов подряд (2–10)</label>
+            <label>${fo.groups?.some(group => group.detectInstability) ? 'Порог отказов' : 'Порог отказов подряд'} (2–10)</label>
             <input id="failoverFailThreshold" type="number" min="2" max="10" value="${escapeHtml(fo.failThreshold)}" />
           </div>
           ${fo.groups?.length ? '' : `<div class="settings-field">

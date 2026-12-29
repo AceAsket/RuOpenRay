@@ -650,6 +650,7 @@ export function createSettingsActions({
           enabled: Boolean(merged.enabled),
           intervalSec: Number(merged.intervalSec) || 60,
           failThreshold: Number(merged.failThreshold) || 3,
+          fastJointFailure: Boolean(merged.fastJointFailure),
           cooldownSec: Number(merged.cooldownSec) || 300,
           targetTag: String(merged.targetTag || '').trim(),
           ...(Array.isArray(merged.groups) ? { groups: merged.groups } : {}),

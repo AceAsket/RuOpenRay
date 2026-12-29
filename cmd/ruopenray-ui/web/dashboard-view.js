@@ -147,6 +147,10 @@ function dashboard() {
 
 function dashboardWarningItems() {
   const items = [];
+  const { fd, fdLimit } = state.status?.xrayResources || {};
+  if (Number.isFinite(fd) && Number.isFinite(fdLimit) && fdLimit > 0 && fd * 4 >= fdLimit * 3) {
+    items.push(`Xray использует ${fd} из ${fdLimit} файловых дескрипторов (${Math.floor(100 * fd / fdLimit)}%). Порог 75%. Проверьте подключения в диагностике.`);
+  }
   const level = String(state.loggingSettings?.appliedLevel || state.loggingSettings?.level || state.config?.log?.loglevel || '').toLowerCase();
   const monitor = state.domainMonitor || {};
   const dnsmasqLogqueries = monitor?.dnsmasq?.logqueries === true;

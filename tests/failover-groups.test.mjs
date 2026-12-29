@@ -2,6 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changeReserve, groupControls } from '../cmd/ruopenray-ui/web/failover-groups.js';
 
+test('Joint confirmation is opt-in and only shown for multiple groups', () => {
+  const groups = [{balancerTag:'a',reserves:['r1']},{balancerTag:'b',reserves:['r2']}];
+  assert.match(groupControls({}, {groups,fastJointFailure:true}, {},String), /id="failoverFastJoint" checked/);
+  assert.doesNotMatch(groupControls({}, {groups}, {},String), /id="failoverFastJoint" checked/);
+  assert.doesNotMatch(groupControls({}, {groups:groups.slice(1)}, {},String), /id="failoverFastJoint"/);
+});
+
+test('Intermittent checks are per group, display their own window and survive reserve edits', () => {
+  const groups = [{balancerTag:'a',reserves:['r1'],detectInstability:true},{balancerTag:'b',reserves:['r2']}];
+  const edited = changeReserve(groups, 'a', 1, 'r3');
+  const html = groupControls({}, {groups:edited,failThreshold:3}, {groups:{a:{active:'r1',recentFails:2}}},String);
+  assert.match(html,/data-vpn-instability="a" checked/);
+  assert.doesNotMatch(html,/data-vpn-instability="b" checked/);
+  assert.match(html,/Сбоев за последние 5 проверок · 2/);
+  assert.match(groupControls({}, {groups,failThreshold:4}, {},String),/4 сбоях за последние 7 проверок/);
+});
+
 test('Independent priorities can share an exit without mutating saved settings', () => {
   const saved = [{balancerTag:'fi', reserves:['ee','nl','se']}];
   const both = changeReserve(saved,'de',0,'ee');

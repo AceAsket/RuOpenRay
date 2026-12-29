@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"math/bits"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,22 +16,25 @@ import (
 // Each group owns one Xray balancer. Its sole selector is the favorite.
 // A temporary RoutingService override never rewrites rules, profiles or drafts.
 type failoverGroup struct {
-	BalancerTag string   `json:"balancerTag"`
-	Reserves    []string `json:"reserves"`
+	BalancerTag       string   `json:"balancerTag"`
+	Reserves          []string `json:"reserves"`
+	DetectInstability bool     `json:"detectInstability,omitempty"`
 }
 
 const favoriteWindow = 5 * time.Minute
 
 type groupHealth struct {
-	Favorite   string    `json:"favorite"`
-	Active     string    `json:"active"`
-	Fails      int       `json:"consecutiveFails"`
-	Switches   uint64    `json:"switchesTotal"`
-	Error      string    `json:"lastError,omitempty"`
-	CheckedAt  time.Time `json:"checkedAt"`
-	StableSec  int       `json:"stableSec"`
-	FavoriteOK bool      `json:"favoriteOk"`
-	since      time.Time
+	Favorite    string    `json:"favorite"`
+	Active      string    `json:"active"`
+	Fails       int       `json:"consecutiveFails"`
+	RecentFails int       `json:"recentFails,omitempty"`
+	Switches    uint64    `json:"switchesTotal"`
+	Error       string    `json:"lastError,omitempty"`
+	CheckedAt   time.Time `json:"checkedAt"`
+	StableSec   int       `json:"stableSec"`
+	FavoriteOK  bool      `json:"favoriteOk"`
+	since       time.Time
+	history     uint32
 	// A different connection behind the same tag must earn a new recovery window.
 	revision string
 	timedOut bool
@@ -60,12 +65,41 @@ func (h *groupHealth) sample(now time.Time, interval time.Duration, active, favo
 	h.CheckedAt = now
 }
 
+func (h *groupHealth) sampleGroup(now time.Time, cfg failoverSettings, g failoverGroup, active, favorite bool) {
+	interval := time.Duration(cfg.IntervalSec) * time.Second
+	if !g.DetectInstability || now.Before(h.CheckedAt) || now.Sub(h.CheckedAt) > interval+interval/2+5*time.Second {
+		h.history = 0
+		h.RecentFails = 0
+	}
+	h.sample(now, interval, active, favorite)
+	if g.DetectInstability {
+		window := 2*cfg.FailThreshold - 1
+		h.history = (h.history << 1) & ((1 << window) - 1)
+		if !active {
+			h.history |= 1
+		}
+		h.RecentFails = bits.OnesCount32(h.history)
+	}
+}
+
+func (h groupHealth) needsReserve(g failoverGroup, threshold int) bool {
+	// Never switch on a successful round just because earlier probes failed.
+	return h.Fails >= threshold || (g.DetectInstability && h.Fails > 0 && h.RecentFails >= threshold)
+}
+
 func (h groupHealth) choose(g failoverGroup, threshold int, probe func(string) bool) string {
 	if h.Active != h.Favorite && h.StableSec >= int(favoriteWindow/time.Second) {
 		return h.Favorite
 	}
-	if h.Fails >= threshold {
-		for _, tag := range g.Reserves {
+	if h.needsReserve(g, threshold) {
+		// In unstable conditions advance through the list before revisiting
+		// earlier exits. Wrap if the remaining reserves are down.
+		start := 0
+		if g.DetectInstability {
+			start = slices.Index(g.Reserves, h.Active) + 1
+		}
+		for i := range g.Reserves {
+			tag := g.Reserves[(start+i)%len(g.Reserves)]
 			if tag != h.Active && probe(tag) {
 				return tag
 			}
@@ -227,8 +261,12 @@ func (s *serverState) switchGroup(server string, g failoverGroup, fav, target st
 }
 
 // Use RAM for frequent probes on flash-backed routers. Each outbound, including
-// a backup shared between groups, is tested at most once in a round.
+// a backup shared between groups, is tested at most once per mode per round.
 func (s *serverState) groupProbe(ctx context.Context, cfg failoverSettings, all []any, custom subscriptionCandidateProbe) func(string) bool {
+	return s.groupProbeMode(ctx, cfg, all, custom, false)
+}
+
+func (s *serverState) groupProbeMode(ctx context.Context, cfg failoverSettings, all []any, custom subscriptionCandidateProbe, single bool) func(string) bool {
 	var cache sync.Map
 	return func(tag string) bool {
 		check, _ := cache.LoadOrStore(tag, sync.OnceValue(func() bool {
@@ -250,6 +288,12 @@ func (s *serverState) groupProbe(ctx context.Context, cfg failoverSettings, all 
 			defer cancel()
 			// Core compatibility conversion may modify nested transport settings.
 			isolated := asArray(cloneJSONMap(map[string]any{"outbounds": all})["outbounds"])
+			if single {
+				// Compare the active server and candidates against the same URL
+				// and timeout, with no warm-up, retries or alternate URL.
+				_, ok, _ := tmp.httpOutboundSamples(probeCtx, activeOutboundByTag(isolated, tag), isolated, cfg.ProbeURL, cfg.TimeoutMs, 1, true)
+				return ok
+			}
 			_, ok, _, _ := tmp.subscriptionTrafficProbeWithConfig(probeCtx, activeOutboundByTag(isolated, tag), isolated, cfg.ProbeURL, cfg.TimeoutMs, 1)
 			return ok
 		}))
@@ -291,17 +335,22 @@ func (s *serverState) inspectGroup(ctx context.Context, active map[string]any, s
 	if ctx.Err() != nil {
 		return failure(ctx.Err())
 	}
-	h.sample(time.Now(), time.Duration(cfg.IntervalSec)*time.Second, ok, favOK)
+	h.sampleGroup(time.Now(), cfg, g, ok, favOK)
 	target := h.choose(g, cfg.FailThreshold, probe)
 	if ctx.Err() != nil {
 		return failure(ctx.Err())
 	}
 	if target == "" {
-		if h.Fails >= cfg.FailThreshold {
+		if h.needsReserve(g, cfg.FailThreshold) {
 			h.Error = "Нет доступного резерва. Текущий выход сохранён"
 		}
 		return h, ""
 	}
+	return s.commitGroupSwitch(ctx, server, revision, cfg, g, h, target, failure)
+}
+
+func (s *serverState) commitGroupSwitch(ctx context.Context, server, revision string, cfg failoverSettings, g failoverGroup, h groupHealth, target string, failure func(error) (groupHealth, string)) (groupHealth, string) {
+	current, fav := h.Active, h.Favorite
 	s.failoverControlMu.Lock()
 	defer s.failoverControlMu.Unlock()
 	unlock, err := s.beginMutation()
@@ -321,6 +370,8 @@ func (s *serverState) inspectGroup(ctx context.Context, active map[string]any, s
 	}
 	h.Active = target
 	h.Fails = 0
+	h.history = 0
+	h.RecentFails = 0
 	h.Switches++
 	if target == fav {
 		h.since = time.Time{}
@@ -344,6 +395,38 @@ func (s *serverState) inspectGroup(ctx context.Context, active map[string]any, s
 	return h, fmt.Sprintf("%s: %s → %s", g.BalancerTag, current, target)
 }
 
+type groupCheckResult struct {
+	health groupHealth
+	detail string
+}
+
+// Require two different primaries to fail in this round and on a fresh
+// confirmation. Keep normal thresholds for isolated faults and reserves.
+func confirmJointFailure(results []groupCheckResult, confirm func(string) bool) []int {
+	var failed []int
+	distinct := map[string]bool{}
+	for i, r := range results {
+		h := r.health
+		if h.Error == "" && h.Fails > 0 && h.Active != "" && h.Active == h.Favorite && !h.FavoriteOK {
+			distinct[h.Active] = true
+			failed = append(failed, i)
+		}
+	}
+	if len(distinct) < 2 {
+		return nil
+	}
+	// Each successful confirmation removes that primary from the outage.
+	for tag := range distinct {
+		if confirm(tag) {
+			delete(distinct, tag)
+		}
+		if len(distinct) < 2 {
+			return nil
+		}
+	}
+	return slices.DeleteFunc(failed, func(i int) bool { return !distinct[results[i].health.Active] })
+}
+
 func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, custom subscriptionCandidateProbe) map[string]any {
 	fail := func(message string) map[string]any {
 		s.failoverMu.Lock()
@@ -362,13 +445,10 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 	if err != nil {
 		return fail(err.Error())
 	}
-	probe := s.groupProbe(ctx, cfg, asArray(active["outbounds"]), custom)
+	normal := s.groupProbe(ctx, cfg, asArray(active["outbounds"]), custom)
+	single := s.groupProbeMode(ctx, cfg, asArray(active["outbounds"]), custom, true)
 	// Run independent checks with at most two short-lived Xray processes.
-	type result struct {
-		health groupHealth
-		detail string
-	}
-	results := make([]result, len(cfg.Groups))
+	results := make([]groupCheckResult, len(cfg.Groups))
 	slots := make(chan struct{}, 2)
 	var wg sync.WaitGroup
 	seen := map[string]bool{}
@@ -382,6 +462,10 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 	tickManualGen := s.failoverManualGen
 	s.failoverMu.Unlock()
 	for i, g := range cfg.Groups {
+		probe := normal
+		if g.DetectInstability {
+			probe = single
+		}
 		s.failoverMu.Lock()
 		h := s.failoverGroups[g.BalancerTag]
 		s.failoverMu.Unlock()
@@ -394,6 +478,28 @@ func (s *serverState) runGroupChecks(ctx context.Context, cfg failoverSettings, 
 		}()
 	}
 	wg.Wait()
+	if cfg.FastJointFailure && ctx.Err() == nil {
+		recheck := cfg
+		targets := subscriptionProbeTargets(cfg.ProbeURL)
+		recheck.ProbeURL = targets[len(targets)-1]
+		confirm := s.groupProbeMode(ctx, recheck, asArray(active["outbounds"]), custom, true)
+		for _, i := range confirmJointFailure(results, confirm) {
+			if ctx.Err() != nil {
+				break
+			}
+			g, h := cfg.Groups[i], results[i].health
+			// A candidate must pass the original check, even if the second
+			// target is reachable. Do not copy early failures into history.
+			target := h.choose(g, 1, single)
+			if target == "" || ctx.Err() != nil {
+				continue
+			}
+			results[i].health, results[i].detail = s.commitGroupSwitch(ctx, server, revision, cfg, g, h, target, func(err error) (groupHealth, string) {
+				h.Error = err.Error()
+				return h, ""
+			})
+		}
+	}
 	notifySwitches := func() {
 		for _, r := range results {
 			if r.detail != "" {

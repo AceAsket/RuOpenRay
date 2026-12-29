@@ -36,7 +36,7 @@ func TestLiveGroupOverride(t *testing.T) {
 	cfg.IntervalSec = 30
 	for _, fav := range []string{fi, de} {
 		tag := "grp-" + fav
-		cfg.Groups = append(cfg.Groups, failoverGroup{tag, backups})
+		cfg.Groups = append(cfg.Groups, failoverGroup{BalancerTag: tag, Reserves: backups, DetectInstability: fav == fi})
 		bals = append(bals, map[string]any{"tag": tag, "selector": []string{fav}, "strategy": map[string]any{"type": "random"}})
 		rules = append(rules, map[string]any{"type": "field", "inboundTag": []string{fav}, "balancerTag": tag})
 	}
@@ -111,6 +111,44 @@ func TestLiveGroupOverride(t *testing.T) {
 	}
 	tick(fi, de)
 	if s.failoverSwitchesTotal != 7 {
+		t.Fatal(s.failoverSwitchesTotal)
+	}
+	// With the joint path enabled, a single failed favorite still has to
+	// reach its threshold. A common outage switches both in one round.
+	cfg.FastJointFailure = true
+	if err := s.saveFailoverSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	down[fi] = true
+	tick(fi, de)
+	down[fi] = false
+	tick(fi, de)
+	down[fi], down[de], down[backups[0]] = true, true, true
+	tick(backups[1], backups[1])
+	down = map[string]bool{}
+	tick(backups[1], backups[1])
+	for k, h := range s.failoverGroups {
+		h.since = time.Now().Add(-favoriteWindow)
+		s.failoverGroups[k] = h
+	}
+	tick(fi, de)
+	cfg.FastJointFailure = false
+	if err := s.saveFailoverSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Alternate outages of the primary and the next two exits. The second
+	// group sees the same sequence but retains consecutive checks.
+	for i, current := range []string{fi, backups[0], backups[1]} {
+		for n := 0; n < 5; n++ {
+			down = map[string]bool{current: n%2 == 0, de: n%2 == 0}
+			if n < 4 {
+				tick(current, de)
+			} else {
+				tick(backups[i], de)
+			}
+		}
+	}
+	if s.failoverSwitchesTotal != 14 {
 		t.Fatal(s.failoverSwitchesTotal)
 	}
 }

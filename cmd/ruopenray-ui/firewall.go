@@ -457,7 +457,7 @@ func (s *serverState) firewallSnapshot() map[string]any {
 
 func (s *serverState) previewFirewall(payload map[string]any) map[string]any {
 	payload = s.expandFirewallGeoPayload(payload)
-	body, meta := rfw.NativeNft(payload)
+	body, meta := s.nativeNft(payload)
 	return map[string]any{
 		"ok":           true,
 		"nft":          body,
@@ -484,7 +484,7 @@ func (s *serverState) applyFirewall(payload map[string]any) map[string]any {
 		return map[string]any{"ok": false, "available": false, "error": "nftables недоступен на этой системе"}
 	}
 	payload = s.expandFirewallGeoPayload(payload)
-	body, meta := rfw.NativeNft(payload)
+	body, meta := s.nativeNft(payload)
 	preflight := s.firewallCompatibilityPreflight(payload, meta)
 	if preflight["requiresConfirmation"] == true && !boolPayload(payload, firewallCompatibilityConfirmKey, false) {
 		return map[string]any{

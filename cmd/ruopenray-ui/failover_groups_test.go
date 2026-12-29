@@ -12,7 +12,7 @@ import (
 
 func TestFailoverIndependentWindows(t *testing.T) {
 	start := time.Now()
-	g := failoverGroup{"group-fi", []string{"ee", "nl", "se"}}
+	g := failoverGroup{BalancerTag: "group-fi", Reserves: []string{"ee", "nl", "se"}}
 	h := groupHealth{Active: "ee", Favorite: "fi"}
 	other := groupHealth{Active: "ee", Favorite: "de"}
 	for sec := 0; sec <= 450; sec += 30 {
@@ -32,7 +32,7 @@ func TestFailoverIndependentWindows(t *testing.T) {
 	}
 }
 func TestFailoverPriorityAndExhaustion(t *testing.T) {
-	g := failoverGroup{"bal", []string{"ee", "nl", "se"}}
+	g := failoverGroup{BalancerTag: "bal", Reserves: []string{"ee", "nl", "se"}}
 	h := groupHealth{Active: "fi", Favorite: "fi"}
 	h.Fails = 2
 	if h.choose(g, 3, nil) != "" {
@@ -71,7 +71,7 @@ func TestFailoverGroupSettings(t *testing.T) {
 	if err := os.WriteFile(s.cfg.ActiveConfig, []byte(`{"api":{"services":["RoutingService"],"listen":"127.0.0.1:10085"},"outbounds":[{"tag":"fi","protocol":"vless"},{"tag":"ee","protocol":"vless"},{"tag":"lt","protocol":"vless"},{"tag":"direct","protocol":"freedom"}],"routing":{"balancers":[{"tag":"group","selector":["fi"]}]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	group := failoverGroup{"group", []string{"ee"}}
+	group := failoverGroup{BalancerTag: "group", Reserves: []string{"ee"}}
 	set := func(g ...failoverGroup) bool {
 		return s.updateFailoverSettings(map[string]any{"enabled": true, "groups": g})["ok"] == true
 	}
@@ -79,7 +79,7 @@ func TestFailoverGroupSettings(t *testing.T) {
 		t.Fatal("group validation")
 	}
 	for _, bad := range []string{"ee2", "fi", "direct", "", "--help"} {
-		if set(failoverGroup{"group", []string{bad}}) {
+		if set(failoverGroup{BalancerTag: "group", Reserves: []string{bad}}) {
 			t.Error(bad)
 		}
 	}
@@ -90,7 +90,7 @@ func TestFailoverGroupSettings(t *testing.T) {
 	if r := s.updateFailoverSettings(map[string]any{"intervalSec": 300}); r["ok"] != true || s.failoverGroups["group"].StableSec != 111 {
 		t.Fatal("unrelated edits reset active group", r)
 	}
-	if set(failoverGroup{"group", []string{"lt"}}) {
+	if set(failoverGroup{BalancerTag: "group", Reserves: []string{"lt"}}) {
 		t.Fatal("removed active reserve")
 	}
 	if r := s.updateFailoverSettings(map[string]any{"enabled": false, "groups": []failoverGroup{}}); r["ok"] == true {

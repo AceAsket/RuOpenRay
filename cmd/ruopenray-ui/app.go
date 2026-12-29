@@ -152,6 +152,7 @@ func main() {
 
 	go state.maintainB4Direct(stopCtx)
 	state.startFailoverWatchdog(stopCtx)
+	go state.monitorXrayFD(stopCtx)
 	go func() {
 		<-stopCtx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
